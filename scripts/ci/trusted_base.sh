@@ -5,13 +5,15 @@
 # Only trusted runs whose code is merged on BRANCH (main) or a v* release tag
 # may serve as an incremental base:
 #   - WORKFLOW (android-nightly.yml) on BRANCH via schedule or workflow_dispatch;
+#   - AUTO_UPDATE_WORKFLOW (chromium-releases.yml) on BRANCH via schedule or
+#     workflow_dispatch;
 #   - RELEASE_WORKFLOW (release.yml) via pushed v* tag or workflow_dispatch on
 #     BRANCH or a v* tag pointing to the run's head_sha.
 #
 # Supports both SHA-1 (40 hex) and SHA-256 (64 hex) commit hashes (Bone uses
 # SHA-256 git object format).
 #
-# Needs WORKFLOW, BRANCH, RELEASE_WORKFLOW and GH_REPO.
+# Needs WORKFLOW, BRANCH, RELEASE_WORKFLOW and GH_REPO (AUTO_UPDATE_WORKFLOW optional).
 
 # shellcheck source=scripts/ci/gh_api.sh
 source "$(dirname "${BASH_SOURCE[0]}")/gh_api.sh"
@@ -21,6 +23,10 @@ source "$(dirname "${BASH_SOURCE[0]}")/gh_api.sh"
 trusted_base_run() {
   local workflow="$1" event="$2" branch="$3" sha="$4" ref type target rc
   if [[ $workflow == "$WORKFLOW" ]]; then
+    [[ $branch == "$BRANCH" && ($event == schedule || $event == workflow_dispatch) ]]
+    return
+  fi
+  if [[ -n ${AUTO_UPDATE_WORKFLOW:-} && $workflow == "$AUTO_UPDATE_WORKFLOW" ]]; then
     [[ $branch == "$BRANCH" && ($event == schedule || $event == workflow_dispatch) ]]
     return
   fi

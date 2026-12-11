@@ -31,6 +31,12 @@ BONE_FULL_BUILD_INPUTS="CHROMIUM_VERSION branding scripts/branding.py scripts/ap
 export BONE_FULL_BUILD_INPUTS
 echo "Toolchain: $BONE_TOOLCHAIN"
 
+if [[ -n ${BONE_CHROMIUM_OVERRIDE:-} ]]; then
+  printf '%s\n' "$BONE_CHROMIUM_OVERRIDE" > CHROMIUM_VERSION
+  echo "Overriding CHROMIUM_VERSION to $BONE_CHROMIUM_OVERRIDE (forcing full fetch)"
+  BONE_BASE_RUN=""
+fi
+
 if [[ -n ${BONE_BASE_RUN:-} ]]; then
   step "Trying incremental update on run $BONE_BASE_RUN"
   status=0
@@ -50,6 +56,9 @@ if [[ -n ${BONE_BASE_RUN:-} ]]; then
   rm -rf chromium depot_tools .cache .branding-pristine branding/out src/third_party/rust/vendor
   git clean -ffdxq
   git reset -q --hard
+  if [[ -n ${BONE_CHROMIUM_OVERRIDE:-} ]]; then
+    printf '%s\n' "$BONE_CHROMIUM_OVERRIDE" > CHROMIUM_VERSION
+  fi
   # shellcheck source=scripts/ci/env.sh
   source "$ROOT/scripts/ci/env.sh"
 fi

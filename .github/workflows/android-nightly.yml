@@ -57,6 +57,7 @@ jobs:
           SHA: ${{ github.sha }}
           BRANCH: main
           RELEASE_WORKFLOW: release.yml
+          AUTO_UPDATE_WORKFLOW: chromium-releases.yml
           TRUSTED: >-
             ${{ github.ref == 'refs/heads/main' &&
             (inputs.ref == '' || inputs.ref == 'main' || inputs.ref == null) }}

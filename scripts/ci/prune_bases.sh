@@ -13,6 +13,7 @@ PREFIX="${2:?usage: $0 <workflow file> <artifact prefix>}"
 : "${GH_REPO:?set GH_REPO}" "${RUN:?set RUN}"
 BRANCH="${BRANCH:-main}"
 RELEASE_WORKFLOW="${RELEASE_WORKFLOW:-release.yml}"
+AUTO_UPDATE_WORKFLOW="${AUTO_UPDATE_WORKFLOW:-chromium-releases.yml}"
 # shellcheck source=scripts/ci/trusted_base.sh
 source "$(dirname "$0")/trusted_base.sh"
 GRACE_HOURS="${GRACE_HOURS:-12}"
@@ -65,7 +66,7 @@ for run in $(printf '%s\n' "${!ids[@]}" | sort -rn); do
     continue
   fi
   if [[ $conclusion != success || ${has[$run]} != *-source.tar.zst* || ${has[$run]} != *-out-final.tar.zst* ]]; then
-    if [[ $path != "$WORKFLOW" ]]; then
+    if [[ $path != "$WORKFLOW" && $path != "$AUTO_UPDATE_WORKFLOW" ]]; then
       echo "keeping the archives of release run $run ($conclusion): no base, but a re-run of failed jobs needs them"
     else
       delete "$run" "no base: $conclusion,${has[$run]}"

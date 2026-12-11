@@ -9,6 +9,16 @@ Bone stays small so that moving to a new Chromium is mechanical (same model as K
   `src/android/java/src/org/chromium/bone/BoneDefaults.java`, with no upstream lines. Native pref defaults are in
   `src/browser/bone_pref_defaults.cc`. See `.agents/notes/config/feature-flags.md`.
 
+## Automated Chromium updates (CI)
+
+`.github/workflows/chromium-releases.yml` watches Chromium's Android Stable and Beta releases every 6 hours (`scripts/ci/chromium_releases.py` + `scripts/ci/check_patches.sh`):
+
+- Without checking out Chromium, `scripts/ci/check_patches.sh <version>` fetches only the patched upstream files from googlesource and checks every `.patch`.
+- If a newer Android Stable milestone (or point release of the pinned milestone) applies cleanly and hasn't already failed a build at the current repo tree, the workflow runs the full Android ARM64 CI build (`android-chain.yml` with `chromium_version` override, `keep_base: true`) without touching `main`.
+- **If everything passes** (sync, `check_defaults.py`, `check_deps.py`, patches, branding, Rust crates, compile, APK check): it commits the `CHROMIUM_VERSION` bump to `main`, publishes a fresh `nightly` pre-release, preserves the 14-day warm incremental base, and closes/updates the `chromium-update` issue.
+- **If patches conflict or the build fails**: `main` and `nightly` stay untouched, the `chromium-update` issue records the failing patches or Actions run link (so the next 6-hour tick won't loop-rebuild until a fix is pushed), and the workflow fails so GitHub sends a failure notification.
+- A separate report-only `chromium-next-beta` issue gives ~4 weeks' early warning when the next milestone enters Android Beta.
+
 ## Procedure
 
 ```sh

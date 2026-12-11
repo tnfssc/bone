@@ -16,6 +16,7 @@ PREFIX="${2:?usage: $0 <workflow file> <artifact prefix>}"
 : "${GH_REPO:?set GH_REPO}" "${RUN:?set RUN}"
 BRANCH="${BRANCH:-main}"
 RELEASE_WORKFLOW="${RELEASE_WORKFLOW:-release.yml}"
+AUTO_UPDATE_WORKFLOW="${AUTO_UPDATE_WORKFLOW:-chromium-releases.yml}"
 # shellcheck source=scripts/ci/trusted_base.sh
 source "$(dirname "$0")/trusted_base.sh"
 
@@ -52,6 +53,11 @@ candidates() {
   for event in schedule workflow_dispatch; do
     list "$WORKFLOW" "branch=$BRANCH&event=$event&"
   done
+  if [[ -n $AUTO_UPDATE_WORKFLOW ]]; then
+    for event in schedule workflow_dispatch; do
+      list "$AUTO_UPDATE_WORKFLOW" "branch=$BRANCH&event=$event&"
+    done
+  fi
   if [[ -n $RELEASE_WORKFLOW ]]; then
     for event in push workflow_dispatch; do
       list "$RELEASE_WORKFLOW" "event=$event&"
