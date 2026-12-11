@@ -67,7 +67,11 @@ public final class BoneEmptyTabPage implements NativePage, InvalidationAwareThum
                         FrameLayout.LayoutParams.WRAP_CONTENT,
                         Gravity.CENTER);
         // Slightly above geometric center so it balances visually above the floating bottom dock.
-        lp.bottomMargin = Math.round(48 * context.getResources().getDisplayMetrics().density);
+        float dp = context.getResources().getDisplayMetrics().density;
+        lp.bottomMargin = Math.round(48 * dp);
+        label.setAlpha(0f);
+        label.setTranslationY(10f * dp);
+        label.animate().alpha(1f).translationY(0f).setDuration(180).start();
         mRoot.addView(label, lp);
     }
 

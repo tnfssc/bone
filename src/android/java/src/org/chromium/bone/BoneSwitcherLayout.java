@@ -490,6 +490,14 @@ public class BoneSwitcherLayout extends Layout {
     public void startHiding() {
         super.startHiding();
         mBackPress.set(false);
+        if (mCards.isEmpty()) {
+            // No card left to grow back into the page: finish immediately without a 300ms
+            // empty-screen spring stall before showing the empty state.
+            mSw.set(0);
+            notifyProgress(0f);
+            doneHiding();
+            return;
+        }
         // Hidden by someone else (new tab from the menu, ...): grow back into the page first.
         mSw.to(0);
         requestUpdate();
@@ -562,6 +570,7 @@ public class BoneSwitcherLayout extends Layout {
             }
         }
         BoneBrowser.openEmptyState(selector);
+        mManager.showLayout(LayoutType.BROWSING, /* animate= */ false);
     }
 
     private void cleanUp() {
@@ -834,6 +843,11 @@ public class BoneSwitcherLayout extends Layout {
                             /* allowDialog= */ false);
         } finally {
             mClosingTab = false;
+        }
+        if (emptyState && isActive() && !isStartingToHide()) {
+            // Transition cleanly straight into the empty state without upstream's
+            // NewTabAnimationLayout flash or an empty-switcher spring stall.
+            mManager.showLayout(LayoutType.BROWSING, /* animate= */ false);
         }
     }
 
@@ -1278,9 +1292,17 @@ public class BoneSwitcherLayout extends Layout {
         float labelAlpha = clamp(f.s * 1.5f - 0.4f, 0, 1);
 
         int n = mCards.size();
-        String count = n == 1 ? "1 tab" : n + " tabs";
-        if (!count.contentEquals(header.getText())) header.setText(count);
-        header.setAlpha(clamp(f.s * 1.6f - 0.5f, 0, 1));
+        if (n == 0) {
+            header.setAlpha(0f);
+        } else {
+            String count = n == 1 ? "1 tab" : n + " tabs";
+            if (!count.contentEquals(header.getText())) header.setText(count);
+            float headerFade = 1f;
+            if (n == 1 && mCards.get(0).lift.x < 0) {
+                headerFade = Math.max(0f, 1f + mCards.get(0).lift.x / 520f);
+            }
+            header.setAlpha(clamp(f.s * 1.6f - 0.5f, 0, 1) * headerFade);
+        }
         header.setTranslationY(mViewportTop + f.pageTop + 22 * f.unit);
 
         int used = 0;

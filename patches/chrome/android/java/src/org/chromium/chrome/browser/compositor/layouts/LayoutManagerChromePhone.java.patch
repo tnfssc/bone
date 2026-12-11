@@ -1,0 +1,27 @@
+diff --git a/chrome/android/java/src/org/chromium/chrome/browser/compositor/layouts/LayoutManagerChromePhone.java b/chrome/android/java/src/org/chromium/chrome/browser/compositor/layouts/LayoutManagerChromePhone.java
+index 0e91b2d646ff0c5fb9389e2723f2cbd70e258610..c27fcea81dbdea13c467b44631e47933320bca17 100644
+--- a/chrome/android/java/src/org/chromium/chrome/browser/compositor/layouts/LayoutManagerChromePhone.java
++++ b/chrome/android/java/src/org/chromium/chrome/browser/compositor/layouts/LayoutManagerChromePhone.java
+@@ -154,10 +154,11 @@ public class LayoutManagerChromePhone extends LayoutManagerChrome {
+     @Override
+     protected void tabClosed(int id, int nextId, boolean incognito, boolean tabRemoved) {
+         boolean showOverview = nextId == Tab.INVALID_TAB_ID;
+-        if (getActiveLayoutType() != LayoutType.HUB && showOverview) {
++        int activeType = getActiveLayoutType();
++        if (activeType != LayoutType.HUB && activeType != LayoutType.BONE_SWITCHER && showOverview) {
+             // Since there will be no 'next' tab to display, switch to
+             // overview mode when the animation is finished.
+-            if (getActiveLayoutType() == LayoutType.SIMPLE_ANIMATION) {
++            if (activeType == LayoutType.SIMPLE_ANIMATION) {
+                 setNextLayout(getLayoutForType(LayoutType.HUB), true);
+             } else {
+                 super.tabClosed(id, nextId, incognito, tabRemoved);
+@@ -176,7 +177,7 @@ public class LayoutManagerChromePhone extends LayoutManagerChrome {
+             // smoothly.
+             getActiveLayout().onTabCreating(sourceId);
+         } else if (animationsEnabled()) {
+-            if (!isLayoutVisible(LayoutType.HUB)) {
++            if (!isLayoutVisible(LayoutType.HUB) && !isLayoutVisible(LayoutType.BONE_SWITCHER)) {
+                 if (getActiveLayout() != null && getActiveLayout().isStartingToHide()) {
+                     setNextLayout(mNewTabAnimationLayout, true);
+                     // The method Layout#doneHiding() will automatically show the next layout.
