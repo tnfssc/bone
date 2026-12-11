@@ -41,8 +41,6 @@ import org.chromium.components.browser_ui.widget.gesture.SwipeGestureListener;
 import org.chromium.components.browser_ui.widget.gesture.SwipeGestureListener.SwipeHandler;
 import org.chromium.ui.KeyboardVisibilityDelegate;
 
-import java.util.Collections;
-
 /**
  * Bone's unified bottom chrome overlay: owns both the five-button floating dock
  * ({@link BoneDockView}) and the floating domain pill above it, plus the single touch/gesture
@@ -72,21 +70,11 @@ final class BoneChromeView extends FrameLayout {
     private static final float HIDE_COMMIT_FRACTION = 0.35f;
     private static final float REVEAL_COMMIT_FRACTION = 0.30f;
     private static final float FLING_DP_PER_SEC = 500f;
-    private static final float EDGE_PILL_SIZE_DP = 36f;
-    private static final float EDGE_PILL_MARGIN_DP = 10f;
-    private static final float EDGE_PILL_GESTURE_GAP_DP = 6f;
-    private static final float EDGE_PILL_DEFAULT_Y_FRAC = 0.72f;
-    private static final float EDGE_PILL_MIN_Y_FRAC = 0.18f;
-    private static final float EDGE_PILL_MAX_Y_FRAC = 0.80f;
-    private static final float EDGE_PILL_SWIPE_REVEAL_DP = 44f;
 
     private static final int INK = 0xD816161B;
     private static final int HAIRLINE = 0x26FFFFFF;
     private static final int WARNING_SIGN = 0xFFFBBF24;
     private static final int DANGER_FILL = 0xF0B3261E;
-    private static final int EDGE_PILL_FILL = 0x9C16161B;
-    private static final int EDGE_PILL_FILL_PRESSED = 0xDE16161B;
-    private static final int EDGE_PILL_LINE = 0x3AFFFFFF;
 
     interface Host extends BoneDockView.Listener {
         String label();
@@ -118,23 +106,16 @@ final class BoneChromeView extends FrameLayout {
     private final BoneSpring mCollapse = new BoneSpring(0, 0.001f);
     private final BoneSpring mPillShow = new BoneSpring(0, 0.001f);
     private final BoneSpring mSearchHide = new BoneSpring(0, 0.001f);
-    private final BoneSpring mEdgePillShow = new BoneSpring(0, 0.001f);
     private final Runnable mFrameRunnable = this::frame;
 
     private final Paint mFill = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint mLine = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint mSign = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint mProgressPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final Paint mEdgeFill = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final Paint mEdgeChevron = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Path mSignPath = new Path();
     private final Path mPillClip = new Path();
-    private final Path mChevronPath = new Path();
     private final TextPaint mText = new TextPaint(Paint.ANTI_ALIAS_FLAG);
     private final RectF mPillRect = new RectF();
-    private final RectF mEdgePillRect = new RectF();
-    private final Rect mEdgeExclusionRect = new Rect();
-    private final Rect mLastExclusionRect = new Rect();
     private final RectF mTmpRect = new RectF();
     private final int[] mLoc = new int[2];
 
@@ -162,20 +143,11 @@ final class BoneChromeView extends FrameLayout {
     private static final int TOUCH_PILL = 2;
     private static final int TOUCH_DOCK_PASSIVE = 3;
     private static final int TOUCH_HIDE_DRAG = 4;
-    private static final int TOUCH_EDGE_PILL = 5;
     private static final int PILL_UNDECIDED = 0;
     private static final int PILL_FORWARD = 1;
     private static final int PILL_HIDE_DRAG = 2;
-    private static final int EDGE_UNDECIDED = 0;
-    private static final int EDGE_REPOSITION = 1;
-    private static final int EDGE_SWIPE_REVEAL = 2;
     private int mTouchMode = TOUCH_NONE;
     private int mPillSwipeMode = PILL_UNDECIDED;
-    private int mEdgePillMode = EDGE_UNDECIDED;
-    private float mEdgePillYFrac = EDGE_PILL_DEFAULT_Y_FRAC;
-    private float mEdgePillStartYFrac = EDGE_PILL_DEFAULT_Y_FRAC;
-    private float mEdgePillPullPx;
-    private boolean mEdgePillPressed;
     private @Nullable MotionEvent mDownCopy;
     private boolean mTrackingDockDown;
     private float mDragDownX;
@@ -219,11 +191,6 @@ final class BoneChromeView extends FrameLayout {
         mFill.setShadowLayer(6 * mDp, 0, 2 * mDp, 0x33000000);
         mLine.setStyle(Paint.Style.STROKE);
         mLine.setStrokeWidth(Math.max(1f, mDp));
-        mEdgeFill.setShadowLayer(4 * mDp, 0, 1.5f * mDp, 0x28000000);
-        mEdgeChevron.setStyle(Paint.Style.STROKE);
-        mEdgeChevron.setStrokeCap(Paint.Cap.ROUND);
-        mEdgeChevron.setStrokeJoin(Paint.Join.ROUND);
-        mEdgeChevron.setStrokeWidth(Math.max(1.6f, 1.75f * mDp));
 
         mDock = new BoneDockView(context, host);
         int side = Math.round(8 * mDp);
@@ -538,13 +505,12 @@ final class BoneChromeView extends FrameLayout {
         }
         mCollapse.to(collapsedFraction());
         mPillShow.to(shouldShowPill() ? 1f : 0f);
-        mEdgePillShow.to(shouldShowEdgePill() ? 1f : 0f);
         applyDockState();
         syncRevealWatch();
         scheduleFrame();
     }
 
-    private boolean shouldShowEdgePill() {
+    private boolean shouldWatchMultiFingerReveal() {
         if (!mManuallyHidden || mSearchActive || mFullscreen.getPersistentFullscreenMode()) {
             return false;
         }
@@ -552,16 +518,7 @@ final class BoneChromeView extends FrameLayout {
                 || mLayouts.getActiveLayoutType() != LayoutType.BROWSING) {
             return false;
         }
-        return !isWebKeyboardOpen();
-    }
-
-    private boolean shouldWatchMultiFingerReveal() {
-        if (mSearchActive || mFullscreen.getPersistentFullscreenMode()) return false;
-        if (mSwitcherProgress > 0.01f
-                || mLayouts.getActiveLayoutType() != LayoutType.BROWSING) {
-            return false;
-        }
-        return mManuallyHidden || mScrollCollapse > 0.5f;
+        return true;
     }
 
     private void syncRevealWatch() {
@@ -728,7 +685,6 @@ final class BoneChromeView extends FrameLayout {
             mCollapse.step(dt / 3);
             mPillShow.step(dt / 3);
             mSearchHide.step(dt / 3);
-            mEdgePillShow.step(dt / 3);
         }
         // Smoothly advance the URL-pill loading bar & shimmer while a page is connecting/loading.
         boolean progressAnimating = false;
@@ -754,8 +710,7 @@ final class BoneChromeView extends FrameLayout {
         if (progressAnimating
                 || !mCollapse.atRest()
                 || !mPillShow.atRest()
-                || !mSearchHide.atRest()
-                || !mEdgePillShow.atRest()) {
+                || !mSearchHide.atRest()) {
             mFrameQueued = true;
             mLastFrameNanos = now;
             postOnAnimation(mFrameRunnable);
@@ -772,7 +727,6 @@ final class BoneChromeView extends FrameLayout {
     @Override
     protected void onDraw(Canvas canvas) {
         drawUrlPill(canvas);
-        drawEdgePill(canvas);
     }
 
     private void drawUrlPill(Canvas canvas) {
@@ -870,115 +824,6 @@ final class BoneChromeView extends FrameLayout {
         }
     }
 
-    /**
-     * Draws the subtle frosted circular `^` handle tucked on the right side while the bar is
-     * manually hidden, positioned strictly clear of Android's right-edge Back gesture zone and
-     * bottom Home/Recents gesture strip (plus registered via {@code setSystemGestureExclusionRects}
-     * as a second safeguard). Tap or swipe left to reveal; drag vertically to reposition.
-     */
-    private void drawEdgePill(Canvas canvas) {
-        float hide = Math.max(0f, Math.min(1f, mSearchHide.x));
-        float revealFade = mHideDragProgress >= 0f ? Math.max(0f, Math.min(1f, mHideDragProgress)) : 1f;
-        float show =
-                Math.max(0f, Math.min(1f, mEdgePillShow.x))
-                        * Math.max(0f, 1f - 2.4f * hide)
-                        * revealFade;
-        if (show <= 0.01f || getWidth() <= 0 || getHeight() <= 0) {
-            mEdgePillRect.setEmpty();
-            updateEdgeGestureExclusion(false);
-            return;
-        }
-        float size = EDGE_PILL_SIZE_DP * mDp;
-        float rightClearance = edgePillRightClearancePx();
-        float slideOut = (1f - show) * (size + rightClearance);
-        float right = getWidth() - rightClearance + slideOut - mEdgePillPullPx;
-        float left = right - size;
-        float cy = clampedEdgePillCenterY(size);
-        float top = cy - size / 2f;
-        float bot = cy + size / 2f;
-        mEdgePillRect.set(left, top, right, bot);
-        updateEdgeGestureExclusion(show > 0.5f);
-
-        float radius = size / 2f;
-        int fillColor = mEdgePillPressed ? EDGE_PILL_FILL_PRESSED : EDGE_PILL_FILL;
-        mEdgeFill.setColor(fillColor);
-        mEdgeFill.setAlpha(Math.round(((fillColor >>> 24) & 0xFF) * show));
-        canvas.drawRoundRect(mEdgePillRect, radius, radius, mEdgeFill);
-
-        mLine.setColor(EDGE_PILL_LINE);
-        mLine.setAlpha(Math.round(((EDGE_PILL_LINE >>> 24) & 0xFF) * show));
-        float in = mLine.getStrokeWidth() / 2f;
-        mTmpRect.set(left + in, top + in, right - in, bot - in);
-        canvas.drawRoundRect(mTmpRect, radius - in, radius - in, mLine);
-
-        // Crisp centered up-chevron (^).
-        float cx = mEdgePillRect.centerX();
-        float halfW = 5.2f * mDp;
-        float halfH = 2.8f * mDp;
-        mChevronPath.rewind();
-        mChevronPath.moveTo(cx - halfW, cy + halfH);
-        mChevronPath.lineTo(cx, cy - halfH);
-        mChevronPath.lineTo(cx + halfW, cy + halfH);
-        mEdgeChevron.setColor(0xFFFFFFFF);
-        mEdgeChevron.setAlpha(Math.round(230 * show));
-        canvas.drawPath(mChevronPath, mEdgeChevron);
-    }
-
-    /** Clears Android's right-edge Back gesture zone, display cutout, and 3-button landscape nav. */
-    private float edgePillRightClearancePx() {
-        float navOrCutout = Math.max(0, mLastRightMargin - Math.round(8 * mDp));
-        float sysRight = 0f;
-        WindowInsetsCompat insets = ViewCompat.getRootWindowInsets(this);
-        if (insets != null) {
-            sysRight = insets.getInsets(WindowInsetsCompat.Type.systemGestures()).right;
-        }
-        return Math.max(
-                navOrCutout + EDGE_PILL_MARGIN_DP * mDp,
-                sysRight > 0f ? sysRight + EDGE_PILL_GESTURE_GAP_DP * mDp : 0f);
-    }
-
-    /** Keeps the edge pill clear of status bar / top gestures and bottom Home/Recents gestures. */
-    private float clampedEdgePillCenterY(float size) {
-        float h = getHeight();
-        float topSafe = h * EDGE_PILL_MIN_Y_FRAC;
-        float bottomSafe = h * EDGE_PILL_MAX_Y_FRAC;
-        WindowInsetsCompat insets = ViewCompat.getRootWindowInsets(this);
-        if (insets != null) {
-            int topBar = insets.getInsets(WindowInsetsCompat.Type.statusBars()).top;
-            int topSys = insets.getInsets(WindowInsetsCompat.Type.systemGestures()).top;
-            topSafe = Math.max(topSafe, Math.max(topBar, topSys) + size / 2f + 16 * mDp);
-
-            int navBottom = insets.getInsets(WindowInsetsCompat.Type.navigationBars()).bottom;
-            int mandBottom =
-                    insets.getInsets(WindowInsetsCompat.Type.mandatorySystemGestures()).bottom;
-            float bottomClear =
-                    Math.max(navBottom, mandBottom) + BoneBar.GESTURE_MARGIN_DP * mDp + size / 2f + 12 * mDp;
-            bottomSafe = Math.min(bottomSafe, h - bottomClear);
-        }
-        if (bottomSafe < topSafe) return h * 0.5f;
-        return Math.max(topSafe, Math.min(bottomSafe, h * mEdgePillYFrac));
-    }
-
-    private void updateEdgeGestureExclusion(boolean active) {
-        if (!active || mEdgePillRect.isEmpty()) {
-            if (!mLastExclusionRect.isEmpty()) {
-                mLastExclusionRect.setEmpty();
-                setSystemGestureExclusionRects(Collections.emptyList());
-            }
-            return;
-        }
-        int pad = Math.round(6 * mDp);
-        mEdgeExclusionRect.set(
-                Math.max(0, Math.round(mEdgePillRect.left) - pad),
-                Math.max(0, Math.round(mEdgePillRect.top) - pad),
-                Math.min(getWidth(), Math.round(mEdgePillRect.right) + pad),
-                Math.min(getHeight(), Math.round(mEdgePillRect.bottom) + pad));
-        if (!mEdgeExclusionRect.equals(mLastExclusionRect)) {
-            mLastExclusionRect.set(mEdgeExclusionRect);
-            setSystemGestureExclusionRects(Collections.singletonList(new Rect(mEdgeExclusionRect)));
-        }
-    }
-
     private void drawWarningSign(
             Canvas canvas, float left, float centerY, float size, float a, int ink) {
         float h = size * 0.88f;
@@ -1028,15 +873,6 @@ final class BoneChromeView extends FrameLayout {
                 && y <= mPillRect.bottom + slop;
     }
 
-    private boolean isOnEdgePill(float x, float y) {
-        if (mEdgePillRect.isEmpty() || mEdgePillShow.x < 0.5f) return false;
-        float slop = 10 * mDp;
-        return x >= mEdgePillRect.left - slop
-                && x <= mEdgePillRect.right + slop
-                && y >= mEdgePillRect.top - slop
-                && y <= mEdgePillRect.bottom + slop;
-    }
-
     @Override
     public boolean onInterceptTouchEvent(MotionEvent event) {
         if (mSearchActive || mSearchHide.x > 0.2f) return false;
@@ -1045,17 +881,6 @@ final class BoneChromeView extends FrameLayout {
             cancelTracking();
             float x = event.getX();
             float y = event.getY();
-            if (isOnEdgePill(x, y)) {
-                mTouchMode = TOUCH_EDGE_PILL;
-                mEdgePillMode = EDGE_UNDECIDED;
-                mEdgePillPressed = true;
-                mEdgePillPullPx = 0f;
-                mEdgePillStartYFrac = mEdgePillYFrac;
-                beginDragMetrics(x, y, event.getEventTime());
-                if (getParent() != null) getParent().requestDisallowInterceptTouchEvent(true);
-                invalidate();
-                return true;
-            }
             if (isOnPill(x, y)) {
                 mTouchMode = TOUCH_PILL;
                 mPillSwipeMode = PILL_UNDECIDED;
@@ -1114,9 +939,6 @@ final class BoneChromeView extends FrameLayout {
         if (action == MotionEvent.ACTION_DOWN) {
             // Reached when ACTION_DOWN landed in dock side margins or gesture lift strip (missed
             // mDock itself) or directly on the pill (intercepted above).
-            if (mTouchMode == TOUCH_EDGE_PILL) {
-                return true;
-            }
             if (mTouchMode == TOUCH_PILL) {
                 if (mPillGestures != null) {
                     mPillGestures.onTouchEvent(event);
@@ -1135,62 +957,6 @@ final class BoneChromeView extends FrameLayout {
                 return true;
             }
             return false;
-        }
-        if (mTouchMode == TOUCH_EDGE_PILL) {
-            float dx = event.getX() - mDragDownX;
-            float dy = event.getY() - mDragDownY;
-            if (action == MotionEvent.ACTION_MOVE) {
-                if (mEdgePillMode == EDGE_UNDECIDED
-                        && dx * dx + dy * dy > mTouchSlop * mTouchSlop) {
-                    if (-dx > Math.abs(dy) * 1.15f) {
-                        mEdgePillMode = EDGE_SWIPE_REVEAL;
-                        mHideArmedHaptic = false;
-                    } else {
-                        mEdgePillMode = EDGE_REPOSITION;
-                    }
-                }
-                if (mEdgePillMode == EDGE_REPOSITION) {
-                    float h = Math.max(1f, getHeight());
-                    mEdgePillYFrac =
-                            Math.max(
-                                    EDGE_PILL_MIN_Y_FRAC,
-                                    Math.min(EDGE_PILL_MAX_Y_FRAC, mEdgePillStartYFrac + dy / h));
-                    invalidate();
-                } else if (mEdgePillMode == EDGE_SWIPE_REVEAL) {
-                    float pull =
-                            Math.max(
-                                    0f,
-                                    Math.min(1f, (-dx) / (EDGE_PILL_SWIPE_REVEAL_DP * mDp)));
-                    mEdgePillPullPx = Math.min(20 * mDp, Math.max(0f, -dx * 0.45f));
-                    boolean armed = pull >= 0.5f;
-                    if (armed != mHideArmedHaptic) {
-                        mHideArmedHaptic = armed;
-                        if (armed) BoneHaptics.armed(this);
-                        else BoneHaptics.disarmed(this);
-                    }
-                    onMultiFingerRevealDrag(pull);
-                }
-            } else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
-                boolean up = action == MotionEvent.ACTION_UP;
-                int mode = mEdgePillMode;
-                boolean commitSwipe =
-                        up && mode == EDGE_SWIPE_REVEAL && -dx >= EDGE_PILL_SWIPE_REVEAL_DP * mDp * 0.5f;
-                boolean tapReveal = up && mode == EDGE_UNDECIDED;
-                mEdgePillPressed = false;
-                mEdgePillPullPx = 0f;
-                cancelTracking();
-                if (tapReveal) {
-                    BoneHaptics.tick(this);
-                    setManuallyHidden(false);
-                } else if (commitSwipe) {
-                    setManuallyHidden(false);
-                } else if (mode == EDGE_SWIPE_REVEAL) {
-                    onMultiFingerRevealEnd(false);
-                } else {
-                    invalidate();
-                }
-            }
-            return true;
         }
         if (mTouchMode == TOUCH_PILL) {
             if (action == MotionEvent.ACTION_MOVE) {
@@ -1363,7 +1129,7 @@ final class BoneChromeView extends FrameLayout {
             mHideDragProgress = -1f;
             update();
         }
-        if (mode == TOUCH_NONE || mode == TOUCH_HIDE_DRAG || mode == TOUCH_EDGE_PILL) return;
+        if (mode == TOUCH_NONE || mode == TOUCH_HIDE_DRAG) return;
         if (mode == TOUCH_PILL && pillMode == PILL_HIDE_DRAG) return;
         long now = SystemClock.uptimeMillis();
         MotionEvent cancel = MotionEvent.obtain(now, now, MotionEvent.ACTION_CANCEL, 0f, 0f, 0);
@@ -1379,9 +1145,6 @@ final class BoneChromeView extends FrameLayout {
     private void cancelTracking() {
         mTouchMode = TOUCH_NONE;
         mPillSwipeMode = PILL_UNDECIDED;
-        mEdgePillMode = EDGE_UNDECIDED;
-        mEdgePillPressed = false;
-        mEdgePillPullPx = 0f;
         mTrackingDockDown = false;
         mHideArmedHaptic = false;
         if (mDownCopy != null) {
@@ -1421,7 +1184,6 @@ final class BoneChromeView extends FrameLayout {
         }
         if (mBand != null) mBand.cancel();
         if (mRevealWatch != null) mRevealWatch.cancelAndDetach();
-        updateEdgeGestureExclusion(false);
     }
 
     /**

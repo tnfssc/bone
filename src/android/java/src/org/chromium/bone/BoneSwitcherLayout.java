@@ -8,6 +8,7 @@ import android.content.Context;
 import android.graphics.Color;
 import android.graphics.RectF;
 import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
 import android.os.SystemClock;
 import android.text.TextUtils;
 import android.util.TypedValue;
@@ -131,6 +132,20 @@ public class BoneSwitcherLayout extends Layout {
         layout.openCard(Math.round(layout.mPos.t), 0);
     }
 
+    /**
+     * Exits the switcher immediately without zooming the previous tab card back to full screen
+     * (used by "+" new-tab search so the previous tab never flashes behind the search box).
+     */
+    static void exitImmediatelyForSearch(LayoutManagerImpl manager) {
+        WeakReference<BoneSwitcherLayout> ref = sByManager.get(manager);
+        BoneSwitcherLayout layout = ref != null ? ref.get() : null;
+        if (layout != null && layout.isActive()) {
+            layout.mOpenTabId = Tab.INVALID_TAB_ID;
+            layout.mSw.set(0f);
+        }
+        manager.showLayout(LayoutType.BROWSING, /* animate= */ false);
+    }
+
     private void notifyProgress(float sw) {
         Consumer<Float> listener = sProgressListeners.get(mManager);
         if (listener != null) listener.accept(clamp(sw, 0f, 1f));
@@ -192,9 +207,18 @@ public class BoneSwitcherLayout extends Layout {
     private static final int MODE_CLOSE = 3;
     /** How far (prototype units) a card is pushed up before letting go closes it. */
     private static final float CLOSE_LIFT = 150;
+    /** Extra upward travel past SWITCH_TRAVEL before a bar swipe starts lifting to close directly. */
+    private static final float LONG_CLOSE_DEADZONE = 40f;
+    /** Finger must physically reach the top 30% of the screen to arm direct bar-swipe close. */
+    private static final float LONG_CLOSE_TOP_FRAC = 0.30f;
+    private static final int CLOSE_ARMED_COLOR = 0xFFFF6B6B;
     private int mBarMode = MODE_NONE;
     // An upward bar swipe asked for the switcher; show() must keep the progress it drives.
     private boolean mEntryPending;
+    private boolean mBarFromPage;
+    private boolean mBarLongCloseArmed;
+    private @Nullable Card mBarLongCloseCard;
+    private boolean mDirectCloseReturnToPage;
     private float mBarP0;
     private float mBarS0;
     private final float[] mBarSamples = new float[3 * 16]; // t(ms), rawX, rawY
@@ -576,6 +600,10 @@ public class BoneSwitcherLayout extends Layout {
     private void cleanUp() {
         mOpenTabId = Tab.INVALID_TAB_ID;
         mEntryPending = false;
+        mBarFromPage = false;
+        mBarLongCloseArmed = false;
+        mBarLongCloseCard = null;
+        mDirectCloseReturnToPage = false;
         mBackPress.set(false);
         mBarMode = MODE_NONE;
         mFilter.reset();
@@ -818,8 +846,14 @@ public class BoneSwitcherLayout extends Layout {
             }
         }
         int open = indexOfTab(mOpenTabId);
-        mPos.to(open >= 0 ? open : Math.max(0, Math.min(mCards.size() - 1, Math.round(mPos.x))));
+        int target = open >= 0 ? open : Math.max(0, Math.min(mCards.size() - 1, Math.round(mPos.x)));
+        mPos.to(target);
+        boolean returnToPage = mDirectCloseReturnToPage;
+        mDirectCloseReturnToPage = false;
         closeTab(card, /* emptyState= */ false);
+        if (returnToPage && isActive() && !isStartingToHide() && !mCards.isEmpty()) {
+            openCard(target, 0);
+        }
     }
 
     /** Closes the card's tab with Undo; {@code emptyState} when it was the last card. */
@@ -894,12 +928,19 @@ public class BoneSwitcherLayout extends Layout {
         if (!isActive()) {
             // From the page: the page follows the finger into its card.
             mBarMode = MODE_SW;
+            mBarFromPage = true;
+            mBarLongCloseArmed = false;
+            mBarLongCloseCard = null;
+            mDirectCloseReturnToPage = false;
             mEntryPending = true;
             mSw.set(0);
             mBarS0 = 0;
             mManager.showLayout(LayoutType.BONE_SWITCHER, false);
             return;
         }
+        mBarFromPage = false;
+        mBarLongCloseArmed = false;
+        mBarLongCloseCard = null;
         if (horizontal) {
             mBarMode = MODE_TABS;
             mOpenTabId = Tab.INVALID_TAB_ID;
@@ -921,7 +962,36 @@ public class BoneSwitcherLayout extends Layout {
         if (mBarMode == MODE_TABS) {
             dragTabs(mBarP0, tx);
         } else if (mBarMode == MODE_SW) {
-            mSw.set(clamp(mBarS0 - ty / unit() / SWITCH_TRAVEL, -0.06f, 1.08f));
+            float u = unit();
+            float travel = -ty / u;
+            mSw.set(clamp(mBarS0 + travel / SWITCH_TRAVEL, -0.06f, 1.04f));
+            if (mBarFromPage && !mCards.isEmpty()) {
+                Card card = mBarLongCloseCard;
+                if (card == null || !mCards.contains(card)) {
+                    int idx = Math.max(0, Math.min(mCards.size() - 1, Math.round(mPos.x)));
+                    card = mCards.get(idx);
+                    mBarLongCloseCard = card;
+                }
+                float excess = travel - (SWITCH_TRAVEL + LONG_CLOSE_DEADZONE);
+                if (excess > 0f) {
+                    float lift = -excess * 0.9f;
+                    card.lift.set(lift);
+                    float screenH = getHeight() * mDpToPx;
+                    boolean inTopZone = screenH > 0f && e.getRawY() <= screenH * LONG_CLOSE_TOP_FRAC;
+                    boolean armed = -lift >= CLOSE_LIFT && inTopZone;
+                    if (armed != mBarLongCloseArmed) {
+                        mBarLongCloseArmed = armed;
+                        if (armed) BoneHaptics.armed(hapticView());
+                        else BoneHaptics.disarmed(hapticView());
+                    }
+                } else {
+                    if (card.lift.x != 0f || card.lift.t != 0f) card.lift.set(0f);
+                    if (mBarLongCloseArmed) {
+                        mBarLongCloseArmed = false;
+                        BoneHaptics.disarmed(hapticView());
+                    }
+                }
+            }
         }
         requestUpdate();
     }
@@ -943,11 +1013,28 @@ public class BoneSwitcherLayout extends Layout {
             vy = v[1];
         }
         int mode = mBarMode;
+        boolean longCloseArmed = mBarLongCloseArmed;
+        Card longCloseCard = mBarLongCloseCard;
         mBarMode = MODE_NONE;
+        mBarFromPage = false;
+        mBarLongCloseArmed = false;
+        mBarLongCloseCard = null;
         if (mode == MODE_TABS) {
             releaseTabs(vx, mBarP0);
         } else if (mode == MODE_SW) {
-            releaseSw(vy);
+            if (longCloseArmed && longCloseCard != null && mCards.contains(longCloseCard)) {
+                mSw.to(1f);
+                mDirectCloseReturnToPage = true;
+                longCloseCard.closing = true;
+                float viewUnits = (getHeight() * mDpToPx) / unit();
+                float lv = clamp(vy / unit(), -2200f, -600f);
+                longCloseCard.lift.to(-viewUnits * 0.95f, lv);
+            } else {
+                if (longCloseCard != null && !longCloseCard.closing) {
+                    longCloseCard.lift.to(0f);
+                }
+                releaseSw(vy);
+            }
         }
         requestUpdate();
     }
@@ -1237,12 +1324,16 @@ public class BoneSwitcherLayout extends Layout {
         header.setTextColor(Color.WHITE);
         header.setTextSize(TypedValue.COMPLEX_UNIT_PX, 14 * u);
         header.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD));
-        header.setGravity(Gravity.CENTER_HORIZONTAL);
+        header.setGravity(Gravity.CENTER);
         header.setLetterSpacing(0.02f);
-        overlay.addView(
-                header,
+        int padH = Math.round(14 * u);
+        int padV = Math.round(5 * u);
+        header.setPadding(padH, padV, padH, padV);
+        FrameLayout.LayoutParams headerLp =
                 new FrameLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+                        ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        headerLp.gravity = Gravity.CENTER_HORIZONTAL | Gravity.TOP;
+        overlay.addView(header, headerLp);
         mHeader = header;
         mLabels.clear();
         for (int i = 0; i < LABELS; i++) {
@@ -1294,9 +1385,23 @@ public class BoneSwitcherLayout extends Layout {
         int n = mCards.size();
         if (n == 0) {
             header.setAlpha(0f);
+        } else if (mBarLongCloseArmed) {
+            String prompt = "Release to close";
+            if (!prompt.contentEquals(header.getText())) header.setText(prompt);
+            header.setTextColor(CLOSE_ARMED_COLOR);
+            if (header.getBackground() == null) {
+                GradientDrawable pill = new GradientDrawable();
+                pill.setColor(0xE61C1214);
+                pill.setCornerRadius(999f);
+                pill.setStroke(Math.max(1, Math.round(f.unit)), 0x66FF6B6B);
+                header.setBackground(pill);
+            }
+            header.setAlpha(clamp(f.s * 1.6f - 0.5f, 0, 1));
         } else {
             String count = n == 1 ? "1 tab" : n + " tabs";
             if (!count.contentEquals(header.getText())) header.setText(count);
+            header.setTextColor(Color.WHITE);
+            if (header.getBackground() != null) header.setBackground(null);
             float headerFade = 1f;
             if (n == 1 && mCards.get(0).lift.x < 0) {
                 headerFade = Math.max(0f, 1f + mCards.get(0).lift.x / 520f);

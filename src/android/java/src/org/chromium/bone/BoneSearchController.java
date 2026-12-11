@@ -4,6 +4,7 @@
 
 package org.chromium.bone;
 
+import android.content.res.Configuration;
 import android.os.SystemClock;
 import android.view.View;
 import android.view.ViewGroup;
@@ -68,6 +69,9 @@ final class BoneSearchController {
     private int mStartImeBottom;
     private @Nullable WindowInsetsAnimationCompat mActiveAnim;
     private @Nullable View mSuggestions;
+    private @Nullable View mSearchBackdrop;
+    private boolean mSearchBackdropActive;
+    private boolean mOpenedAsNewTab;
     private long mLastSuggestionsScanMs;
     private int mLastChromeWidth;
     private int mLastChromeHeight;
@@ -84,6 +88,7 @@ final class BoneSearchController {
     private final Runnable mDismissAfterHide = this::dismissIfKeyboardStillHidden;
     private final Runnable mClearStrayFocus = this::clearStrayFocusIfUnexpanded;
     private final Runnable mForceResetSuggestionsTx = this::clearPendingSuggestionsTx;
+    private final Runnable mFadeOutBackdrop = this::fadeOutSearchBackdrop;
 
     private final InsetObserver.WindowInsetsAnimationListener mImeAnimListener =
             new InsetObserver.WindowInsetsAnimationListener() {
@@ -170,6 +175,9 @@ final class BoneSearchController {
                         if (dismissing) {
                             mToolbar.setAlpha(Math.max(0f, 1f - frac * 1.2f));
                             mChromeView.setSearchProgressImmediate(Math.max(0f, 1f - frac));
+                            if (mSearchBackdrop != null && mSearchBackdropActive) {
+                                mSearchBackdrop.setAlpha(Math.max(0f, 1f - frac * 1.4f));
+                            }
                         }
                     }
                 }
@@ -278,6 +286,12 @@ final class BoneSearchController {
         mToolbar.removeCallbacks(mFallbackOpen);
         mToolbar.removeCallbacks(mDismissAfterHide);
         mToolbar.removeCallbacks(mClearStrayFocus);
+        mToolbar.removeCallbacks(mFadeOutBackdrop);
+        hideSearchBackdropImmediate();
+        if (mSearchBackdrop != null && mSearchBackdrop.getParent() instanceof ViewGroup parent) {
+            parent.removeView(mSearchBackdrop);
+            mSearchBackdrop = null;
+        }
         clearPendingSuggestionsTx();
         BoneImeSync.clearOverride(mControls);
         if (mOmnibox != null && mFocusListener != null) {
@@ -303,6 +317,11 @@ final class BoneSearchController {
     }
 
     void cancelPendingSearch() {
+        clearPendingObserver();
+        if (mState == STATE_CLOSED) hideSearchBackdropImmediate();
+    }
+
+    private void clearPendingObserver() {
         if (mPendingSearch == null) return;
         mLayouts.removeObserver(mPendingSearch);
         mPendingSearch = null;
@@ -315,18 +334,20 @@ final class BoneSearchController {
     void openSearch(boolean newTab, @Nullable String text) {
         ToolbarManager tm = mActivity.getToolbarManager();
         if (tm == null) return;
+        mOpenedAsNewTab = newTab;
+        showSearchBackdrop();
         if (mLayouts.getActiveLayoutType() != LayoutType.BROWSING
                 || mLayouts.isLayoutStartingToShow(LayoutType.BROWSING)) {
             if (mLayouts.getActiveLayoutType() == LayoutType.BONE_SWITCHER) {
-                BoneSwitcherLayout.closeToCenteredCard(mLayouts);
+                BoneSwitcherLayout.exitImmediatelyForSearch(mLayouts);
             }
-            cancelPendingSearch();
+            clearPendingObserver();
             LayoutStateObserver pending =
                     new LayoutStateObserver() {
                         @Override
                         public void onFinishedShowing(@LayoutType int layoutType) {
                             if (layoutType != LayoutType.BROWSING) return;
-                            cancelPendingSearch();
+                            clearPendingObserver();
                             beginSearchNow(newTab, text);
                         }
                     };
@@ -334,7 +355,7 @@ final class BoneSearchController {
             mLayouts.addObserver(pending);
             return;
         }
-        cancelPendingSearch();
+        clearPendingObserver();
         beginSearchNow(newTab, text);
     }
 
@@ -393,6 +414,7 @@ final class BoneSearchController {
         if (hasFocus) {
             mState = keyboardShowing() ? STATE_OPEN : STATE_OPENING;
             mSawKeyboard = keyboardShowing();
+            showSearchBackdrop();
             BoneBar.setSearchVisible(mToolbar, true);
             mChromeView.setSearchActive(true);
             mControls.setVisibility(View.VISIBLE);
@@ -415,6 +437,9 @@ final class BoneSearchController {
                 mToolbar.postDelayed(mFallbackOpen, FALLBACK_OPEN_MS);
             }
         } else {
+            boolean submittedNewTab =
+                    mSearchBackdropActive && mOpenedAsNewTab && !BoneOmnibox.isNewTabSearch();
+            mOpenedAsNewTab = false;
             mState = STATE_CLOSED;
             mSawKeyboard = false;
             mAnimatingIme = false;
@@ -425,6 +450,14 @@ final class BoneSearchController {
             resetSuggestionsImmediate();
             BoneBar.setSearchVisible(mToolbar, false);
             mChromeView.setSearchActive(false);
+            if (submittedNewTab) {
+                // Hold the backdrop briefly across the 1-2 frame handoff while the new tab
+                // becomes active so the previous tab never flashes through.
+                mToolbar.removeCallbacks(mFadeOutBackdrop);
+                mToolbar.postDelayed(mFadeOutBackdrop, 140);
+            } else {
+                hideSearchBackdropImmediate();
+            }
         }
     }
 
@@ -561,6 +594,92 @@ final class BoneSearchController {
             if (found != null) return found;
         }
         return null;
+    }
+
+    private void showSearchBackdrop() {
+        mToolbar.removeCallbacks(mFadeOutBackdrop);
+        if (!(mControls.getParent() instanceof ViewGroup parent)) return;
+        if (mSearchBackdrop == null) {
+            View backdrop = new View(mActivity);
+            backdrop.setClickable(false);
+            backdrop.setFocusable(false);
+            backdrop.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            mSearchBackdrop = backdrop;
+        }
+        // Keep the backdrop strictly below suggestions and controls, right above compositor content.
+        int desiredIndex = 1;
+        View suggestions = suggestionsView();
+        if (suggestions != null && suggestions.getParent() == parent) {
+            desiredIndex = Math.max(0, parent.indexOfChild(suggestions));
+        } else {
+            int controlsIdx = parent.indexOfChild(mControls);
+            if (controlsIdx >= 0) desiredIndex = Math.min(desiredIndex, controlsIdx);
+        }
+        if (mSearchBackdrop.getParent() != parent) {
+            if (mSearchBackdrop.getParent() instanceof ViewGroup oldParent) {
+                oldParent.removeView(mSearchBackdrop);
+            }
+            parent.addView(
+                    mSearchBackdrop,
+                    Math.min(desiredIndex, parent.getChildCount()),
+                    new ViewGroup.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.MATCH_PARENT));
+        } else {
+            int curIdx = parent.indexOfChild(mSearchBackdrop);
+            if (suggestions != null
+                    && suggestions.getParent() == parent
+                    && curIdx > parent.indexOfChild(suggestions)) {
+                parent.removeView(mSearchBackdrop);
+                parent.addView(
+                        mSearchBackdrop,
+                        Math.max(0, parent.indexOfChild(suggestions)),
+                        new ViewGroup.LayoutParams(
+                                ViewGroup.LayoutParams.MATCH_PARENT,
+                                ViewGroup.LayoutParams.MATCH_PARENT));
+            }
+        }
+        mSearchBackdrop.animate().cancel();
+        mSearchBackdrop.setBackgroundColor(searchBackdropColor());
+        mSearchBackdrop.setAlpha(1f);
+        mSearchBackdrop.setVisibility(View.VISIBLE);
+        mSearchBackdropActive = true;
+    }
+
+    private void fadeOutSearchBackdrop() {
+        if (mSearchBackdrop == null || !mSearchBackdropActive) return;
+        mSearchBackdropActive = false;
+        View backdrop = mSearchBackdrop;
+        backdrop.animate()
+                .alpha(0f)
+                .setDuration(140)
+                .withEndAction(
+                        () -> {
+                            if (!mSearchBackdropActive) {
+                                backdrop.setVisibility(View.GONE);
+                                backdrop.setAlpha(1f);
+                            }
+                        })
+                .start();
+    }
+
+    private void hideSearchBackdropImmediate() {
+        mToolbar.removeCallbacks(mFadeOutBackdrop);
+        mSearchBackdropActive = false;
+        if (mSearchBackdrop != null) {
+            mSearchBackdrop.animate().cancel();
+            mSearchBackdrop.setVisibility(View.GONE);
+            mSearchBackdrop.setAlpha(1f);
+        }
+    }
+
+    private int searchBackdropColor() {
+        boolean incognito =
+                mActivity.areTabModelsInitialized()
+                        && mActivity.getTabModelSelector().isIncognitoSelected();
+        int uiMode = mActivity.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK;
+        boolean dark = incognito || uiMode == Configuration.UI_MODE_NIGHT_YES;
+        return dark ? 0xFF0B0B0D : 0xFFF5F5F7;
     }
 
     private int currentImeBottom() {
