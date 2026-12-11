@@ -16,5 +16,5 @@ Closing the current tab normally takes two steps (swipe up into the card switche
   1. Upward card lift reaches `CLOSE_LIFT` (`150` proto units, total ~`507` proto units of travel), AND
   2. The finger physically reaches the top 30% of the screen (`rawY <= screenH * 0.30f`).
   A fast short flick up from the bottom bar therefore ALWAYS opens the card switcher and never accidentally closes a tab.
-- **Feedback:** crossing the commit line fires `BoneHaptics.armed` and switches the header from `"N tabs"` to coral-red `"Release to close"`. Pulling back down below the threshold fires `BoneHaptics.disarmed` and settles cleanly into the switcher.
+- **Feedback:** haptic only — crossing the commit line fires `BoneHaptics.armed`, and pulling back down below the threshold fires `BoneHaptics.disarmed` and settles cleanly into the switcher (no `"Release to close"` text/pill overlay, per owner feedback).
 - **On release while armed:** launches the card off the top, closes the tab with Chromium's Undo snackbar (Bone's floating glass toast), and transitions directly back to the adjacent tab (or `BoneEmptyTabPage` if it was the last tab) instead of staying in the switcher.

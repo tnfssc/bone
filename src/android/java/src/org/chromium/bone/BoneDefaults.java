@@ -52,8 +52,16 @@ final class BoneDefaults {
         // A new tab the user opens starts with the keyboard up in the omnibox. Not the NTP shown
         // at startup: that needs a hook. [off]
         new Feature(ChromeFeatureList.ANDROID_OMNIBOX_FOCUSED_NEW_TAB_PAGE),
-        // "Darken websites" checkbox in Settings > Theme, per-site exceptions. [off]
-        new Feature(ChromeFeatureList.DARKEN_WEBSITES_CHECKBOX_IN_THEMES_SETTING),
+        // "Darken websites" checkbox in Settings > Theme (opt-in, OFF by default so sites keep
+        // their own colours unless the user chooses to darken them). [off]
+        new Feature(
+                ChromeFeatureList.DARKEN_WEBSITES_CHECKBOX_IN_THEMES_SETTING,
+                value("opt_out", false)),
+        // Put "Search settings" inside MainSettings' own list header instead of the shared AppBar,
+        // eliminating the 64 dp layout jump when opening Settings or entering/leaving every submenu
+        // (SettingsSearchCoordinator otherwise animates search_box VISIBLE/GONE after transitions).
+        // [off]
+        new Feature(ChromeFeatureList.SETTINGS_SEARCH_COLLAPSIBLE_SEARCH_BOX),
         // New tab page themes stay (Customize sheet), but nothing pushes them: no "Now you can
         // customize your homepage" sheet on the second NTP, no theme promo card. The theme IPH
         // that replaces the sheet is off below. [on: sheet once, promo card every 7 days]
@@ -90,6 +98,10 @@ final class BoneDefaults {
         "AimEnabled",
         // Price-change module on the new tab page. [on; Java CachedFlag default on]
         ChromeFeatureList.PRICE_CHANGE_MODULE,
+        // Auto-dark website education banners (both opt-out and opt-in): users can toggle
+        // "Darken websites" in Settings > Appearance > Theme without a nag banner. [on]
+        "IPH_AutoDarkUserEducationMessage",
+        "IPH_AutoDarkUserEducationMessageOptIn",
         // The NTP theme bubble, shown once the tip sheet is off (see NewTabPageCustomizationV2
         // above; NtpCustomizationPromoManager.canShowCustomizationIph). [on]
         "IPH_NewTabPageThemeCustomization",

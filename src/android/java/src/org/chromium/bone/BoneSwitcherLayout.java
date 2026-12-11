@@ -8,7 +8,6 @@ import android.content.Context;
 import android.graphics.Color;
 import android.graphics.RectF;
 import android.graphics.Typeface;
-import android.graphics.drawable.GradientDrawable;
 import android.os.SystemClock;
 import android.text.TextUtils;
 import android.util.TypedValue;
@@ -213,7 +212,6 @@ public class BoneSwitcherLayout extends Layout {
     private static final float LONG_CLOSE_DEADZONE = 40f;
     /** Finger must physically reach the top 30% of the screen to arm direct bar-swipe close. */
     private static final float LONG_CLOSE_TOP_FRAC = 0.30f;
-    private static final int CLOSE_ARMED_COLOR = 0xFFFF6B6B;
     private int mBarMode = MODE_NONE;
     // An upward bar swipe asked for the switcher; show() must keep the progress it drives.
     private boolean mEntryPending;
@@ -1442,23 +1440,9 @@ public class BoneSwitcherLayout extends Layout {
         int n = mCards.size();
         if (n == 0) {
             header.setAlpha(0f);
-        } else if (mBarLongCloseArmed) {
-            String prompt = "Release to close";
-            if (!prompt.contentEquals(header.getText())) header.setText(prompt);
-            header.setTextColor(CLOSE_ARMED_COLOR);
-            if (header.getBackground() == null) {
-                GradientDrawable pill = new GradientDrawable();
-                pill.setColor(0xE61C1214);
-                pill.setCornerRadius(999f);
-                pill.setStroke(Math.max(1, Math.round(f.unit)), 0x66FF6B6B);
-                header.setBackground(pill);
-            }
-            header.setAlpha(clamp(f.s * 1.6f - 0.5f, 0, 1));
         } else {
             String count = n == 1 ? "1 tab" : n + " tabs";
             if (!count.contentEquals(header.getText())) header.setText(count);
-            header.setTextColor(Color.WHITE);
-            if (header.getBackground() != null) header.setBackground(null);
             float headerFade = 1f;
             if (n == 1 && mCards.get(0).lift.x < 0) {
                 headerFade = Math.max(0f, 1f + mCards.get(0).lift.x / 520f);

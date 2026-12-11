@@ -213,6 +213,9 @@ public final class BoneSettings {
         if (!HIDDEN.containsKey(fragment.getClass().getName())) return;
         RecyclerView list = page.getListView();
         if (list == null) return;
+        // Suppress DefaultItemAnimator row-slide jank when hidden rows are pruned on submenus
+        // (MainSettings already nulls its item animator; submenus like Privacy/Appearance do not).
+        list.setItemAnimator(null);
         list.addOnChildAttachStateChangeListener(
                 new RecyclerView.OnChildAttachStateChangeListener() {
                     @Override
