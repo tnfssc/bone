@@ -1,0 +1,83 @@
+# Copyright 2026 The Bone Authors
+# Use of this source code is governed by the MIT license that can be found in
+# the LICENSE file.
+
+import("//build/config/android/rules.gni")
+import("//third_party/node/node.gni")
+
+# The filter lists in lists/ (licences in lists.json), preprocessed, joined
+# and brotli-compressed into one asset read by //bone/adblock at startup; the
+# lists marked "documents" also into a second, for top-level navigations; and
+# list_catalog.h, what the on-device updater needs to know about each list.
+action("lists") {
+  script = "make_lists.py"
+  _brotli = "//third_party/brotli:brotli($host_toolchain)"
+  _brotli_exe = get_label_info(_brotli, "root_out_dir") + "/" +
+                get_label_info(_brotli, "name")
+  inputs = [
+    _brotli_exe,
+    "lists.json",
+  ]
+  _manifest = read_file("lists.json", "json")
+  foreach(list, _manifest.lists) {
+    inputs += [ "lists/${list.id}.txt" ]
+  }
+  outputs = [
+    "$target_gen_dir/bone_adblock_lists.br",
+    "$target_gen_dir/bone_adblock_documents.br",
+    "$target_gen_dir/list_catalog.h",
+  ]
+  args = [
+    "--manifest",
+    rebase_path("lists.json", root_build_dir),
+    "--brotli",
+    rebase_path(_brotli_exe, root_build_dir),
+    "--output",
+    rebase_path(outputs[0], root_build_dir),
+    "--documents-output",
+    rebase_path(outputs[1], root_build_dir),
+    "--catalog-output",
+    rebase_path(outputs[2], root_build_dir),
+  ]
+  deps = [ _brotli ]
+}
+
+# Scriptlet and redirect resources (resources.json, files in resources/,
+# licences there), assembled like Brave's resources.json and brotli-compressed
+# into one asset.
+node("resources") {
+  script = "//third_party/node/node.py"
+  _manifest = read_file("resources.json", "json")
+  inputs = [
+    "make_resources.mjs",
+    "resources.json",
+  ]
+  foreach(source, _manifest.sources) {
+    foreach(file, source.files) {
+      inputs += [ "resources/${source.id}/${file.path}" ]
+    }
+  }
+  _work = "$target_gen_dir/resources_work"
+  outputs = [ "$target_gen_dir/bone_adblock_resources.br" ]
+  args = [
+    rebase_path("make_resources.mjs", root_build_dir),
+    "--manifest",
+    rebase_path("resources.json", root_build_dir),
+    "--work",
+    rebase_path(_work, root_build_dir),
+    "--output",
+    rebase_path(outputs[0], root_build_dir),
+  ]
+}
+
+# Stored uncompressed (they are brotli already) so the browser can map them
+# straight out of the APK (base::android::OpenApkAsset).
+android_assets("lists_assets") {
+  sources = filter_exclude(get_target_outputs(":lists"), [ "*.h" ]) +
+            get_target_outputs(":resources")
+  disable_compression = true
+  deps = [
+    ":lists",
+    ":resources",
+  ]
+}

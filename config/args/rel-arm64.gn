@@ -1,0 +1,64 @@
+# Release-style build for arm64 phones (Android 15+): what would ship, minus a
+# real signing key and a confirmed package id (see the end of this file). Slow
+# to build (ThinLTO + PGO, hours); use dev-arm64 for iteration.
+target_os = "android"
+target_cpu = "arm64"
+# Android 15 (API 35) minimum: sets android:minSdkVersion="35" and R8
+# --min-api=35 (drops pre-API-35 Java compat/desugaring). Keep
+# android_ndk_api_level at upstream's tested default (29) so C++ stays on
+# Chromium's CI-tested NDK ABI.
+default_min_sdk_version = 35
+android_ndk_api_level = 29
+is_debug = false
+# Official mode: ThinLTO, -O2 everywhere, R8-optimized Java (is_java_debug must
+# be false; config.gni asserts the two are exclusive), no debuggable flag,
+# Java asserts off. CFI stays off (its Android default, is_cfi in
+# build/config/sanitizers/sanitizers.gni): it would add link time and RAM.
+is_official_build = true
+dcheck_always_on = false
+is_java_debug = false
+# enable_android_secondary_abi stays at its official default (true), although
+# Bone ships 64-bit only: official + stable + 64-bit always defines
+# //chrome/android:validate_expectations (chrome/android/expectations/
+# expectations.gni, plain variables, not args), which needs the 32-bit bundle
+# targets, so gn gen fails with it off. It costs only gn time:
+# chrome_public_apk asserts it has no deps on the 32-bit toolchain, so no
+# 32-bit arm library is built or packaged.
+# Stripped libraries in the APK either way; 0 keeps the ThinLTO link smaller on
+# this 30 GB machine. Native crash stacks then need a rebuild to symbolize.
+symbol_level = 0
+blink_symbol_level = 0
+v8_symbol_level = 0
+# PGO: official builds default chrome_pgo_phase to 2 on high-end Android, using
+# chrome/android/orderfiles/arm64/pgo_profile.arm64.profdata (present,
+# checkout_pgo_profiles in .gclient). AFDO is then off by design (the two are
+# exclusive). The orderfile trained on that same profile is only used upstream
+# with the internal repo, so point at it here: startup code is laid out
+# together in libchrome, fewer page faults on a cold start.
+chrome_orderfile_path = "//chrome/android/orderfiles/arm64/orderfile.arm64.out"
+# V8 context snapshot off (official arm64 defaults include_both_v8_snapshots =
+# true, tools/v8_context_snapshot/v8_context_snapshot.gni). Generating it builds
+# all of Blink a second time for the host (clang_x64_v8_arm64: ~28k extra
+# objects, +65% build steps here). Costs some speed creating each page's Blink
+# context. Turn it back on for a build that ships, once a machine and the time
+# allow, and test it on a device.
+include_both_v8_snapshots = false
+use_v8_context_snapshot = false
+# Stable channel: Developer options row hidden (shown for CHANNEL <= DEV), no
+# strict-mode checks, no trace-event bytecode rewriting or Java location
+# rewriting. The package id is set below, so the channel adds no suffix.
+android_channel = "stable"
+# Official default is already "off"; explicit so lint/errorprone never run here.
+android_static_analysis = "off"
+treat_warnings_as_errors = false
+# Unbranded builds otherwise load Google's test experiment config (Gemini, bottom bar trials, ...).
+disable_fieldtrial_testing_config = true
+# H.264/AAC: without these most news and social video does not play. Every shipping Chromium
+# browser sets them; the codecs carry patent licensing terms the owner should know about.
+proprietary_codecs = true
+ffmpeg_branding = "Chrome"
+# Release package id, so this installs beside the dev build (org.bone.browser.dev).
+# NOT FIT FOR PUBLISHING: org.bone.browser is a placeholder the owner has not
+# confirmed (it can never change once published; docs/BRANDING.md), and the APK
+# is signed with Chromium's public debug keystore (android_keystore_* unset).
+chrome_public_manifest_package = "org.bone.browser"

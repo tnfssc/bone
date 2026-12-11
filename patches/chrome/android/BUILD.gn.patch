@@ -1,0 +1,44 @@
+diff --git a/chrome/android/BUILD.gn b/chrome/android/BUILD.gn
+index 31655cd27510814d640298abf29b6cd18017cfc0..d11e7ea44937b9dfe6b247e4aba4b540e104d731 100644
+--- a/chrome/android/BUILD.gn
++++ b/chrome/android/BUILD.gn
+@@ -26,6 +26,7 @@ if (_is_default_toolchain) {
+   import("//chrome/android/expectations/expectations.gni")
+   import("//chrome/android/features/dev_ui/dev_ui_module.gni")
+   import("//chrome/android/features/tab_ui/tab_management_java_sources.gni")
++  import("//bone/android/chrome_java_sources.gni")
+   import("//chrome/android/feed/feed_java_sources.gni")
+   import("//chrome/android/modules/chrome_bundle_tmpl.gni")
+   import("//chrome/browser/commerce/price_tracking/android/java_sources.gni")
+@@ -315,6 +316,7 @@ if (_is_default_toolchain) {
+       "//base:tristate_java",
+       "//base:virtual_document_path_java",
+       "//base/version_info/android:version_constants_java",
++      "//bone/android:chrome_java",
+       "//cc:cc_java",
+       "//cc/mojom:android_mojo_bindings_java",
+       "//chrome/android/features/keyboard_accessory:public_java",
+@@ -899,6 +901,7 @@ if (_is_default_toolchain) {
+     sources += internal_tab_management_java_sources
+ 
+     srcjar_deps += [ ":chrome_jni_headers" ]
++    sources += bone_chrome_java_sources
+ 
+     resources_package = "org.chromium.chrome"
+ 
+@@ -2120,6 +2123,7 @@ if (_is_default_toolchain) {
+   chrome_public_apk_or_module_tmpl("chrome_public_apk") {
+     target_type = "android_apk"
+     apk_name = "ChromePublic"
++    library_always_compress = [ ".so" ] # Bone: shrink APK ~110 MB with extractNativeLibs=true.
+     if (defined(android_app_secondary_abi)) {
+       # Ensure 64-bit chrome does not depend on 32-bit things.
+       assert_no_deps =
+@@ -2961,6 +2965,7 @@ if (_is_default_toolchain) {
+       "java/src/org/chromium/chrome/browser/webapps/WebappRegistry.java",
+       "java/src/org/chromium/chrome/browser/xr/scenecore/XrModuleBridge.java",
+     ]
++    sources += bone_chrome_jni_sources
+ 
+     if (enable_printing) {
+       sources += [

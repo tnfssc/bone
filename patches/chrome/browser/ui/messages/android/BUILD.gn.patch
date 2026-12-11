@@ -1,0 +1,12 @@
+diff --git a/chrome/browser/ui/messages/android/BUILD.gn b/chrome/browser/ui/messages/android/BUILD.gn
+index 6aea71fdfe3e90a464c9326075a3a5a37b1ca5a3..5c0d106dc76a54b455efc9e4e95c4593d0daa854 100644
+--- a/chrome/browser/ui/messages/android/BUILD.gn
++++ b/chrome/browser/ui/messages/android/BUILD.gn
+@@ -34,6 +34,7 @@ android_library("java") {
+   deps = [
+     ":java_resources",
+     "//base:base_java",
++    "//bone/android:ui_java",
+     "//build/android:build_java",
+     "//chrome/browser/flags:java",
+     "//chrome/browser/ui/android/edge_to_edge:java",

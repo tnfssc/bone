@@ -1,0 +1,13 @@
+diff --git a/chrome/browser/ui/page_info/BUILD.gn b/chrome/browser/ui/page_info/BUILD.gn
+index 2dc75f54bbfcd9c579e5296173f5437fb2609ff0..6ab8312a250a0d9e3573ca7e059af3e53af7003e 100644
+--- a/chrome/browser/ui/page_info/BUILD.gn
++++ b/chrome/browser/ui/page_info/BUILD.gn
+@@ -59,7 +59,7 @@ source_set("impl") {
+     "chrome_page_info_delegate.cc",
+     "chrome_page_info_ui_delegate.cc",
+   ]
+-  deps = []
++  deps = [ "//bone/adblock:features" ]
+ 
+   if (is_android) {
+     deps += [ "//chrome/browser/android:resource_mapper" ]

@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Bone's geometric mark: six C1-tangent circular arcs rotated 45 degrees on a
+     24-unit grid. Source of every Bone icon: scripts/branding.py reads id="mark".
+     Copyright 2026 The Bone Authors, MIT. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24">
+  <path id="mark" fill="#F4F4F6" fill-rule="nonzero"
+        d="M5.20,12.25 A6.14,6.14 0 0,0 12.25,5.20 A3.28,3.28 0 1,1 18.71,5.29 A3.28,3.28 0 1,1 18.80,11.75 A6.14,6.14 0 0,0 11.75,18.80 A3.28,3.28 0 1,1 5.29,18.71 A3.28,3.28 0 1,1 5.20,12.25Z"/>
+</svg>

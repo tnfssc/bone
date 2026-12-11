@@ -1,0 +1,478 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<meta name="theme-color" content="#111113">
+<title>Bone: the bar and the site's bottom UI</title>
+<style>
+html,body{margin:0;height:100%;background:#111113;overflow:hidden;overscroll-behavior:none}
+body{font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;-webkit-tap-highlight-color:transparent}
+#app{position:fixed;left:0;top:0;right:0;bottom:0;display:flex;flex-direction:column;align-items:center}
+#ctl{width:100%;max-width:440px;box-sizing:border-box;padding:6px 8px 3px;color:#e4e4e7;flex:none}
+.row{display:flex;align-items:center;gap:5px;margin:0 0 5px;overflow-x:auto;scrollbar-width:none}
+.row::-webkit-scrollbar{display:none}
+.row>span{font:600 10px/1.1 system-ui,sans-serif;letter-spacing:.05em;text-transform:uppercase;color:#71717a;width:56px;flex:none}
+.c{flex:none;font:500 12.5px/1 system-ui,sans-serif;color:#d4d4d8;background:#232327;border:0;border-radius:14px;height:28px;padding:0 9px;cursor:pointer;white-space:nowrap}
+.c.on{background:#e8612d;color:#fff;font-weight:600}
+.c i{font-style:normal;opacity:.62;font-weight:400}
+.c b{color:#fbbf24;font-weight:400}
+.c.on b{color:#fff}
+#fs{margin-left:auto;background:none;color:#a1a1aa;font-size:16px;padding:0 6px}
+#why{font:12px/1.35 system-ui,sans-serif;color:#a1a1aa;margin:1px 0 2px;min-height:16px}
+#why b{color:#fbbf24;font-weight:400}
+#stage{flex:1 1 auto;width:100%;position:relative;min-height:0}
+#bezel{position:absolute;left:0;top:0;right:0;bottom:0}
+.desk #bezel{right:auto;bottom:auto;left:50%;top:4px;padding:8px;border-radius:50px;background:#26262b;transform-origin:0 0}
+#scr{position:relative;width:100%;height:100%;overflow:hidden;background:#000;touch-action:none;user-select:none;-webkit-user-select:none;outline:none}
+.desk #scr{border-radius:42px}
+#scr *{pointer-events:none}
+#scr [data-tap]{pointer-events:auto}
+#world{position:absolute;left:0;top:0;right:0;bottom:0;overflow:hidden;background:#2a2a2e;transform-origin:50% 60%}
+#sb{position:absolute;left:0;right:0;top:0;height:24px;background:#faf8fe;color:#1d1b20;font:500 13px/24px system-ui,sans-serif;padding:0 18px;display:none;justify-content:space-between;box-sizing:border-box;z-index:3}
+.desk #sb{display:flex}
+#sb i{display:inline-block;width:20px;height:10px;border-radius:3px;background:#22c55e;position:relative;top:1px}
+#vp{position:absolute;left:0;right:0;overflow:hidden;transform-origin:50% 45%;will-change:transform}
+#content{position:absolute;left:0;right:0;top:0;will-change:transform}
+#head{position:absolute;left:0;right:0;top:0;z-index:2}
+#fixed{position:absolute;left:0;right:0;bottom:0;z-index:2}
+#tb{position:absolute;left:0;right:0;bottom:0;background:#faf8fe;box-shadow:inset 0 1px 0 #e7e5eb;z-index:5;will-change:transform}
+#pill{position:absolute;left:8px;right:8px;bottom:40px;height:56px;border-radius:28px;background:#e7e7f1;display:flex}
+#pill .s{flex:1;display:flex;align-items:center;justify-content:center;position:relative}
+#pill .s u{position:absolute;width:48px;height:48px;border-radius:50%;background:#000;opacity:0}
+#pill .cnt{width:19px;height:19px;border:2px solid #1f1f1f;border-radius:5px;font:700 11px/19px system-ui,sans-serif;text-align:center;color:#1f1f1f}
+#pill .plus{width:56px;height:40px;border-radius:20px;background:#e8612d;display:flex;align-items:center;justify-content:center}
+#scrim{position:absolute;left:0;right:0;top:0;bottom:0;background:#000;opacity:0;z-index:6}
+#kb{position:absolute;left:0;right:0;bottom:0;height:262px;background:#e8eaed;z-index:7;padding:10px 3px 0;box-sizing:border-box;transform:translateY(100%)}
+#kb .r{display:flex;justify-content:center;gap:5px;margin-bottom:10px}
+#kb .k{flex:0 0 calc(10% - 5px);height:44px;border-radius:6px;background:#fff;color:#202124;font:400 19px/44px system-ui,sans-serif;text-align:center;box-shadow:0 1px 0 #c4c7cc}
+#kb .k.sp{flex-basis:50%}
+#bub{position:absolute;left:0;top:0;z-index:8;overflow:hidden;display:flex;align-items:center;justify-content:center;white-space:nowrap;will-change:transform}
+#bub span{position:absolute;left:0;right:0;text-align:center;font-weight:500}
+#bub .ph{opacity:0}
+#bub .caret{display:inline-block;width:2px;height:20px;background:#e8612d;vertical-align:middle;margin-right:2px}
+#gh{position:absolute;left:50%;bottom:10.5px;width:108px;height:3px;margin-left:-54px;border-radius:2px;background:#646366;z-index:20}
+#dot{position:absolute;left:0;top:0;width:40px;height:40px;margin:-20px 0 0 -20px;border-radius:50%;background:rgba(120,120,130,.35);border:2px solid rgba(255,255,255,.9);box-shadow:0 1px 8px rgba(0,0,0,.4);z-index:30;opacity:0}
+#meas{position:absolute;visibility:hidden;font:500 15px system-ui,sans-serif;white-space:nowrap}
+
+/* the three sites, sized as the test pages in .tmp/qa2/www */
+.nav-s{background:#fafafa;font:16px system-ui,sans-serif;color:#111}
+.nav-s header{padding:14px 16px;font-weight:600;font-size:20px;background:#fff;border-bottom:1px solid #eee}
+.nav-s .card{background:#fff;margin:10px 12px;border-radius:12px;padding:14px;box-shadow:0 1px 2px #0002;line-height:1.35}
+.nav-s .card b{display:block;margin-bottom:6px}
+.fl{background:#e9e9ee!important}
+.n-nav{height:64px;background:#fff;border-top:1px solid #ddd;display:flex;font:11px system-ui,sans-serif}
+.n-nav a{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;color:#555;gap:3px;position:relative}
+.n-nav a i{width:24px;height:24px;border-radius:6px;background:#bbb;display:block}
+.n-nav a.on{color:#1565c0}
+.n-nav a.on i{background:#1565c0}
+.n-nav a.hit::before{content:"";position:absolute;left:50%;top:50%;width:64px;height:56px;margin:-28px 0 0 -32px;border-radius:28px;background:rgba(21,101,192,.12)}
+.chat-s{background:#ece5dd;font:15px system-ui,sans-serif;color:#111}
+.c-head{padding:12px 16px;background:#075e54;color:#fff;font-weight:600;font-size:16px;line-height:18px}
+.chat-s .m{max-width:72%;margin:8px 12px;padding:8px 10px;border-radius:10px;background:#fff;width:max-content;line-height:1.3}
+.chat-s .me{margin-left:auto;background:#dcf8c6}
+.c-form{display:flex;gap:8px;padding:8px;background:#f0f0f0;align-items:center}
+.c-in{flex:1;height:46px;border-radius:23px;background:#fff;font:16px/46px system-ui,sans-serif;color:#999;padding:0 16px;box-sizing:border-box;white-space:nowrap;overflow:hidden}
+.c-in.focus{box-shadow:inset 0 0 0 2px #128c7e;color:#111}
+.c-in .cr{display:none;width:2px;height:20px;background:#128c7e;vertical-align:middle;margin-right:1px}
+.c-in.focus .cr{display:inline-block}
+.c-send{width:46px;height:46px;border-radius:50%;background:#128c7e;display:flex;align-items:center;justify-content:center;flex:none}
+.c-send.hit{background:#0b6b60}
+.cart-s{background:#fff;font:15px system-ui,sans-serif;color:#111}
+.cart-s .img{height:300px;background:linear-gradient(135deg,#d7ccc8,#a1887f)}
+.cart-s main{padding:14px 16px}
+.cart-s h1{font-size:20px;margin:0 0 6px}
+.cart-s .p{font-size:22px;font-weight:700;margin:8px 0}
+.cart-s main p{margin:0 0 14px;line-height:1.3}
+.k-buy{background:#fff;border-top:1px solid #ddd;display:flex;align-items:center;gap:10px;padding:10px 12px}
+.k-buy .pr{font-weight:700;font-size:18px;font-family:system-ui,sans-serif}
+.k-fav{flex:0 0 48px;height:48px;border-radius:24px;background:#eee;display:flex;align-items:center;justify-content:center;font-size:20px;color:#222}
+.k-fav.on{color:#e11d48;background:#fde2e7}
+.k-add{flex:1;height:48px;border-radius:24px;background:#ff9800;color:#000;font:600 16px/48px system-ui,sans-serif;text-align:center}
+.k-add.on{background:#2e7d32;color:#fff}
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="ctl">
+    <div class="row" id="rSite"><span>Site</span>
+      <button class="c on" data-site="nav">Tab bar</button><button class="c" data-site="chat">Chat</button><button class="c" data-site="cart">Shop</button>
+      <button class="c" id="fs" title="Full screen">&#x26F6;</button></div>
+    <div class="row" id="rShown"><span>Bar up</span>
+      <button class="c on" data-shown="under">Page under <i>today</i></button><button class="c" data-shown="above">Page ends above <b>&#9733;</b></button></div>
+    <div class="row" id="rColl"><span>Scrolled</span>
+      <button class="c on" data-coll="stays">Stays <i>today</i></button><button class="c" data-coll="handle">Handle</button><button class="c" data-coll="hides">Hides</button><button class="c" data-coll="lifts">Lifts</button><button class="c" data-coll="strip">Strip <b>&#9733;</b></button></div>
+    <div id="why"><b>&#9733;</b> my pick: Bone never covers the site, and the address stays in sight.</div>
+  </div>
+  <div id="stage"><div id="bezel"><div id="scr" tabindex="0">
+    <div id="world">
+      <div id="sb"><span>9:41</span><span><i></i></span></div>
+      <div id="vp"><div id="content"></div><div id="head"></div><div id="fixed"></div></div>
+      <div id="tb"><div id="pill">
+        <div class="s"><u></u><svg id="rl" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#1f1f1f" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 4v6h-6"/><path d="M20 15a8.5 8.5 0 1 1-1.9-8.9L21 10"/></svg></div>
+        <div class="s"><u></u><div class="cnt">6</div></div>
+        <div class="s"><u></u><div class="plus"><svg width="20" height="20" viewBox="0 0 20 20" stroke="#fff" stroke-width="2.6" stroke-linecap="round"><path d="M10 2v16M2 10h16"/></svg></div></div>
+        <div class="s"><u></u><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#1f1f1f" stroke-width="2.1" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><path d="M14 14h3v3h-3zM20 14v2M14 20h2.5M19.5 19.5h1.5v1.5h-1.5z"/></svg></div>
+        <div class="s"><u></u><svg width="6" height="20" viewBox="0 0 6 20" fill="#1f1f1f"><circle cx="3" cy="3" r="2.3"/><circle cx="3" cy="10" r="2.3"/><circle cx="3" cy="17" r="2.3"/></svg></div>
+      </div></div>
+      <div id="scrim"></div>
+      <div id="kb"></div>
+      <div id="bub"><span id="dom"></span><span class="ph" id="ph"><i class="caret"></i>Search or type URL</span></div>
+    </div>
+    <div id="gh"></div>
+    <div id="dot"></div>
+    <span id="meas"></span>
+  </div></div></div>
+</div>
+<script>
+(() => {
+const $ = s => document.querySelector(s);
+const scr = $('#scr'), world = $('#world'), vp = $('#vp'), content = $('#content'), head = $('#head'), fixed = $('#fixed'),
+  tb = $('#tb'), pill = $('#pill'), bub = $('#bub'), dom = $('#dom'), ph = $('#ph'), kb = $('#kb'), scrim = $('#scrim'),
+  gh = $('#gh'), dot = $('#dot'), why = $('#why'), stage = $('#stage'), bezel = $('#bezel'), rl = $('#rl');
+const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+const lerp = (a, b, t) => a + (b - a) * t;
+const smooth = (a, b, v) => { const t = clamp((v - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
+let clock = () => performance.now();
+const now = () => clock();
+
+// BoneSpring: k 230, damping ratio 0.9.
+const K = 230, Z = 0.9;
+class Spring {
+  constructor(x = 0, eps = 0.001) { this.x = x; this.v = 0; this.t = x; this.eps = eps; }
+  set(x) { this.x = x; this.t = x; this.v = 0; }
+  to(t, v) { this.t = t; if (v !== undefined) this.v = v; }
+  step(dt) {
+    if (this.x === this.t && this.v === 0) return;
+    const a = -K * (this.x - this.t) - 2 * Math.sqrt(K) * Z * this.v;
+    this.v += a * dt; this.x += this.v * dt;
+    if (Math.abs(this.v) < this.eps * 8 && Math.abs(this.x - this.t) < this.eps) { this.x = this.t; this.v = 0; }
+  }
+}
+
+// ---- geometry, in dp from the screen bottom (emulator-5554, gesture nav; BoneBar, BoneBubble) ----
+const NAV = 24;          // navigation bar inset; the gesture handle sits in it
+const SYS = 32;          // mandatory system gesture inset: swipes below this are Android's
+const BAR = 100;         // toolbar 76 (4 + pill 56 + lift 16) + nav bar 24
+const PILL_B = 40, PILL_H = 56;
+const BUB_H = 32, BUB_B = 102;        // bubble bottom 6dp above the pill
+const BAND = 40;         // "page ends above": the row the bubble sits in (32 + 6 gap + 2)
+const COLL_B = 40;       // collapsed bubble bottom: 8dp above the gesture strip
+const STRIP = SYS;       // strip option: bottom controls keep this much (upstream min height)
+const KBH = 262;
+
+let W = 412, H = 892, SB = 24, desk = true;
+const opt = {site: 'nav', shown: 'under', coll: 'stays'};
+const col = new Spring(0), sq = new Spring(0), vx = new Spring(0, 0.3), vu = new Spring(0), sx = new Spring(0, 0.3), sy = new Spring(0, 0.3), rot = new Spring(0);
+const press = [0, 1, 2, 3, 4].map(() => new Spring(0));
+let scroll = 0, vy = 0, contentH = 0, fixedH = 0, domW = 140, g = null, maxScroll = 0, dotUp = -1e9, dotXY = [0, 0], flashes = [];
+let bubRect = {x: 0, y: 0, w: 0, h: 0}, vis = BAR, simKeep = false;
+
+// ---- the three sites ----
+const SITES = {
+  nav: {dom: 'townsquare.app', cls: 'nav-s', build() {
+    let h = '<header>Neighbourhood</header>';
+    for (let i = 1; i <= 14; i++) h += `<div class="card" data-tap="flash"><b>Post ${i}</b>Someone shared an update about the market, the park or the bus timetable. Tap to read more.</div>`;
+    content.innerHTML = h + '<div style="height:72px"></div>'; head.innerHTML = '';
+    fixed.innerHTML = '<div class="n-nav">' + ['Home', 'Search', 'Post', 'Inbox', 'Profile'].map((l, i) => `<a data-tap="nav:${i}"${i ? '' : ' class="on"'}><i></i>${l}</a>`).join('') + '</div>';
+  }},
+  chat: {dom: 'chat.web', cls: 'chat-s', build() {
+    const M = [['Are we still on for Saturday?', 0], ['Yes! 10 at the station?', 1], ['Perfect. Bring the map.', 0], ['Will do', 1], ['Also, can you grab bread on the way?', 0], ['Sure, sourdough?', 1], ['Any is fine', 0], ['Ok', 1], ['See you then', 0], ['\u{1F44B}', 1]];
+    let h = '<div style="height:42px"></div>';
+    for (let r = 0; r < 2; r++) for (const [t, me] of M) h += `<div class="m${me ? ' me' : ''}" data-tap="flash">${t}</div>`;
+    content.innerHTML = h + '<div id="tail" style="height:70px"></div>';
+    head.innerHTML = '<div class="c-head">Sam</div>';
+    fixed.innerHTML = '<div class="c-form"><div class="c-in" data-tap="input"><i class="cr"></i>Message</div><div class="c-send" data-tap="send"><svg width="20" height="20" viewBox="0 0 24 24" fill="#fff"><path d="M3 20.5 21 12 3 3.5 3 10l12 2-12 2z"/></svg></div></div>';
+  }},
+  cart: {dom: 'oakandiron.shop', cls: 'cart-s', build() {
+    let h = '<div class="img"></div><main><h1>Oak cutting board, 40 cm</h1><div class="p">&euro;34.90</div>';
+    for (let i = 1; i <= 14; i++) h += `<p data-tap="flash">Detail ${i}: solid oak, oiled finish, juice groove on one side, feet on the other. Hand wash only.</p>`;
+    content.innerHTML = h + '</main><div style="height:84px"></div>'; head.innerHTML = '';
+    fixed.innerHTML = '<div class="k-buy"><span class="pr">&euro;34.90</span><div class="k-fav" data-tap="fav">&#9825;</div><div class="k-add" data-tap="add">Add to cart</div></div>';
+  }}
+};
+function setSite(s) {
+  opt.site = s; const S = SITES[s];
+  vp.className = S.cls; S.build();
+  dom.textContent = S.dom; const m = $('#meas'); m.textContent = S.dom; domW = m.offsetWidth;
+  scroll = 0; vy = 0; col.set(0); sq.set(0); measure(); syncChips(); render();
+}
+function measure() { contentH = content.offsetHeight; fixedH = fixed.offsetHeight; }
+function syncChips() {
+  for (const b of document.querySelectorAll('[data-site]')) b.classList.toggle('on', b.dataset.site === opt.site);
+  for (const b of document.querySelectorAll('[data-shown]')) b.classList.toggle('on', b.dataset.shown === opt.shown);
+  for (const b of document.querySelectorAll('[data-coll]')) b.classList.toggle('on', b.dataset.coll === opt.coll);
+}
+kb.innerHTML = ['qwertyuiop', 'asdfghjkl', 'zxcvbnm'].map(r => `<div class="r">${[...r].map(k => `<div class="k">${k}</div>`).join('')}</div>`).join('') +
+  '<div class="r"><div class="k">?123</div><div class="k">,</div><div class="k sp"></div><div class="k">.</div><div class="k">&#x21B5;</div></div>';
+
+// ---- layout of the frame: full screen on a phone (1 css px = 1 dp), a phone at true size on a desktop ----
+function layout() {
+  desk = innerWidth > 560;
+  document.body.classList.toggle('desk', desk);
+  if (desk) {
+    W = 412; H = 892; SB = 24;
+    scr.style.width = W + 'px'; scr.style.height = H + 'px';
+    const S = Math.min(1, (stage.clientHeight - 12) / (H + 16));
+    bezel.style.transform = `scale(${S}) translateX(-50%)`;
+  } else {
+    scr.style.width = ''; scr.style.height = ''; bezel.style.transform = '';
+    W = scr.clientWidth || innerWidth; H = scr.clientHeight || innerHeight; SB = 0;
+  }
+  vp.style.top = SB + 'px';
+}
+
+// ---- what each option does ----
+const Hc = () => opt.shown === 'above' ? BAR + BAND : BAR;   // bottom controls height while shown
+const Hm = () => opt.coll === 'strip' ? STRIP : 0;            // ... and what they keep when scrolled away
+function collapsedBubble() {  // bottom, width, height, chip alpha, font size, text grey (0 white .. 1 dark), label opacity
+  const w = clamp(domW + 28, 120, 230);
+  switch (opt.coll) {
+    case 'handle': return {b: COLL_B - 3, w: 40, h: 6, a: 0.88, f: 15, ink: 0, lo: 0};
+    case 'lifts': return {b: fixedH + 8, w, h: BUB_H, a: 0.88, f: 15, ink: 0, lo: 1};
+    case 'strip': return {b: 16, w: domW * 0.8 + 8, h: 13, a: 0, f: 12, ink: 1, lo: 1};
+    case 'hides': return {b: BUB_B - Hc(), w, h: BUB_H, a: 0.88, f: 15, ink: 0, lo: 1};
+    default: return {b: COLL_B, w, h: BUB_H, a: 0.88, f: 15, ink: 0, lo: 1};
+  }
+}
+
+function render() {
+  const c = clamp(col.x, 0, 1), hc = Hc(), hm = Hm();
+  vis = hm + (hc - hm) * (1 - c);
+  const vpH = H - SB - vis;
+  vp.style.height = vpH + 'px';
+  maxScroll = Math.max(0, contentH - vpH);
+  scroll = clamp(scroll, 0, maxScroll);
+  content.style.transform = `translate3d(0,${-scroll}px,0)`;
+  const k = clamp(vu.x, 0, 1);
+  vp.style.transform = `translate3d(${vx.x}px,${-k * 30}px,0) scale(${1 - 0.16 * k})`;
+  vp.style.borderRadius = (Math.min(1, Math.abs(vx.x) / 40 + k * 3) * 18) + 'px';
+
+  tb.style.height = hc + 'px';
+  tb.style.transform = `translate3d(0,${(hc - hm) * c}px,0)`;
+  const q = clamp(sq.x, 0, 1);
+  pill.style.opacity = (opt.coll === 'strip' && opt.shown === 'under' ? 1 - smooth(0.25, 0.8, c) : 1);
+  tb.style.opacity = 1 - q;
+  press.forEach((p, i) => { pill.children[i].firstChild.style.opacity = clamp(p.x, 0, 1) * 0.1; });
+  rl.style.transform = `rotate(${rot.x * 360}deg)`;
+
+  // the bubble: shown spot -> option's collapsed form -> search box
+  const C = collapsedBubble(), w0 = clamp(domW + 28, 120, 230);
+  let b = opt.coll === 'hides' ? BUB_B - hc * c : lerp(BUB_B, C.b, c);
+  const cs = opt.coll === 'strip' ? smooth(0.35, 0.95, c) : c;  // the strip morph stays a chip until late
+  let w = lerp(w0, C.w, cs), h = lerp(BUB_H, C.h, cs), a = lerp(0.88, C.a, cs), f = lerp(15, C.f, cs), ink = smooth(0.45, 0.75, cs) * C.ink;
+  let lo = opt.coll === 'handle' ? 1 - smooth(0, 0.45, c) : 1, op = opt.coll === 'hides' ? 1 - smooth(0.55, 1, c) : 1;
+  b = lerp(b, KBH + 8, q); w = lerp(w, W - 16, q); h = lerp(h, 48, q); f = lerp(f, 16, q);
+  const light = q;  // grows into upstream's light focused field
+  const bg = [lerp(24, 236, light), lerp(24, 235, light), lerp(27, 243, light)];
+  const alpha = Math.max(a, q);
+  const tc = Math.round(lerp(lerp(255, 70, ink), 60, light));
+  bub.style.width = w + 'px'; bub.style.height = h + 'px'; bub.style.borderRadius = h / 2 + 'px';
+  bub.style.transform = `translate3d(${(W - w) / 2}px,${H - b - h}px,0)`;
+  bub.style.background = `rgba(${bg.map(Math.round).join(',')},${alpha})`;
+  bub.style.boxShadow = `0 2px 6px rgba(0,0,0,${0.2 * alpha}),inset 0 0 0 1px rgba(255,255,255,${0.08 * alpha * (1 - light)})`;
+  bub.style.opacity = op;
+  dom.style.font = `500 ${f}px/1 system-ui,sans-serif`; dom.style.color = `rgb(${tc},${tc},${tc + (ink > 0.5 ? 9 : 0)})`;
+  dom.style.opacity = lo * (1 - smooth(0.2, 0.6, q));
+  ph.style.opacity = smooth(0.5, 0.9, q); ph.style.font = '400 16px/1 system-ui,sans-serif'; ph.style.color = '#5f5e68';
+  bubRect = {x: (W - w) / 2, y: H - b - h, w, h};
+  kb.style.transform = `translate3d(0,${(1 - q) * (KBH + 4)}px,0)`;
+  scrim.style.opacity = 0.32 * q;
+
+  // the system's gestures move the whole app, as Android's home/quick-switch do
+  const sk = clamp(-sy.x / 500, 0, 0.3);
+  world.style.transform = `translate3d(${sx.x * 0.5}px,${sy.x * 0.25}px,0) scale(${1 - sk})`;
+  world.style.borderRadius = (sk > 0.002 || Math.abs(sx.x) > 1 ? 28 : 0) + 'px';
+  gh.style.transform = `translate3d(${sx.x * 0.7}px,${Math.min(0, sy.x * 0.4)}px,0)`;
+
+  const t = now(), on = g || simKeep ? 1 : clamp(1 - (t - dotUp) / 320, 0, 1);
+  dot.style.opacity = on * 0.9; dot.style.transform = `translate3d(${dotXY[0]}px,${dotXY[1]}px,0)`;
+  flashes = flashes.filter(([el, t0]) => { const live = t - t0 < 220; el.classList.toggle('fl', live); return live; });
+}
+
+// ---- who gets a touch ----
+function zoneAt(x, y) {
+  const b = H - y, c = clamp(col.x, 0, 1);
+  if (sq.t === 1 || sq.x > 0.02) return 'search';
+  if (opt.coll === 'handle' && c > 0.5) { if (Math.abs(x - W / 2) < 40 && Math.abs(b - COLL_B) < 16) return 'handle'; }
+  else if (x > bubRect.x - 4 && x < bubRect.x + bubRect.w + 4 && y > bubRect.y - 4 && y < bubRect.y + bubRect.h + 4 && bub.style.opacity > 0.5) return 'bubble';
+  if (b < vis) return opt.coll === 'strip' && c > 0.5 ? 'bubble' : 'bar';
+  if (opt.shown === 'under' && c < 0.05 && b < BUB_B + BUB_H) return 'band';  // today: beside the bubble, taps go to the page
+  return 'page';
+}
+function down(x, y) {
+  vy = 0; dotXY = [x, y];
+  g = {x0: x, y0: y, x, y, zone: zoneAt(x, y), sys: H - y < SYS, mode: null, s: [{x, y, t: now()}], sc0: scroll, col0: col.x, last: scroll};
+}
+function vel() {
+  const s = g.s, a = s[0], b = s[s.length - 1], dt = (b.t - a.t) / 1000;
+  return dt > 0.005 ? {x: (b.x - a.x) / dt, y: (b.y - a.y) / dt} : {x: 0, y: 0};
+}
+function decide(dx, dy) {
+  const side = Math.abs(dx) > Math.abs(dy), upw = !side && dy < 0, z = g.zone, c = col.x;
+  if (z === 'search') { g.mode = 'closesearch'; return; }
+  if (g.sys && (side || upw)) { g.mode = 'system'; return; }
+  if (z === 'bar' || z === 'band' || (z === 'bubble' && c < 0.5)) {
+    if (side) { g.mode = 'barside'; return; }
+    if (upw) { g.mode = 'barup'; return; }
+    g.mode = z === 'band' ? 'scroll' : 'barhide'; return;
+  }
+  g.mode = side ? 'none' : 'scroll';
+}
+function move(x, y) {
+  if (!g) return;
+  g.x = x; g.y = y; dotXY = [x, y]; g.s.push({x, y, t: now()}); if (g.s.length > 12) g.s.shift();
+  const dx = x - g.x0, dy = y - g.y0;
+  if (!g.mode) { if (Math.hypot(dx, dy) < 8) return; decide(dx, dy); g.bx = x; g.by = y; }
+  const mx = x - g.bx, my = y - g.by;
+  switch (g.mode) {
+    case 'scroll': {
+      scroll = clamp(g.sc0 - my, 0, maxScroll);
+      if (maxScroll > 40) col.set(clamp(col.x + (scroll - g.last) / 80, 0, 1));
+      g.last = scroll; break;
+    }
+    case 'barside': vx.set(mx * 0.45); break;
+    case 'barup': vu.set(clamp(-my / 320, 0, 1.1)); break;
+    case 'barhide': col.set(clamp(g.col0 + my / (Hc() - Hm()), 0, 1)); break;
+    case 'system': sx.set(Math.abs(mx) > Math.abs(my) ? mx : 0); sy.set(Math.min(0, my)); break;
+  }
+}
+function up() {
+  if (!g) return;
+  const v = vel(), G = g; g = null; dotUp = now();
+  switch (G.mode) {
+    case null: tap(G.x, G.y, G.zone); break;
+    case 'scroll': vy = clamp(-v.y, -4200, 4200); break;
+    case 'barside': vx.to(0, v.x * 0.45); break;
+    case 'barup': vu.to(0, -v.y / 320); break;
+    case 'barhide': { const cv = v.y / (Hc() - Hm()); col.to(col.x + cv * 0.15 > 0.5 ? 1 : 0, cv); break; }
+    case 'system': sx.to(0, v.x); sy.to(0, v.y); break;
+    case 'closesearch': sq.to(0); break;
+  }
+}
+
+// ---- taps: the site's controls react, or the bubble does ----
+function openSearch() { sq.to(1); vy = 0; }
+function tap(x, y, zone) {
+  if (zone === 'search') { sq.to(0); return; }
+  if (zone === 'handle') { col.to(0); return; }
+  if (zone === 'bubble') { openSearch(); return; }
+  if (zone === 'bar') {
+    const pillBot = PILL_B - (Hc() - vis), pb = H - y;
+    if (pb < pillBot || pb > pillBot + PILL_H) return;
+    const i = clamp(Math.floor((x - 8) / ((W - 16) / 5)), 0, 4);
+    press[i].set(1); press[i].to(0);
+    if (i === 0) { rot.set(0); rot.to(1); }
+    if (i === 2) openSearch();
+    return;
+  }
+  pageTap(x, y);
+}
+function pageTap(x, y) {
+  const r = scr.getBoundingClientRect(), S = r.width / W;
+  const el = document.elementsFromPoint(r.left + x * S, r.top + y * S).find(e => e.dataset && e.dataset.tap && vp.contains(e));
+  for (const f of fixed.querySelectorAll('.c-in')) if (!el || el.dataset.tap !== 'input' && el.dataset.tap !== 'send') f.classList.remove('focus');
+  if (!el) return;
+  const a = el.dataset.tap;
+  if (a === 'flash') flashes.push([el, now()]);
+  else if (a.startsWith('nav:')) { for (const n of fixed.querySelectorAll('a')) n.classList.remove('on', 'hit'); el.classList.add('on', 'hit'); setTimeout(() => el.classList.remove('hit'), 260); }
+  else if (a === 'input') el.classList.add('focus');
+  else if (a === 'send') {
+    el.classList.add('hit'); setTimeout(() => el.classList.remove('hit'), 200);
+    const m = document.createElement('div'); m.className = 'm me'; m.textContent = 'On my way \u{1F6B6}';
+    content.insertBefore(m, $('#tail')); measure(); scroll = 1e6;
+  }
+  else if (a === 'add') { el.classList.toggle('on'); el.textContent = el.classList.contains('on') ? 'Added ✓' : 'Add to cart'; }
+  else if (a === 'fav') { el.classList.toggle('on'); el.innerHTML = el.classList.contains('on') ? '&#9829;' : '&#9825;'; }
+}
+
+// ---- frame loop ----
+let last = now();
+function tick(t) {
+  const dt = clamp((t - last) / 1000, 0, 0.034); last = t;
+  for (let i = 0; i < 3; i++) { const h = dt / 3; for (const s of [col, sq, vx, vu, sx, sy, rot, ...press]) s.step(h); }
+  if (!(g && g.mode === 'scroll')) {
+    if (Math.abs(vy) > 6 && sq.t === 0) {
+      const b = scroll; scroll = clamp(scroll + vy * dt, 0, maxScroll);
+      if (scroll === 0 || scroll === maxScroll) vy = 0;
+      vy *= Math.exp(-dt * 2.4);
+      if (maxScroll > 40) col.set(clamp(col.x + (scroll - b) / 80, 0, 1));
+    } else {
+      vy = 0;
+      if (!(g && g.mode === 'barhide') && col.t !== 0 && col.t !== 1) col.to(col.x > 0.5 ? 1 : 0);
+    }
+    if (scroll < 2 && col.t === 1 && !(g && g.mode === 'barhide')) col.to(0);
+  }
+  render();
+}
+function frame() { tick(now()); requestAnimationFrame(frame); }
+
+// ---- input ----
+function pt(e) { const r = scr.getBoundingClientRect(), S = r.width / W; return [(e.clientX - r.left) / S, (e.clientY - r.top) / S]; }
+scr.addEventListener('pointerdown', e => {
+  if (g) return;
+  try { scr.setPointerCapture(e.pointerId); } catch (_) {}
+  const [x, y] = pt(e); down(x, y); e.preventDefault();
+});
+scr.addEventListener('pointermove', e => { if (g) { const [x, y] = pt(e); move(x, y); } });
+// On a phone, the first touch goes full screen so the browser's own bar is not over this one.
+let triedFs = false;
+scr.addEventListener('pointerup', e => {
+  if (!triedFs && !desk && e.pointerType === 'touch' && !document.fullscreenElement && document.documentElement.requestFullscreen) {
+    triedFs = true; document.documentElement.requestFullscreen({navigationUI: 'hide'}).catch(() => {});
+  }
+});
+scr.addEventListener('pointerup', up); scr.addEventListener('pointercancel', up);
+scr.addEventListener('wheel', e => {
+  e.preventDefault(); if (sq.t === 1) return;
+  const b = scroll; vy = 0; scroll = clamp(scroll + e.deltaY, 0, maxScroll);
+  if (maxScroll > 40) col.set(clamp(col.x + (scroll - b) / 80, 0, 1));
+}, {passive: false});
+for (const b of document.querySelectorAll('[data-site]')) b.onclick = () => setSite(b.dataset.site);
+for (const b of document.querySelectorAll('[data-shown]')) b.onclick = () => { opt.shown = b.dataset.shown; syncChips(); };
+for (const b of document.querySelectorAll('[data-coll]')) b.onclick = () => { opt.coll = b.dataset.coll; syncChips(); };
+$('#fs').onclick = () => {
+  const d = document;
+  if (d.fullscreenElement) d.exitFullscreen(); else if (d.documentElement.requestFullscreen) d.documentElement.requestFullscreen().catch(() => {});
+};
+window.addEventListener('resize', layout); if (window.ResizeObserver) new ResizeObserver(layout).observe(stage);
+layout(); setSite('nav');
+
+// Test hook: bottom-ui-options.html#sim=<steps> runs touches on a fake clock and leaves one still frame.
+// Steps: nav|chat|cart, under|above, stays|handle|hides|lifts|strip, scroll, scrollup, half[:px held], side, sysup,
+// tap:<x>:<dp from bottom> (x may be "c" for centre), adv:<ms>. The final state is written into the caption.
+const sim = location.hash.startsWith('#sim=') ? decodeURIComponent(location.hash.slice(5)).split(',') : null;
+const runSim = () => {
+  layout();
+  let T = 1000; clock = () => T; last = T;
+  const adv = ms => { for (let e = 0; e < ms; e += 8) { T += 8; tick(T); } };
+  const drag = (x1, y1, x2, y2, dur, hold) => {
+    down(x1, y1); const n = Math.round(dur / 8);
+    for (let i = 1; i <= n; i++) { T += 8; const k = i / n; move(x1 + (x2 - x1) * k, y1 + (y2 - y1) * k); tick(T); }
+    if (!hold) up(); else simKeep = true;
+  };
+  let lastTap = '';
+  const steps = {
+    nav: () => setSite('nav'), chat: () => setSite('chat'), cart: () => setSite('cart'),
+    under: () => { opt.shown = 'under'; syncChips(); }, above: () => { opt.shown = 'above'; syncChips(); },
+    stays: () => { opt.coll = 'stays'; syncChips(); }, handle: () => { opt.coll = 'handle'; syncChips(); }, hides: () => { opt.coll = 'hides'; syncChips(); },
+    lifts: () => { opt.coll = 'lifts'; syncChips(); }, strip: () => { opt.coll = 'strip'; syncChips(); },
+    scroll: () => { drag(W / 2, H * 0.6, W / 2, H * 0.6 - 300, 300); adv(1200); },
+    scrollup: () => { drag(W / 2, H * 0.4, W / 2, H * 0.4 + 220, 280); adv(1200); },
+    half: px => drag(W / 2, H * 0.6, W / 2, H * 0.6 - (+px || 48), 200, true),
+    side: () => drag(70, H - 118, 250, H - 112, 260, true),
+    sysup: () => drag(W / 2, H - 10, W / 2 + 10, H - 190, 260, true),
+    tap: (x, b) => { adv(16); x = x === 'c' ? W / 2 : +x; const y = H - +b; lastTap = zoneAt(x, y); down(x, y); T += 70; up(); simKeep = true; dotXY = [x, y]; adv(700); },
+    adv: ms => adv(+ms)
+  };
+  try { for (const st of sim) { const [n, ...a] = st.split(':'); steps[n](...a); } tick(T); }
+  catch (e) { why.textContent = 'SIM ERROR ' + (e && e.stack || e); document.title = 'sim-error'; return; }
+  why.textContent = JSON.stringify({col: +col.x.toFixed(2), sq: +sq.x.toFixed(2), scroll: Math.round(scroll), vis: Math.round(vis), tap: lastTap, W, H});
+  document.title = 'sim-done';
+};
+if (sim) { if (innerWidth > 0) runSim(); else window.addEventListener('load', () => setTimeout(runSim, 60)); }
+else requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>

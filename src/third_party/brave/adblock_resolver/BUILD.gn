@@ -1,0 +1,22 @@
+# Copyright (c) 2023 The Brave Authors. All rights reserved.
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this file,
+# You can obtain one at https://mozilla.org/MPL/2.0/.
+
+# Lifted from brave-core
+# components/brave_shields/core/common/adblock/resolver/BUILD.gn
+# @ 63e2f70a1f557fc7afde0e77f793bcfef5385223; Bone paths.
+
+static_library("adblock_resolver") {
+  sources = [
+    "adblock_domain_resolver.cc",
+    "adblock_domain_resolver.h",
+  ]
+
+  visibility = [ "//bone/third_party/brave/adblock_cxx:*" ]
+
+  deps = [
+    "//bone/third_party/brave/adblock_cxx:rust_lib",
+    "//net",
+  ]
+}

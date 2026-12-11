@@ -1,0 +1,34 @@
+diff --git a/chrome/browser/ui/messages/android/java/src/org/chromium/chrome/browser/ui/messages/snackbar/SnackbarView.java b/chrome/browser/ui/messages/android/java/src/org/chromium/chrome/browser/ui/messages/snackbar/SnackbarView.java
+index 1d5aa0c3691351289950015c780c93e96027a0a8..e46e3942c04c6894c6649f1c1f56b6493f48cb44 100644
+--- a/chrome/browser/ui/messages/android/java/src/org/chromium/chrome/browser/ui/messages/snackbar/SnackbarView.java
++++ b/chrome/browser/ui/messages/android/java/src/org/chromium/chrome/browser/ui/messages/snackbar/SnackbarView.java
+@@ -31,6 +31,7 @@ import androidx.core.view.ViewCompat;
+ 
+ import org.chromium.base.Callback;
+ import org.chromium.base.supplier.NonNullObservableSupplier;
++import org.chromium.bone.BoneToast;
+ import org.chromium.build.annotations.NullMarked;
+ import org.chromium.build.annotations.Nullable;
+ import org.chromium.chrome.browser.ui.messages.snackbar.SnackbarSwipeHandler.Delegate;
+@@ -275,6 +276,13 @@ public class SnackbarView implements InsetObserver.WindowInsetObserver {
+      */
+     void adjustViewPosition() {
+         FrameLayout.LayoutParams lp = getLayoutParams();
++        if (BoneToast.position(mParent, mContainerView, lp)) {
++            if (mIsBeingDragged) {
++                Pair<Float, Float> translate = mSnackbarSwipeHandler.getTranslateData();
++                mContainerView.setTranslationX(translate.first);
++            }
++            return;
++        }
+         int targetWidth = Math.min(mMaxWidth, mParent.getWidth() - 2 * mSnackbarMargin);
+         boolean isFullscreen = mIsFullscreenSupplier.get();
+         int keyboardHeight =
+@@ -484,6 +492,7 @@ public class SnackbarView implements InsetObserver.WindowInsetObserver {
+         } else {
+             mProfileImageView.setVisibility(View.GONE);
+         }
++        BoneToast.style(mContainerView, mSnackbarView, mMessageView, mActionButtonView); // Bone
+         return isNewSnackbar;
+     }
+ 

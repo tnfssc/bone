@@ -1,0 +1,22 @@
+diff --git a/chrome/browser/ui/android/omnibox/java/src/org/chromium/chrome/browser/omnibox/suggestions/AutocompleteCoordinator.java b/chrome/browser/ui/android/omnibox/java/src/org/chromium/chrome/browser/omnibox/suggestions/AutocompleteCoordinator.java
+index cbd8224e8608f87cdd920fa7bf7b561b34f44ec3..65174e0065e8cfdc24902bb9bd171a969da1c5a7 100644
+--- a/chrome/browser/ui/android/omnibox/java/src/org/chromium/chrome/browser/omnibox/suggestions/AutocompleteCoordinator.java
++++ b/chrome/browser/ui/android/omnibox/java/src/org/chromium/chrome/browser/omnibox/suggestions/AutocompleteCoordinator.java
+@@ -24,6 +24,7 @@ import org.chromium.base.ResettersForTesting;
+ import org.chromium.base.metrics.TimingMetric;
+ import org.chromium.base.supplier.MonotonicObservableSupplier;
+ import org.chromium.base.supplier.NonNullObservableSupplier;
++import org.chromium.bone.BoneSuggestions;
+ import org.chromium.build.annotations.Initializer;
+ import org.chromium.build.annotations.NullMarked;
+ import org.chromium.build.annotations.Nullable;
+@@ -198,6 +199,9 @@ public class AutocompleteCoordinator implements OmniboxSuggestionsVisualState {
+                 (holder) -> {
+                     mContainer = holder.container;
+                     mDropdown = holder.dropdown;
++                    // Bone: best match nearest the bar when the bar is at the bottom.
++                    BoneSuggestions.attach(
++                            holder.dropdown, listItems, delegate::isToolbarBottomAnchored);
+                 });
+         LazyConstructionPropertyMcp.create(
+                 listModel,

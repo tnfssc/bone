@@ -1,0 +1,21 @@
+diff --git a/chrome/android/java/src/org/chromium/chrome/browser/contextmenu/ChromeContextMenuPopulator.java b/chrome/android/java/src/org/chromium/chrome/browser/contextmenu/ChromeContextMenuPopulator.java
+index e71d4a3e8f234fee75ff00c64174f6996c04dbbc..d37d005d881106da533cef6fb312335de7a740b0 100644
+--- a/chrome/android/java/src/org/chromium/chrome/browser/contextmenu/ChromeContextMenuPopulator.java
++++ b/chrome/android/java/src/org/chromium/chrome/browser/contextmenu/ChromeContextMenuPopulator.java
+@@ -45,6 +45,7 @@ import org.chromium.base.metrics.RecordHistogram;
+ import org.chromium.base.metrics.RecordUserAction;
+ import org.chromium.base.shared_preferences.SharedPreferencesManager;
+ import org.chromium.blink_public.common.BlinkFeatures;
++import org.chromium.bone.BoneContextMenu;
+ import org.chromium.build.annotations.NullMarked;
+ import org.chromium.build.annotations.Nullable;
+ import org.chromium.chrome.R;
+@@ -1023,7 +1024,7 @@ public class ChromeContextMenuPopulator implements ContextMenuPopulator {
+             }
+         }
+ 
+-        return groupedItems;
++        return BoneContextMenu.filter(groupedItems);
+     }
+ 
+     @Override

@@ -1,0 +1,22 @@
+# Copyright 2026 The Bone Authors
+# Use of this source code is governed by the MIT license that can be found in
+# the LICENSE file.
+
+import("//build/rust/cargo_crate.gni")
+
+# cargo_crate() for crates.io code Bone builds itself (see README.md here).
+# Same config tweaks gnrt writes into every //third_party/rust BUILD.gn: no
+# coverage instrumentation, no chromium_code warnings for third-party code.
+template("bone_cargo_crate") {
+  cargo_crate(target_name) {
+    forward_variables_from(invoker, "*")
+    build_native_rust_unit_tests = false
+    _configs_to_remove = [
+      "//build/config/coverage:default_coverage",
+      "//build/config/compiler:chromium_code",
+    ]
+    library_configs -= _configs_to_remove
+    executable_configs -= _configs_to_remove
+    proc_macro_configs -= _configs_to_remove
+  }
+}

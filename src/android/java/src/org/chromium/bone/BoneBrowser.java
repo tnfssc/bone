@@ -1,0 +1,983 @@
+// Copyright 2026 The Bone Authors
+// Use of this source code is governed by the MIT license that can be found in
+// the LICENSE file.
+
+package org.chromium.bone;
+
+import android.app.Activity;
+import android.content.res.Configuration;
+import android.graphics.Color;
+import android.view.View;
+import android.widget.TextView;
+
+import org.chromium.base.Callback;
+import org.chromium.build.annotations.NullMarked;
+import org.chromium.build.annotations.Nullable;
+import org.chromium.chrome.R;
+import org.chromium.chrome.browser.ActivityTabProvider;
+import org.chromium.chrome.browser.app.ChromeActivity;
+import org.chromium.chrome.browser.compositor.layouts.LayoutManagerImpl;
+import org.chromium.chrome.browser.incognito.IncognitoUtils;
+import org.chromium.chrome.browser.layouts.LayoutStateProvider.LayoutStateObserver;
+import org.chromium.chrome.browser.layouts.LayoutType;
+import org.chromium.chrome.browser.lifecycle.DestroyObserver;
+import org.chromium.chrome.browser.profiles.Profile;
+import org.chromium.chrome.browser.share.ShareDelegate;
+import org.chromium.chrome.browser.tab.Tab;
+import org.chromium.chrome.browser.tab.TabCreationState;
+import org.chromium.chrome.browser.tab.TabLaunchType;
+import org.chromium.chrome.browser.tabmodel.TabClosureParams;
+import org.chromium.chrome.browser.tabmodel.TabModel;
+import org.chromium.chrome.browser.tabmodel.TabModelObserver;
+import org.chromium.chrome.browser.tabmodel.TabModelSelector;
+import org.chromium.chrome.browser.tabmodel.TabModelUtils;
+import org.chromium.chrome.browser.toolbar.ControlContainer;
+import org.chromium.chrome.browser.toolbar.MenuBuilderHelper;
+import org.chromium.chrome.browser.ui.RootUiCoordinator;
+import org.chromium.chrome.browser.ui.appmenu.AppMenuHandler;
+import org.chromium.chrome.browser.ui.messages.snackbar.Snackbar;
+import org.chromium.chrome.browser.ui.messages.snackbar.SnackbarManager.SnackbarController;
+import org.chromium.chrome.browser.ui.system.StatusBarColorController;
+import org.chromium.components.browser_ui.widget.BrowserUiListMenuUtils;
+import org.chromium.components.browser_ui.widget.ListItemBuilder;
+import org.chromium.components.browser_ui.widget.gesture.SwipeGestureListener.SwipeHandler;
+import org.chromium.components.browser_ui.widget.scrim.ScrimManager;
+import org.chromium.components.embedder_support.util.UrlUtilities;
+import org.chromium.components.security_state.ConnectionSecurityLevel;
+import org.chromium.components.security_state.SecurityStateModel;
+import org.chromium.content_public.browser.GestureListenerManager;
+import org.chromium.content_public.browser.GestureStateListener;
+import org.chromium.content_public.browser.LoadUrlParams;
+import org.chromium.content_public.browser.NavigationController;
+import org.chromium.content_public.browser.NavigationEntry;
+import org.chromium.content_public.browser.NavigationHandle;
+import org.chromium.content_public.browser.WebContents;
+import org.chromium.ui.base.Clipboard;
+import org.chromium.ui.base.PageTransition;
+import org.chromium.ui.listmenu.BasicListMenu;
+import org.chromium.ui.listmenu.ListMenu;
+import org.chromium.ui.listmenu.ListMenuDelegate;
+import org.chromium.ui.listmenu.ListMenuHost;
+import org.chromium.ui.listmenu.ListMenuItemProperties;
+import org.chromium.ui.modelutil.MVCListAdapter.ModelList;
+import org.chromium.ui.modelutil.PropertyModel;
+import org.chromium.ui.widget.RectProvider;
+import org.chromium.url.GURL;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.WeakHashMap;
+
+/**
+ * Wires Bone's v2 bottom chrome ({@link BoneChromeView} / {@link BoneDockView}), 120Hz search
+ * controller ({@link BoneSearchController}), proactive thumbnail cache ({@link BoneThumbnails}),
+ * and empty-state lifecycle to one {@link ChromeActivity}.
+ *
+ * <p>Attached once from {@code ChromeActivity.initializeCompositorContent()}. Tablets never
+ * register a {@code ToolbarPhone} in {@link BoneBar}, so {@link #attach} returns early there.
+ */
+@NullMarked
+public final class BoneBrowser {
+    private static final String EMPTY_STATE_URL = "chrome-native://newtab/";
+    private static final long SETTLED_CAPTURE_DELAY_MS = 350;
+
+    private static final WeakHashMap<Activity, BoneBrowser> sBrowsers = new WeakHashMap<>();
+
+    private final ChromeActivity mActivity;
+    private final LayoutManagerImpl mLayouts;
+    private final View mToolbar;
+    private final ActivityTabProvider mTabProvider;
+    private final RootUiCoordinator mRoot;
+    private final List<Runnable> mOnDestroy = new ArrayList<>();
+
+    private @Nullable BoneChromeView mChromeView;
+    private @Nullable BoneSearchController mSearch;
+    private @Nullable ListMenuHost mPillMenu;
+    private @Nullable ListMenuHost mTabsMenu;
+    private @Nullable GestureListenerManager mScrollManager;
+    private boolean mSwitcherStatusDark;
+
+    private final GestureStateListener mScrollListener =
+            new GestureStateListener() {
+                @Override
+                public void onScrollStarted(
+                        int scrollOffsetY, int scrollExtentY, boolean isDirectionUp) {
+                    if (mChromeView == null) return;
+                    if (!isDirectionUp && scrollOffsetY > 0) {
+                        mChromeView.setScrollCollapsed(true);
+                    } else if (isDirectionUp) {
+                        mChromeView.setScrollCollapsed(false);
+                    }
+                }
+
+                @Override
+                public void onVerticalScrollDirectionChanged(
+                        boolean directionUp, float currentScrollRatio) {
+                    if (mChromeView == null) return;
+                    mChromeView.setScrollCollapsed(!directionUp && currentScrollRatio > 0.01f);
+                }
+
+                @Override
+                public void onScrollEnded(int scrollOffsetY, int scrollExtentY) {
+                    if (mChromeView != null && scrollOffsetY <= 24) {
+                        mChromeView.setScrollCollapsed(false);
+                    }
+                }
+
+                @Override
+                public void onFlingEndGesture(int scrollOffsetY, int scrollExtentY) {
+                    if (mChromeView != null && scrollOffsetY <= 24) {
+                        mChromeView.setScrollCollapsed(false);
+                    }
+                }
+
+                @Override
+                public void onDestroyed() {
+                    mScrollManager = null;
+                }
+            };
+
+    private final Runnable mSettledCapture = this::runSettledCapture;
+
+    private void runSettledCapture() {
+        if (mActivity.isActivityFinishingOrDestroyed()) return;
+        if (mSearch != null && mSearch.isOpen()) return;
+        if (mLayouts.getActiveLayoutType() != LayoutType.BROWSING) return;
+        Tab tab = currentTab();
+        BoneThumbnails.capture(mActivity.getTabContentManager(), tab);
+        if (mActivity.areTabModelsInitialized()) {
+            BoneThumbnails.prewarmNeighbors(
+                    mActivity.getTabContentManager(), mActivity.getTabModelSelector(), tab);
+        }
+    }
+
+    private BoneBrowser(
+            ChromeActivity activity,
+            LayoutManagerImpl layouts,
+            View toolbar,
+            RootUiCoordinator root) {
+        mActivity = activity;
+        mLayouts = layouts;
+        mToolbar = toolbar;
+        mRoot = root;
+        mTabProvider = activity.getActivityTabProvider();
+    }
+
+    public static void attach(
+            ChromeActivity activity,
+            LayoutManagerImpl layoutManager,
+            View urlBar,
+            @Nullable ControlContainer controlContainer,
+            @Nullable SwipeHandler swipeHandler,
+            RootUiCoordinator root) {
+        if (controlContainer == null || !BoneBar.isInstalledIn(activity)) return;
+        View controls = controlContainer.getView();
+        View toolbar = controls.findViewById(R.id.toolbar);
+        if (toolbar == null) return;
+        BoneBrowser browser = new BoneBrowser(activity, layoutManager, toolbar, root);
+        sBrowsers.put(activity, browser);
+        browser.init(controls, urlBar, swipeHandler);
+    }
+
+    private void init(View controls, View urlBar, @Nullable SwipeHandler swipeHandler) {
+        mActivity
+                .getLifecycleDispatcher()
+                .register(
+                        new DestroyObserver() {
+                            @Override
+                            public void onDestroy() {
+                                mToolbar.removeCallbacks(mSettledCapture);
+                                detachScrollListener();
+                                if (mPillMenu != null) mPillMenu.dismiss();
+                                if (mTabsMenu != null) mTabsMenu.dismiss();
+                                BoneBar.setColorListener(mToolbar, null);
+                                BoneBar.unregisterToolbar(mToolbar);
+                                BoneSwitcherLayout.setProgressListener(mLayouts, null);
+                                if (mSearch != null) mSearch.destroy();
+                                for (Runnable undo : mOnDestroy) undo.run();
+                                mOnDestroy.clear();
+                                sBrowsers.remove(mActivity);
+                            }
+                        });
+
+        // Hide upstream's toolbar hairline permanently on Bone phones.
+        View hairline = controls.findViewById(R.id.toolbar_hairline);
+        if (hairline != null) hairline.setVisibility(View.GONE);
+
+        TextView urlText = urlBar instanceof TextView tv ? tv : null;
+        mChromeView =
+                BoneChromeView.attach(
+                        new BoneChromeView.Host() {
+                            @Override
+                            public String label() {
+                                Tab tab = currentTab();
+                                if (tab == null) return "";
+                                if (tab.isLoading()) {
+                                    String pending = displayHost(pendingOrVisibleUrl(tab));
+                                    if (!pending.isEmpty()) return pending;
+                                }
+                                if (isEmptyState(tab)) return "";
+                                if (tab.isNativePage() && !tab.getTitle().isEmpty()) {
+                                    return tab.getTitle();
+                                }
+                                String text = urlText != null ? urlText.getText().toString() : "";
+                                return text.isEmpty() ? displayHost(tab.getUrl()) : text;
+                            }
+
+                            @Override
+                            public boolean hasPage() {
+                                return currentTab() != null;
+                            }
+
+                            @Override
+                            public int security() {
+                                return pillSecurity(currentTab());
+                            }
+
+                            @Override
+                            public void onPillTap() {
+                                openSearch(/* newTab= */ false, null);
+                            }
+
+                            @Override
+                            public void onPillLongPress(View anchor) {
+                                showAddressMenu(anchor);
+                            }
+
+                            @Override
+                            public void onNav() {
+                                navigate();
+                            }
+
+                            @Override
+                            public void onTabs() {
+                                toggleSwitcher();
+                            }
+
+                            @Override
+                            public boolean onTabsLongPress(View anchor) {
+                                return showTabsMenu(anchor);
+                            }
+
+                            @Override
+                            public void onPlus() {
+                                openSearch(/* newTab= */ true, null);
+                            }
+
+                            @Override
+                            public void onScan() {
+                                BoneQrScanner.show(
+                                        mActivity,
+                                        mActivity.getWindowAndroid(),
+                                        BoneBrowser.this::openScanned);
+                            }
+
+                            @Override
+                            public void onMenu(View anchor) {
+                                AppMenuHandler handler = mRoot.getAppMenuHandler();
+                                if (handler != null) {
+                                    handler.showAppMenu(
+                                            anchor,
+                                            /* startDragging= */ false,
+                                            /* isFromBottomBar= */ true);
+                                }
+                            }
+                        },
+                        mToolbar,
+                        controls,
+                        mActivity.getBrowserControlsManager(),
+                        mActivity.getFullscreenManager(),
+                        mLayouts,
+                        mActivity.getCompositorViewHolderSupplier().get(),
+                        swipeHandler);
+        if (mChromeView == null) return;
+
+        mSearch =
+                new BoneSearchController(
+                        mActivity, mLayouts, mToolbar, controls, urlBar, mChromeView);
+        mSearch.attach();
+
+        BoneBar.setColorListener(mToolbar, this::syncDockTheme);
+        syncDockTheme();
+
+        BoneSwitcherLayout.setProgressListener(mLayouts, this::onSwitcherProgress);
+
+        if (urlText != null) {
+            android.text.TextWatcher watcher =
+                    new android.text.TextWatcher() {
+                        @Override
+                        public void beforeTextChanged(
+                                CharSequence s, int start, int count, int after) {}
+
+                        @Override
+                        public void onTextChanged(
+                                CharSequence s, int start, int before, int count) {}
+
+                        @Override
+                        public void afterTextChanged(android.text.Editable s) {
+                            updateChrome();
+                        }
+                    };
+            urlText.addTextChangedListener(watcher);
+            mOnDestroy.add(() -> urlText.removeTextChangedListener(watcher));
+        }
+
+        ActivityTabProvider.ActivityTabTabObserver tabObserver =
+                new ActivityTabProvider.ActivityTabTabObserver(
+                        mTabProvider, /* shouldTrigger= */ true) {
+                    @Override
+                    protected void onObservingDifferentTab(@Nullable Tab tab) {
+                        attachScrollListener(tab);
+                        if (mChromeView != null) mChromeView.resetScrollCollapse();
+                        syncLoadProgress(tab);
+                        updateNav();
+                        updateChrome();
+                        syncDockTheme();
+                        scheduleSettledCapture();
+                    }
+
+                    @Override
+                    public void onContentChanged(Tab tab) {
+                        attachScrollListener(tab);
+                        if (mChromeView != null) mChromeView.resetScrollCollapse();
+                        syncLoadProgress(tab);
+                        syncDockTheme();
+                    }
+
+                    @Override
+                    public void onPageLoadStarted(Tab tab, GURL url) {
+                        if (mChromeView != null) {
+                            mChromeView.resetScrollCollapse();
+                            mChromeView.setLoadProgress(true, Math.max(0.08f, tab.getProgress()));
+                        }
+                        updateNav();
+                        updateChrome();
+                    }
+
+                    @Override
+                    public void onLoadStarted(Tab tab, boolean toDifferentDocument) {
+                        if (mChromeView != null && toDifferentDocument) {
+                            mChromeView.resetScrollCollapse();
+                            mChromeView.setLoadProgress(true, Math.max(0.08f, tab.getProgress()));
+                        }
+                        updateNav();
+                        updateChrome();
+                    }
+
+                    @Override
+                    public void onLoadProgressChanged(Tab tab, float progress) {
+                        if (mChromeView != null) {
+                            mChromeView.setLoadProgress(tab.isLoading(), progress);
+                        }
+                    }
+
+                    @Override
+                    public void onLoadStopped(Tab tab, boolean toDifferentDocument) {
+                        if (mChromeView != null) {
+                            mChromeView.setLoadProgress(false, 1f);
+                        }
+                        updateNav();
+                        updateChrome();
+                        scheduleSettledCapture();
+                    }
+
+                    @Override
+                    public void onUrlUpdated(Tab tab) {
+                        updateNav();
+                        updateChrome();
+                    }
+
+                    @Override
+                    public void onNavigationEntriesDeleted(Tab tab) {
+                        updateNav();
+                    }
+
+                    @Override
+                    public void onSSLStateUpdated(Tab tab) {
+                        updateChrome();
+                    }
+
+                    @Override
+                    public void onTitleUpdated(Tab tab) {
+                        if (tab.isNativePage()) updateChrome();
+                    }
+
+                    @Override
+                    public void onDidFinishNavigationInPrimaryMainFrame(
+                            Tab tab, NavigationHandle navigation) {
+                        if (navigation.hasCommitted()) {
+                            dropEmptyStateEntry(tab);
+                            if (mChromeView != null) mChromeView.resetScrollCollapse();
+                        }
+                        attachScrollListener(tab);
+                        syncLoadProgress(tab);
+                        updateNav();
+                        updateChrome();
+                        syncDockTheme();
+                        updateTabCount();
+                        scheduleSettledCapture();
+                    }
+                };
+        mOnDestroy.add(tabObserver::destroy);
+
+        LayoutStateObserver layoutObserver =
+                new LayoutStateObserver() {
+                    @Override
+                    public void onStartedShowing(@LayoutType int layoutType) {
+                        if (layoutType != LayoutType.BROWSING && mSearch != null) {
+                            mSearch.cancelPendingSearch();
+                        }
+                        if (layoutType == LayoutType.TOOLBAR_SWIPE) {
+                            BoneThumbnails.capture(mActivity.getTabContentManager(), currentTab());
+                            if (mChromeView != null) mChromeView.resetScrollCollapse();
+                        }
+                        updateNav();
+                    }
+
+                    @Override
+                    public void onStartedHiding(@LayoutType int layoutType) {
+                        if (layoutType == LayoutType.BONE_SWITCHER) {
+                            setSwitcherStatusBar(false);
+                        }
+                    }
+
+                    @Override
+                    public void onFinishedShowing(@LayoutType int layoutType) {
+                        if (layoutType == LayoutType.BROWSING) {
+                            onSwitcherProgress(0f);
+                            scheduleSettledCapture();
+                        } else if (layoutType == LayoutType.BONE_SWITCHER) {
+                            setSwitcherStatusBar(true);
+                        }
+                        updateNav();
+                    }
+                };
+        mLayouts.addObserver(layoutObserver);
+        mOnDestroy.add(() -> mLayouts.removeObserver(layoutObserver));
+
+        TabModelSelector selector = mActivity.getTabModelSelector();
+        Callback<Integer> countChanged = ignored -> mToolbar.post(this::updateTabCount);
+        for (TabModel model : selector.getModels()) {
+            model.getTabCountSupplier().addSyncObserverAndPostIfNonNull(countChanged);
+            mOnDestroy.add(() -> model.getTabCountSupplier().removeObserver(countChanged));
+
+            TabModelObserver modelObserver =
+                    new TabModelObserver() {
+                        @Override
+                        public void didAddTab(
+                                Tab tab,
+                                @TabLaunchType int type,
+                                @TabCreationState int creationState,
+                                boolean markedForSelection) {
+                            if (type == TabLaunchType.FROM_RESTORE) return;
+                            Tab previous = model.getTabAt(model.index());
+                            mToolbar.post(
+                                    () ->
+                                            TabModelUtils.runOnTabStateInitialized(
+                                                    selector,
+                                                    unused ->
+                                                            settleAddedTab(
+                                                                    model, tab, type, previous)));
+                        }
+
+                        @Override
+                        public void tabClosureUndone(Tab tab) {
+                            mToolbar.post(
+                                    () -> {
+                                        if (mActivity.isActivityFinishingOrDestroyed()) return;
+                                        closeEmptyStates(model, tab);
+                                        updateTabCount();
+                                    });
+                        }
+
+                        @Override
+                        public void tabRemoved(Tab tab) {
+                            mToolbar.post(BoneBrowser.this::updateTabCount);
+                        }
+                    };
+            model.addObserver(modelObserver);
+            mOnDestroy.add(() -> model.removeObserver(modelObserver));
+        }
+
+        updateTabCount();
+        updateNav();
+        TabModelUtils.runOnTabStateInitialized(
+                selector, unused -> mToolbar.post(() -> settleStartup(selector)));
+    }
+
+    private void updateChrome() {
+        if (mChromeView != null) mChromeView.update();
+    }
+
+    private void attachScrollListener(@Nullable Tab tab) {
+        WebContents contents = tab != null ? tab.getWebContents() : null;
+        GestureListenerManager next =
+                contents != null ? GestureListenerManager.fromWebContents(contents) : null;
+        if (next == mScrollManager) return;
+        detachScrollListener();
+        if (next != null) {
+            next.addListener(mScrollListener);
+            mScrollManager = next;
+        }
+    }
+
+    private void detachScrollListener() {
+        if (mScrollManager != null) {
+            mScrollManager.removeListener(mScrollListener);
+            mScrollManager = null;
+        }
+    }
+
+    private void syncDockTheme() {
+        if (mChromeView == null) return;
+        Tab tab = currentTab();
+        boolean incognito = tab != null && tab.isIncognitoBranded();
+        boolean nightMode =
+                (mActivity.getResources().getConfiguration().uiMode
+                                & Configuration.UI_MODE_NIGHT_MASK)
+                        == Configuration.UI_MODE_NIGHT_YES;
+        if (incognito) {
+            mChromeView.setThemeColors(BoneDockView.DARK_GLASS);
+            return;
+        }
+        int upstream = BoneBar.pillColor(mToolbar);
+        // Only adopt upstream's colour when it is substantially opaque (e.g. a real page
+        // theme-color); translucent tints like 0x1F000000 on empty states fall back to clean
+        // light/dark frosted glass so icon contrast is always crisp.
+        if (Color.alpha(upstream) >= 220 && (tab == null || !isEmptyState(tab))) {
+            mChromeView.setThemeColors(upstream);
+        } else {
+            mChromeView.setThemeColors(nightMode ? BoneDockView.DARK_GLASS : BoneDockView.LIGHT_GLASS);
+        }
+    }
+
+    private void onSwitcherProgress(float sw) {
+        if (mChromeView != null) mChromeView.setSwitcherProgress(sw);
+        setSwitcherStatusBar(sw > 0.35f);
+    }
+
+    private void setSwitcherStatusBar(boolean dark) {
+        if (dark == mSwitcherStatusDark) return;
+        mSwitcherStatusDark = dark;
+        StatusBarColorController statusBar = mRoot.getStatusBarColorController();
+        if (dark) {
+            statusBar.onScrimColorChanged(BoneSwitcherLayout.BACKGROUND);
+        } else {
+            ScrimManager scrims = mRoot.getScrimManagerSupplier().get();
+            Integer scrim = scrims != null ? scrims.getStatusBarColorSupplier().get() : null;
+            statusBar.onScrimColorChanged(scrim != null ? scrim : Color.TRANSPARENT);
+        }
+    }
+
+    private void scheduleSettledCapture() {
+        mToolbar.removeCallbacks(mSettledCapture);
+        mToolbar.postDelayed(mSettledCapture, SETTLED_CAPTURE_DELAY_MS);
+    }
+
+    private void updateTabCount() {
+        if (mChromeView == null
+                || mActivity.isActivityFinishingOrDestroyed()
+                || !mActivity.areTabModelsInitialized()) {
+            return;
+        }
+        int total = 0;
+        for (TabModel model : mActivity.getTabModelSelector().getModels()) {
+            for (int i = 0; i < model.getCount(); i++) {
+                Tab tab = model.getTabAt(i);
+                if (tab != null && !tab.isClosing() && !isEmptyState(tab)) total++;
+            }
+        }
+        mChromeView.setTabCount(total);
+    }
+
+    private void syncLoadProgress(@Nullable Tab tab) {
+        if (mChromeView == null) return;
+        GURL pending = pendingOrVisibleUrl(tab);
+        if (tab != null && tab.isLoading() && pending != null && !UrlUtilities.isNtpUrl(pending)) {
+            mChromeView.setLoadProgress(true, Math.max(0.08f, tab.getProgress()));
+        } else {
+            mChromeView.setLoadProgress(false, 0f);
+        }
+    }
+
+    private static @Nullable GURL pendingOrVisibleUrl(@Nullable Tab tab) {
+        if (tab == null) return null;
+        WebContents contents = tab.getWebContents();
+        if (contents != null) {
+            NavigationEntry pending = contents.getNavigationController().getPendingEntry();
+            if (pending != null && pending.getUrl().isValid() && !pending.getUrl().isEmpty()) {
+                return pending.getUrl();
+            }
+            GURL visible = contents.getVisibleUrl();
+            if (visible != null && visible.isValid() && !visible.isEmpty()) {
+                return visible;
+            }
+        }
+        return tab.getUrl();
+    }
+
+    private static String displayHost(@Nullable GURL url) {
+        if (url == null || !url.isValid() || url.isEmpty() || UrlUtilities.isNtpUrl(url)) {
+            return "";
+        }
+        String host = url.getHost();
+        if (host.startsWith("www.")) host = host.substring(4);
+        return host;
+    }
+
+    private void updateNav() {
+        if (mChromeView == null) return;
+        Tab tab = currentTab();
+        int layout = mLayouts.getActiveLayoutType();
+        boolean onPage = layout == LayoutType.BROWSING || layout == LayoutType.TOOLBAR_SWIPE;
+        GURL pending = pendingOrVisibleUrl(tab);
+        if (tab == null || !onPage) {
+            mChromeView.setNavState(BoneBar.NAV_RELOAD, /* enabled= */ false);
+        } else if (tab.isLoading() && pending != null && !UrlUtilities.isNtpUrl(pending)) {
+            mChromeView.setNavState(BoneBar.NAV_STOP, true);
+        } else if (tab.isNativePage() || isEmptyState(tab)) {
+            mChromeView.setNavState(BoneBar.NAV_RELOAD, /* enabled= */ false);
+        } else if (tab.canGoForward()) {
+            mChromeView.setNavState(BoneBar.NAV_FORWARD, true);
+        } else {
+            mChromeView.setNavState(BoneBar.NAV_RELOAD, true);
+        }
+    }
+
+    private void navigate() {
+        Tab tab = mTabProvider.get();
+        if (tab == null) return;
+        if (tab.isLoading()) {
+            tab.stopLoading();
+            updateNav();
+            return;
+        }
+        if (isEmptyState(tab)) return;
+        if (tab.canGoForward()) {
+            tab.goForward();
+        } else {
+            tab.reload();
+        }
+        updateNav();
+    }
+
+    private void toggleSwitcher() {
+        if (mLayouts.getActiveLayoutType() == LayoutType.BONE_SWITCHER) {
+            BoneSwitcherLayout.closeToCenteredCard(mLayouts);
+        } else {
+            BoneThumbnails.capture(mActivity.getTabContentManager(), currentTab());
+            mLayouts.showLayout(LayoutType.BONE_SWITCHER, /* animate= */ true);
+        }
+    }
+
+    private void openSearch(boolean newTab, @Nullable String text) {
+        if (mSearch != null) mSearch.openSearch(newTab, text);
+    }
+
+    private @Nullable Tab currentTab() {
+        if (!mActivity.areTabModelsInitialized()) return null;
+        return mActivity.getTabModelSelector().getCurrentTab();
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // Static entry points from upstream hooks.
+
+    public static void openSearchFrom(TabModelSelector selector) {
+        for (BoneBrowser browser : sBrowsers.values()) {
+            if (browser.mActivity.areTabModelsInitialized()
+                    && browser.mActivity.getTabModelSelector() == selector) {
+                browser.openSearch(/* newTab= */ true, null);
+                return;
+            }
+        }
+    }
+
+    public static boolean searchInsteadOfNtp(Activity activity, boolean incognito) {
+        BoneBrowser browser = sBrowsers.get(activity);
+        if (browser == null || !browser.mActivity.areTabModelsInitialized()) return false;
+        TabModelSelector selector = browser.mActivity.getTabModelSelector();
+        if (!selector.isTabStateInitialized()) return false;
+        TabModel model = selector.getModel(incognito);
+        if (model.getCount() == 0) {
+            if (incognito) browser.searchOnNextTab(model);
+            return false;
+        }
+        if (selector.getCurrentModel().isIncognito() != incognito) selector.selectModel(incognito);
+        if (selector.getCurrentTab() == null) return false;
+        browser.openSearch(/* newTab= */ true, null);
+        return true;
+    }
+
+    private void searchOnNextTab(TabModel model) {
+        TabModelObserver observer =
+                new TabModelObserver() {
+                    @Override
+                    public void didAddTab(
+                            Tab tab,
+                            @TabLaunchType int type,
+                            @TabCreationState int creationState,
+                            boolean markedForSelection) {
+                        model.removeObserver(this);
+                        mToolbar.post(
+                                () -> {
+                                    if (mActivity.isActivityFinishingOrDestroyed()) return;
+                                    if (currentTab() == tab && isEmptyState(tab)) {
+                                        openSearch(/* newTab= */ true, null);
+                                    }
+                                });
+                    }
+                };
+        model.addObserver(observer);
+        mOnDestroy.add(() -> model.removeObserver(observer));
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // QR scanner result, address long-press menu, and tab-count long-press menu.
+
+    private void openScanned(String text) {
+        String trimmed = text.trim();
+        GURL url = new GURL(trimmed);
+        boolean isLink = url.isValid() && UrlUtilities.isHttpOrHttps(url);
+        if (!isLink || currentTab() == null) {
+            openSearch(/* newTab= */ true, trimmed);
+            return;
+        }
+        String host = url.getHost();
+        if (host.startsWith("www.")) host = host.substring(4);
+        String path = url.getPath();
+        String shown = path.length() > 1 ? host + path : host;
+        Snackbar snackbar =
+                Snackbar.make(
+                                shown,
+                                new SnackbarController() {
+                                    @Override
+                                    public void onAction(@Nullable Object actionData) {
+                                        openScannedLink(trimmed);
+                                    }
+                                },
+                                Snackbar.TYPE_ACTION,
+                                Snackbar.UMA_UNKNOWN)
+                        .setAction("Open", null)
+                        .setDuration(10_000);
+        mActivity.getSnackbarManager().showSnackbar(snackbar);
+    }
+
+    private void openScannedLink(String link) {
+        Tab tab = currentTab();
+        if (tab == null) return;
+        LoadUrlParams params = new LoadUrlParams(link, PageTransition.LINK);
+        if (isEmptyState(tab)) {
+            tab.loadUrl(params);
+        } else {
+            BoneThumbnails.capture(mActivity.getTabContentManager(), tab);
+            mActivity.getTabModelSelector()
+                    .openNewTab(params, TabLaunchType.FROM_CHROME_UI, tab, tab.isIncognitoBranded());
+        }
+    }
+
+    private static int pillSecurity(@Nullable Tab tab) {
+        if (tab == null || tab.isNativePage()) return BoneChromeView.SECURITY_OK;
+        WebContents contents = tab.getWebContents();
+        if (contents == null) return BoneChromeView.SECURITY_OK;
+        int level = SecurityStateModel.getSecurityLevelForWebContents(contents);
+        if (level == ConnectionSecurityLevel.DANGEROUS) return BoneChromeView.SECURITY_DANGEROUS;
+        if (level == ConnectionSecurityLevel.WARNING) return BoneChromeView.SECURITY_WARNING;
+        return BoneChromeView.SECURITY_OK;
+    }
+
+    private void showAddressMenu(View chrome) {
+        Tab tab = currentTab();
+        if (tab == null || isEmptyState(tab) || !(chrome instanceof BoneChromeView view)) return;
+        GURL url = tab.getUrl();
+        ModelList items = new ModelList();
+        items.add(
+                new ListItemBuilder()
+                        .withTitle(url.getSpec())
+                        .withIsTextEllipsizedAtEnd(true)
+                        .withClickListener(
+                                v -> {
+                                    if (mPillMenu != null) mPillMenu.dismiss();
+                                    mToolbar.post(() -> openSearch(/* newTab= */ false, null));
+                                })
+                        .build());
+        items.add(
+                new ListItemBuilder()
+                        .withTitleRes(R.string.copy_link)
+                        .withStartIconRes(R.drawable.ic_content_copy)
+                        .withClickListener(v -> Clipboard.getInstance().copyUrlToClipboard(url))
+                        .build());
+        items.add(
+                new ListItemBuilder()
+                        .withTitleRes(R.string.share)
+                        .withStartIconRes(R.drawable.ic_share_white_24dp)
+                        .withClickListener(
+                                v -> {
+                                    ShareDelegate share = mActivity.getShareDelegateSupplier().get();
+                                    Tab current = currentTab();
+                                    if (share != null && current != null) {
+                                        share.share(
+                                                current,
+                                                /* shareDirectly= */ false,
+                                                ShareDelegate.ShareOrigin.TOP_TOOLBAR);
+                                    }
+                                })
+                        .build());
+        BasicListMenu menu =
+                BrowserUiListMenuUtils.getBasicListMenu(mActivity, items, BoneBrowser::runItem);
+        RectProvider rect = new RectProvider(view.pillRectOnScreen());
+        if (mPillMenu == null) mPillMenu = new ListMenuHost(chrome, null);
+        mPillMenu.setDelegate(menuDelegate(menu, rect), /* overrideOnClickListener= */ false);
+        mPillMenu.showMenu();
+    }
+
+    private boolean showTabsMenu(View anchor) {
+        if (!mActivity.areTabModelsInitialized()) return false;
+        TabModelSelector selector = mActivity.getTabModelSelector();
+        Profile profile = selector.getModel(false).getProfile();
+        boolean incognitoEnabled =
+                profile != null && IncognitoUtils.isIncognitoModeEnabled(profile);
+        ModelList items = new ModelList();
+        items.add(
+                new ListItemBuilder()
+                        .withTitleRes(R.string.close_tab)
+                        .withStartIconRes(R.drawable.btn_close)
+                        .withEnabled(selector.getCurrentTab() != null)
+                        .withClickListener(
+                                x -> mActivity.onOptionsItemSelected(R.id.close_tab, null))
+                        .build());
+        items.add(
+                new ListItemBuilder()
+                        .withTitleRes(R.string.menu_new_incognito_tab)
+                        .withStartIconRes(R.drawable.ic_incognito)
+                        .withEnabled(incognitoEnabled)
+                        .withClickListener(
+                                x ->
+                                        mActivity.onOptionsItemSelected(
+                                                R.id.new_incognito_tab_menu_id, null))
+                        .build());
+        BasicListMenu menu =
+                BrowserUiListMenuUtils.getBasicListMenu(mActivity, items, BoneBrowser::runItem);
+        if (mTabsMenu == null) mTabsMenu = new ListMenuHost(anchor, null);
+        mTabsMenu.setDelegate(
+                menuDelegate(menu, MenuBuilderHelper.getRectProvider(anchor)),
+                /* overrideOnClickListener= */ false);
+        mTabsMenu.showMenu();
+        return true;
+    }
+
+    private static void runItem(PropertyModel item, View view) {
+        View.OnClickListener listener = item.get(ListMenuItemProperties.CLICK_LISTENER);
+        if (listener != null) listener.onClick(view);
+    }
+
+    private static ListMenuDelegate menuDelegate(ListMenu menu, RectProvider rect) {
+        return new ListMenuDelegate() {
+            @Override
+            public ListMenu getListMenu() {
+                return menu;
+            }
+
+            @Override
+            public RectProvider getRectProvider(View listMenuButton) {
+                return rect;
+            }
+        };
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // Empty state lifecycle.
+
+    public static void openEmptyState(TabModelSelector selector) {
+        selector.getTabCreatorManager()
+                .getTabCreator(false)
+                .launchUrl(EMPTY_STATE_URL, TabLaunchType.FROM_CHROME_UI);
+    }
+
+    public static boolean isEmptyState(Tab tab) {
+        return !tab.isFrozen()
+                && UrlUtilities.isNtpUrl(tab.getUrl())
+                && !tab.canGoBack()
+                && !tab.canGoForward();
+    }
+
+    private static void dropEmptyStateEntry(Tab tab) {
+        WebContents contents = tab.getWebContents();
+        if (contents == null) return;
+        NavigationController controller = contents.getNavigationController();
+        int current = controller.getLastCommittedEntryIndex();
+        if (current < 1) return;
+        NavigationEntry first = controller.getEntryAtIndex(0);
+        if (first == null || !UrlUtilities.isNtpUrl(first.getUrl())) return;
+        controller.removeEntryAtIndex(0);
+    }
+
+    private void settleAddedTab(
+            TabModel model, Tab tab, @TabLaunchType int type, @Nullable Tab previous) {
+        if (mActivity.isActivityFinishingOrDestroyed() || tab.isClosing() || tab.isDestroyed()) {
+            return;
+        }
+        if (!isEmptyState(tab)) {
+            closeEmptyStates(model, tab);
+            updateTabCount();
+            return;
+        }
+        boolean others = false;
+        for (int i = 0; i < model.getCount(); i++) {
+            Tab other = model.getTabAt(i);
+            if (other != null && other != tab && !other.isClosing()) others = true;
+        }
+        if (others) {
+            Tab next =
+                    previous != null && previous != tab && !previous.isClosing() ? previous : null;
+            model.getTabRemover()
+                    .closeTabs(
+                            TabClosureParams.closeTab(tab)
+                                    .allowUndo(false)
+                                    .recommendedNextTab(next)
+                                    .build(),
+                            /* allowDialog= */ false);
+            openSearch(/* newTab= */ true, null);
+        } else if ((type == TabLaunchType.FROM_LAUNCHER_SHORTCUT
+                        || type == TabLaunchType.FROM_CHROME_UI)
+                && currentTab() == tab) {
+            openSearch(/* newTab= */ true, null);
+        }
+        updateTabCount();
+    }
+
+    private void settleStartup(TabModelSelector selector) {
+        if (mActivity.isActivityFinishingOrDestroyed()) return;
+        TabModel model = selector.getModel(/* incognito= */ false);
+        Tab current = currentTab();
+        boolean showingEmpty = current != null && !current.isIncognito() && isEmptyState(current);
+        Tab real = null;
+        for (int i = 0; i < model.getCount() && real == null; i++) {
+            Tab tab = model.getTabAt(i);
+            if (tab != null && !tab.isClosing() && !isEmptyState(tab)) real = tab;
+        }
+        if (real == null) {
+            // Cold start with zero real tabs: go straight into search (120Hz IME lockstep).
+            if (showingEmpty && (mSearch == null || !mSearch.isOpen())) {
+                openSearch(/* newTab= */ true, null);
+            }
+            updateTabCount();
+            return;
+        }
+        closeEmptyStates(model, real);
+        if (showingEmpty) openSearch(/* newTab= */ true, null);
+        updateTabCount();
+    }
+
+    private static void closeEmptyStates(TabModel model, Tab restored) {
+        List<Tab> empty = new ArrayList<>();
+        for (int i = 0; i < model.getCount(); i++) {
+            Tab tab = model.getTabAt(i);
+            if (tab != null && tab != restored && isEmptyState(tab)) empty.add(tab);
+        }
+        if (empty.isEmpty()) return;
+        model.getTabRemover()
+                .closeTabs(
+                        TabClosureParams.closeTabs(empty).allowUndo(false).build(),
+                        /* allowDialog= */ false);
+    }
+}

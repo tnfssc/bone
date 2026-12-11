@@ -1,0 +1,15 @@
+# Copyright 2026 The Bone Authors.
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this file,
+# You can obtain one at https://mozilla.org/MPL/2.0/.
+
+# `scriptletGlobals` prelude for injected scriptlets; used by
+# //bone/adblock/renderer. procedural_filters.ts is built into the isolated
+# world script by //bone/adblock/renderer:cosmetic_script.
+source_set("scriptlet_constants") {
+  sources = [
+    "scriptlet_constants.cc",
+    "scriptlet_constants.h",
+  ]
+  deps = [ "//third_party/abseil-cpp:absl" ]
+}

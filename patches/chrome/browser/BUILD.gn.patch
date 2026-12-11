@@ -1,0 +1,12 @@
+diff --git a/chrome/browser/BUILD.gn b/chrome/browser/BUILD.gn
+index 5386c5281d85247270dedcfe6f7b78a38646b7fb..f61691a9137f8fab98b3b5be06c66e5dd72f9bcb 100644
+--- a/chrome/browser/BUILD.gn
++++ b/chrome/browser/BUILD.gn
+@@ -1045,6 +1045,7 @@ source_set("core") {
+   deps = [
+     ":active_use_util",
+     ":after_startup_task_utils",
++    "//bone/adblock",
+     ":bad_message",
+     ":browser_about_handler",
+     ":browser_features",

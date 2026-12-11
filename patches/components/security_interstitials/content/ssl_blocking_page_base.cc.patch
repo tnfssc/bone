@@ -1,0 +1,15 @@
+diff --git a/components/security_interstitials/content/ssl_blocking_page_base.cc b/components/security_interstitials/content/ssl_blocking_page_base.cc
+index 917f8c6a85efcdcb5f856a8a0e6e97208489d12a..51487894bb452de9e076f2b65dc29dce13b3e462 100644
+--- a/components/security_interstitials/content/ssl_blocking_page_base.cc
++++ b/components/security_interstitials/content/ssl_blocking_page_base.cc
+@@ -34,8 +34,8 @@ SSLBlockingPageBase::SSLBlockingPageBase(
+           web_contents,
+           request_url,
+           std::move(controller_client)),
+-      can_show_enhanced_protection_message_(
+-          can_show_enhanced_protection_message) {}
++      // Bone: no Safe Browsing service to promote; Settings hides it.
++      can_show_enhanced_protection_message_(false) {}
+ 
+ SSLBlockingPageBase::~SSLBlockingPageBase() = default;
+ 

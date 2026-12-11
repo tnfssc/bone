@@ -1,0 +1,12 @@
+diff --git a/chrome/android/chrome_public_apk_tmpl.gni b/chrome/android/chrome_public_apk_tmpl.gni
+index 1f3bd38b356c7e252c46aceebb8874e8e79c15b2..a997e3165c125a9ca0bf29e603bd27302a712a6e 100644
+--- a/chrome/android/chrome_public_apk_tmpl.gni
++++ b/chrome/android/chrome_public_apk_tmpl.gni
+@@ -413,6 +413,7 @@ template("chrome_common_apk_or_module_tmpl") {
+     if (defined(invoker.add_upstream_only_deps) &&
+         invoker.add_upstream_only_deps) {
+       deps += [
++        "//bone/android:base_module_java",
+         "//chrome/android:chrome_public_apk_base_module_resources",
+         "//components/browser_ui/styles/android:chrome_public_apk_resources",
+       ]

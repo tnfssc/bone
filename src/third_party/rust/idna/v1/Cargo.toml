@@ -1,0 +1,16 @@
+# Bone's stand-in for the `idna` crate: the API subset adblock-rust uses,
+# backed by Chromium's host canonicalizer through cxx. Built by GN (BUILD.gn);
+# this manifest only lets Cargo.lock in //bone/third_party/brave/adblock_cxx
+# resolve.
+[package]
+name = "idna"
+version = "1.0.3"
+edition = "2021"
+license = "MIT"
+publish = false
+
+[dependencies]
+cxx = "=1.0.205"
+
+[lib]
+path = "src/lib.rs"

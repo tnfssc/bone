@@ -1,0 +1,580 @@
+// Copyright 2026 The Bone Authors
+// Use of this source code is governed by the MIT license that can be found in
+// the LICENSE file.
+
+package org.chromium.bone;
+
+import android.os.SystemClock;
+import android.view.View;
+import android.view.ViewGroup;
+
+import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowInsetsAnimationCompat;
+import androidx.core.view.WindowInsetsCompat;
+
+import org.chromium.build.annotations.NullMarked;
+import org.chromium.build.annotations.Nullable;
+import org.chromium.chrome.browser.app.ChromeActivity;
+import org.chromium.chrome.browser.compositor.layouts.LayoutManagerImpl;
+import org.chromium.chrome.browser.layouts.LayoutStateProvider.LayoutStateObserver;
+import org.chromium.chrome.browser.layouts.LayoutType;
+import org.chromium.chrome.browser.omnibox.OmniboxStub;
+import org.chromium.chrome.browser.omnibox.UrlFocusChangeListener;
+import org.chromium.chrome.browser.omnibox.suggestions.OmniboxSuggestionsContainer;
+import org.chromium.chrome.browser.tab.Tab;
+import org.chromium.chrome.browser.toolbar.ToolbarManager;
+import org.chromium.components.omnibox.AutocompleteInput;
+import org.chromium.components.omnibox.OmniboxFocusReason;
+import org.chromium.ui.KeyboardVisibilityDelegate;
+import org.chromium.ui.insets.InsetObserver;
+
+import java.util.List;
+
+/**
+ * Single state machine owning Bone's search lifecycle and Android 15 120Hz keyboard lockstep.
+ *
+ * <p>Replaces v1's fake-rectangle delay hack: as soon as search opens, upstream's real
+ * {@code ToolbarPhone} search bar becomes visible at the bottom and rides the exact top edge of
+ * the soft keyboard frame-by-frame via {@link InsetObserver.WindowInsetsAnimationListener} and
+ * {@link BoneImeSync}. The reversed suggestions container translates upward in GPU lockstep with
+ * zero per-frame relayout.
+ */
+@NullMarked
+final class BoneSearchController {
+    private static final long FALLBACK_OPEN_MS = 350;
+    private static final long ANIM_WATCHDOG_MS = 550;
+    private static final long DISMISS_AFTER_HIDE_MS = 140;
+    private static final long ROTATION_GRACE_MS = 650;
+    private static final long SUGGESTIONS_LOOKUP_RETRY_MS = 120;
+
+    private static final int STATE_CLOSED = 0;
+    private static final int STATE_OPENING = 1;
+    private static final int STATE_OPEN = 2;
+    private static final int STATE_CLOSING = 3;
+
+    private final ChromeActivity mActivity;
+    private final LayoutManagerImpl mLayouts;
+    private final View mToolbar;
+    private final View mControls;
+    private final View mUrlBar;
+    private final BoneChromeView mChromeView;
+    private final @Nullable InsetObserver mInsetObserver;
+
+    private int mState = STATE_CLOSED;
+    private boolean mOmniboxFocused;
+    private boolean mSawKeyboard;
+    private boolean mAnimatingIme;
+    private boolean mAnimatingShow;
+    private int mStartImeBottom;
+    private @Nullable WindowInsetsAnimationCompat mActiveAnim;
+    private @Nullable View mSuggestions;
+    private long mLastSuggestionsScanMs;
+    private int mLastChromeWidth;
+    private int mLastChromeHeight;
+    private long mSuppressDismissUntilMs;
+    private @Nullable LayoutStateObserver mPendingSearch;
+    private @Nullable UrlFocusChangeListener mFocusListener;
+    private @Nullable OmniboxStub mOmnibox;
+    private KeyboardVisibilityDelegate.@Nullable KeyboardVisibilityListener mKeyboardListener;
+    private View.@Nullable OnLayoutChangeListener mPendingResetTx;
+    private final View.OnLayoutChangeListener mChromeSizeListener =
+            (v, l, t, r, b, ol, ot, or, ob) -> onChromeBoundsChanged(r - l, b - t);
+
+    private final Runnable mFallbackOpen = this::finishOpenWithoutAnimation;
+    private final Runnable mDismissAfterHide = this::dismissIfKeyboardStillHidden;
+    private final Runnable mClearStrayFocus = this::clearStrayFocusIfUnexpanded;
+    private final Runnable mForceResetSuggestionsTx = this::clearPendingSuggestionsTx;
+
+    private final InsetObserver.WindowInsetsAnimationListener mImeAnimListener =
+            new InsetObserver.WindowInsetsAnimationListener() {
+                @Override
+                public void onPrepare(WindowInsetsAnimationCompat animation) {
+                    if ((animation.getTypeMask() & WindowInsetsCompat.Type.ime()) == 0) return;
+                    if (mState == STATE_CLOSED) return;
+                    mStartImeBottom = currentImeBottom();
+                    mActiveAnim = animation;
+                    mAnimatingIme = true;
+                    mToolbar.removeCallbacks(mFallbackOpen);
+                    mToolbar.removeCallbacks(mDismissAfterHide);
+                    // Watchdog in case an OEM preempts/drops onEnd so overrideHeight never sticks
+                    // at navBarBottom() and pins the search box behind the keyboard.
+                    if (mState == STATE_OPENING) {
+                        mToolbar.postDelayed(mFallbackOpen, ANIM_WATCHDOG_MS);
+                    }
+                }
+
+                @Override
+                public void onStart(
+                        WindowInsetsAnimationCompat animation,
+                        WindowInsetsAnimationCompat.BoundsCompat bounds) {
+                    if ((animation.getTypeMask() & WindowInsetsCompat.Type.ime()) == 0) return;
+                    if (mState == STATE_CLOSED) return;
+                    mActiveAnim = animation;
+                    mAnimatingIme = true;
+                    mToolbar.removeCallbacks(mFallbackOpen);
+                    mToolbar.removeCallbacks(mDismissAfterHide);
+
+                    int maxIme = bounds.getUpperBound().bottom;
+                    if (maxIme == 0) {
+                        // Floating keyboard (no bottom inset): finish open immediately.
+                        finishOpenWithoutAnimation();
+                        return;
+                    }
+                    // Determine direction from pre-animation IME inset (captured in onPrepare)
+                    // rather than rootWindowInsets.isVisible() which OEMs/consumers may mutate
+                    // inconsistently during onStart().
+                    mAnimatingShow = mStartImeBottom <= navBarBottom() || mState == STATE_OPENING;
+                    if (mAnimatingShow) {
+                        mSawKeyboard = true;
+                        BoneSuggestions.clearKeyboardHiddenByScroll();
+                        mControls.setVisibility(View.VISIBLE);
+                        mControls.setAlpha(1f);
+                        mToolbar.setVisibility(View.VISIBLE);
+                        mToolbar.setAlpha(1f);
+                        mToolbar.postDelayed(mFallbackOpen, ANIM_WATCHDOG_MS);
+                    }
+                }
+
+                @Override
+                public void onProgress(
+                        WindowInsetsCompat insets,
+                        List<WindowInsetsAnimationCompat> runningAnimations) {
+                    if (!mAnimatingIme || mState == STATE_CLOSED) return;
+                    int ime = insets.getInsets(WindowInsetsCompat.Type.ime()).bottom;
+                    int nav = insets.getInsets(WindowInsetsCompat.Type.navigationBars()).bottom;
+                    float frac = mActiveAnim != null ? mActiveAnim.getInterpolatedFraction() : 1f;
+
+                    // Keep the real search bar glued to the exact top edge of the keyboard,
+                    // never dipping into the nav bar below navBottom.
+                    BoneImeSync.setOverrideHeight(mControls, Math.max(nav, ime));
+
+                    View suggestions = suggestionsView();
+                    int liftAboveNav = Math.max(0, ime - nav);
+                    if (mAnimatingShow) {
+                        if (suggestions != null) {
+                            suggestions.setTranslationY(-liftAboveNav);
+                            suggestions.setAlpha(Math.min(1f, frac * 1.5f));
+                        }
+                        mToolbar.setAlpha(1f);
+                        mChromeView.setSearchProgressImmediate(1f);
+                    } else {
+                        boolean dismissing = !BoneSuggestions.isKeyboardHiddenByScroll();
+                        if (suggestions != null) {
+                            // Upstream immediately expands suggestions to full height on IME hide
+                            // (DeferredIMEWindowInsetApplicationCallback only defers show), so keep
+                            // translationY at 0 and smoothly fade it out in place.
+                            suggestions.setTranslationY(0f);
+                            suggestions.setAlpha(
+                                    dismissing ? Math.max(0f, 1f - frac * 1.4f) : 1f);
+                        }
+                        if (dismissing) {
+                            mToolbar.setAlpha(Math.max(0f, 1f - frac * 1.2f));
+                            mChromeView.setSearchProgressImmediate(Math.max(0f, 1f - frac));
+                        }
+                    }
+                }
+
+                @Override
+                public void onEnd(WindowInsetsAnimationCompat animation) {
+                    if ((animation.getTypeMask() & WindowInsetsCompat.Type.ime()) == 0) return;
+                    if (!mAnimatingIme || (mActiveAnim != null && animation != mActiveAnim)) return;
+                    boolean wasShow = mAnimatingShow;
+                    mActiveAnim = null;
+                    mAnimatingIme = false;
+                    BoneImeSync.clearOverride(mControls);
+
+                    if (mState == STATE_CLOSED) {
+                        resetSuggestionsImmediate();
+                        return;
+                    }
+                    if (wasShow) {
+                        mState = STATE_OPEN;
+                        mSawKeyboard = true;
+                        mToolbar.setAlpha(1f);
+                        mChromeView.setSearchProgressImmediate(1f);
+                        View suggestions = suggestionsView();
+                        if (suggestions != null) {
+                            suggestions.setAlpha(1f);
+                            // DeferredIMEWindowInsetApplicationCallback.onEnd() shrinks
+                            // suggestions' height on this frame's layout pass; clear translationY
+                            // on that exact layout change to avoid a 1-frame downward flash.
+                            resetSuggestionsAfterRelayout(suggestions);
+                        }
+                    } else {
+                        resetSuggestionsImmediate();
+                        if (mSawKeyboard
+                                && mChromeView.hasWindowFocus()
+                                && !isInRotationGrace()
+                                && !BoneSuggestions.isKeyboardHiddenByScroll()) {
+                            // Dismiss immediately at the end of an animated hide so there is no
+                            // 140ms dead-touch window where invisible suggestions swallow taps.
+                            mToolbar.removeCallbacks(mDismissAfterHide);
+                            dismissSearch();
+                        } else {
+                            // User scrolled suggestions to hide keyboard or rotated screen: stay crisp.
+                            mToolbar.setAlpha(1f);
+                            View suggestions = suggestionsView();
+                            if (suggestions != null) suggestions.setAlpha(1f);
+                            mChromeView.setSearchProgressImmediate(1f);
+                        }
+                    }
+                }
+            };
+
+    BoneSearchController(
+            ChromeActivity activity,
+            LayoutManagerImpl layouts,
+            View toolbar,
+            View controls,
+            View urlBar,
+            BoneChromeView chromeView) {
+        mActivity = activity;
+        mLayouts = layouts;
+        mToolbar = toolbar;
+        mControls = controls;
+        mUrlBar = urlBar;
+        mChromeView = chromeView;
+        mInsetObserver =
+                activity.getWindowAndroid() != null
+                        ? activity.getWindowAndroid().getInsetObserver()
+                        : null;
+    }
+
+    void attach() {
+        ToolbarManager tm = mActivity.getToolbarManager();
+        mOmnibox = tm != null ? tm.getOmniboxStub() : null;
+        if (mOmnibox != null) {
+            mOmniboxFocused = mOmnibox.isUrlBarFocused();
+            mFocusListener = this::onOmniboxFocusChanged;
+            mOmnibox.addUrlFocusChangeListener(mFocusListener);
+        }
+        if (mInsetObserver != null) {
+            mInsetObserver.addWindowInsetsAnimationListener(mImeAnimListener);
+        }
+        mKeyboardListener = this::onKeyboardVisibilityChanged;
+        KeyboardVisibilityDelegate.getInstance().addKeyboardVisibilityListener(mKeyboardListener);
+        mUrlBar.getViewTreeObserver().addOnGlobalFocusChangeListener(mGlobalFocusListener);
+        mChromeView.addOnLayoutChangeListener(mChromeSizeListener);
+
+        if (mOmniboxFocused) {
+            onOmniboxFocusChanged(true);
+        } else {
+            BoneBar.setSearchVisible(mToolbar, false);
+        }
+    }
+
+    private final android.view.ViewTreeObserver.OnGlobalFocusChangeListener mGlobalFocusListener =
+            this::onGlobalFocusChanged;
+
+    private void onGlobalFocusChanged(@Nullable View oldFocus, @Nullable View newFocus) {
+        if (!mOmniboxFocused && mUrlBar.hasFocus()) {
+            mToolbar.removeCallbacks(mClearStrayFocus);
+            mToolbar.post(mClearStrayFocus);
+        }
+    }
+
+    void destroy() {
+        cancelPendingSearch();
+        mToolbar.removeCallbacks(mFallbackOpen);
+        mToolbar.removeCallbacks(mDismissAfterHide);
+        mToolbar.removeCallbacks(mClearStrayFocus);
+        clearPendingSuggestionsTx();
+        BoneImeSync.clearOverride(mControls);
+        if (mOmnibox != null && mFocusListener != null) {
+            mOmnibox.removeUrlFocusChangeListener(mFocusListener);
+            mFocusListener = null;
+        }
+        if (mInsetObserver != null) {
+            mInsetObserver.removeWindowInsetsAnimationListener(mImeAnimListener);
+        }
+        if (mKeyboardListener != null) {
+            KeyboardVisibilityDelegate.getInstance()
+                    .removeKeyboardVisibilityListener(mKeyboardListener);
+            mKeyboardListener = null;
+        }
+        var vto = mUrlBar.getViewTreeObserver();
+        if (vto.isAlive()) vto.removeOnGlobalFocusChangeListener(mGlobalFocusListener);
+        mChromeView.removeOnLayoutChangeListener(mChromeSizeListener);
+        BoneImeSync.unbind(mControls);
+    }
+
+    boolean isOpen() {
+        return mState != STATE_CLOSED;
+    }
+
+    void cancelPendingSearch() {
+        if (mPendingSearch == null) return;
+        mLayouts.removeObserver(mPendingSearch);
+        mPendingSearch = null;
+    }
+
+    /**
+     * Opens search cleanly. Captures a clean thumbnail of the current tab FIRST so switching to a
+     * new tab via "+" never leaves the old tab blank on horizontal swipe.
+     */
+    void openSearch(boolean newTab, @Nullable String text) {
+        ToolbarManager tm = mActivity.getToolbarManager();
+        if (tm == null) return;
+        if (mLayouts.getActiveLayoutType() != LayoutType.BROWSING
+                || mLayouts.isLayoutStartingToShow(LayoutType.BROWSING)) {
+            if (mLayouts.getActiveLayoutType() == LayoutType.BONE_SWITCHER) {
+                BoneSwitcherLayout.closeToCenteredCard(mLayouts);
+            }
+            cancelPendingSearch();
+            LayoutStateObserver pending =
+                    new LayoutStateObserver() {
+                        @Override
+                        public void onFinishedShowing(@LayoutType int layoutType) {
+                            if (layoutType != LayoutType.BROWSING) return;
+                            cancelPendingSearch();
+                            beginSearchNow(newTab, text);
+                        }
+                    };
+            mPendingSearch = pending;
+            mLayouts.addObserver(pending);
+            return;
+        }
+        cancelPendingSearch();
+        beginSearchNow(newTab, text);
+    }
+
+    private void beginSearchNow(boolean newTab, @Nullable String text) {
+        ToolbarManager tm = mActivity.getToolbarManager();
+        if (tm == null || !mActivity.areTabModelsInitialized()) return;
+        var selector = mActivity.getTabModelSelector();
+        Tab tab = selector.getCurrentTab();
+        if (tab == null) {
+            // If regular model is empty while incognito has tabs (or vice versa), select the
+            // populated model; if both are empty, create an empty-state tab so "+" never dead-ends.
+            boolean otherIncognito = !selector.getCurrentModel().isIncognito();
+            if (selector.getModel(otherIncognito).getCount() > 0) {
+                selector.selectModel(otherIncognito);
+                tab = selector.getCurrentTab();
+            }
+            if (tab == null) {
+                BoneBrowser.openEmptyState(selector);
+                tab = selector.getCurrentTab();
+                if (tab == null) return;
+            }
+        }
+
+        // Capture a clean thumbnail BEFORE the keyboard & suggestions overlay cover the page!
+        BoneThumbnails.capture(mActivity.getTabContentManager(), tab);
+
+        boolean inNewTab = newTab && !BoneBrowser.isEmptyState(tab);
+        BoneOmnibox.setNewTabSearch(inNewTab);
+        AutocompleteInput input = new AutocompleteInput(OmniboxFocusReason.OMNIBOX_TAP);
+        if (text != null) {
+            input.setUserText(text);
+        } else if (inNewTab) {
+            input.setUserText("");
+        }
+
+        // Hold mControls at resting bottom (above nav bar) until WindowInsetsAnimation.onStart
+        // takes over, avoiding a 1-frame teleport ahead of the keyboard.
+        if (!keyboardShowing()) {
+            BoneImeSync.setOverrideHeight(mControls, navBarBottom());
+            mToolbar.removeCallbacks(mFallbackOpen);
+            mToolbar.postDelayed(mFallbackOpen, FALLBACK_OPEN_MS);
+        }
+        tm.beginFuseboxInput(input);
+    }
+
+    void dismissSearch() {
+        ToolbarManager tm = mActivity.getToolbarManager();
+        if (tm != null) tm.endFuseboxInput();
+        if (mUrlBar.hasFocus()) mUrlBar.clearFocus();
+    }
+
+    private void onOmniboxFocusChanged(boolean hasFocus) {
+        mOmniboxFocused = hasFocus;
+        mToolbar.removeCallbacks(mDismissAfterHide);
+        BoneSuggestions.clearKeyboardHiddenByScroll();
+        if (hasFocus) {
+            mState = keyboardShowing() ? STATE_OPEN : STATE_OPENING;
+            mSawKeyboard = keyboardShowing();
+            BoneBar.setSearchVisible(mToolbar, true);
+            mChromeView.setSearchActive(true);
+            mControls.setVisibility(View.VISIBLE);
+            mControls.setAlpha(1f);
+            mToolbar.setVisibility(View.VISIBLE);
+            mToolbar.setAlpha(1f);
+            if (mState == STATE_OPEN) {
+                BoneImeSync.clearOverride(mControls);
+                BoneImeSync.refresh(mControls);
+                mToolbar.post(() -> BoneImeSync.refresh(mControls));
+                View suggestions = suggestionsView();
+                if (suggestions != null) {
+                    suggestions.setTranslationY(0f);
+                    suggestions.setAlpha(1f);
+                }
+            } else {
+                BoneImeSync.refresh(mControls);
+                mToolbar.post(() -> BoneImeSync.refresh(mControls));
+                mToolbar.removeCallbacks(mFallbackOpen);
+                mToolbar.postDelayed(mFallbackOpen, FALLBACK_OPEN_MS);
+            }
+        } else {
+            mState = STATE_CLOSED;
+            mSawKeyboard = false;
+            mAnimatingIme = false;
+            mActiveAnim = null;
+            mToolbar.removeCallbacks(mFallbackOpen);
+            BoneOmnibox.setNewTabSearch(false);
+            BoneImeSync.clearOverride(mControls);
+            resetSuggestionsImmediate();
+            BoneBar.setSearchVisible(mToolbar, false);
+            mChromeView.setSearchActive(false);
+        }
+    }
+
+    private void onKeyboardVisibilityChanged(boolean isShowing) {
+        if (mState == STATE_CLOSED) return;
+        if (isShowing) {
+            mSawKeyboard = true;
+            BoneSuggestions.clearKeyboardHiddenByScroll();
+            mToolbar.removeCallbacks(mDismissAfterHide);
+            mControls.setVisibility(View.VISIBLE);
+            mControls.setAlpha(1f);
+            mToolbar.setVisibility(View.VISIBLE);
+            mToolbar.setAlpha(1f);
+            if (!mAnimatingIme) {
+                finishOpenWithoutAnimation();
+            } else {
+                // Guarantee override clears shortly after keyboard becomes visible even if onEnd
+                // is dropped by the OEM window manager.
+                mToolbar.removeCallbacks(mFallbackOpen);
+                mToolbar.postDelayed(mFallbackOpen, 220);
+            }
+        } else if (!mAnimatingIme
+                && mSawKeyboard
+                && mChromeView.hasWindowFocus()
+                && !isInRotationGrace()
+                && !BoneSuggestions.isKeyboardHiddenByScroll()) {
+            // Non-animated keyboard hide fallback (e.g. instant hide or reduced motion).
+            mToolbar.removeCallbacks(mDismissAfterHide);
+            mToolbar.postDelayed(mDismissAfterHide, DISMISS_AFTER_HIDE_MS);
+        }
+    }
+
+    private void onChromeBoundsChanged(int w, int h) {
+        if (w <= 0 || h <= 0) return;
+        if (mLastChromeWidth > 0 && mLastChromeHeight > 0 && (w != mLastChromeWidth)) {
+            // Orientation or split-screen resize temporarily hides/re-shows the IME; keep search open.
+            mSuppressDismissUntilMs = SystemClock.uptimeMillis() + ROTATION_GRACE_MS;
+            mToolbar.removeCallbacks(mDismissAfterHide);
+        }
+        mLastChromeWidth = w;
+        mLastChromeHeight = h;
+        if (mState != STATE_CLOSED) BoneImeSync.refresh(mControls);
+    }
+
+    private boolean isInRotationGrace() {
+        return SystemClock.uptimeMillis() < mSuppressDismissUntilMs;
+    }
+
+    private void finishOpenWithoutAnimation() {
+        if (mState == STATE_CLOSED) return;
+        mToolbar.removeCallbacks(mFallbackOpen);
+        mAnimatingIme = false;
+        mActiveAnim = null;
+        mState = STATE_OPEN;
+        BoneImeSync.clearOverride(mControls);
+        mControls.setVisibility(View.VISIBLE);
+        mControls.setAlpha(1f);
+        mToolbar.setVisibility(View.VISIBLE);
+        mToolbar.setAlpha(1f);
+        BoneImeSync.refresh(mControls);
+        mToolbar.post(() -> BoneImeSync.refresh(mControls));
+        mChromeView.setSearchProgressImmediate(1f);
+        resetSuggestionsImmediate();
+    }
+
+    private void dismissIfKeyboardStillHidden() {
+        if (mState != STATE_CLOSED
+                && mSawKeyboard
+                && !mAnimatingIme
+                && !keyboardShowing()
+                && mChromeView.hasWindowFocus()
+                && !isInRotationGrace()
+                && !BoneSuggestions.isKeyboardHiddenByScroll()) {
+            dismissSearch();
+        }
+    }
+
+    private void clearStrayFocusIfUnexpanded() {
+        if (!mOmniboxFocused && mUrlBar.hasFocus()) {
+            dismissSearch();
+        }
+    }
+
+    private void resetSuggestionsImmediate() {
+        clearPendingSuggestionsTx();
+        View suggestions = suggestionsView();
+        if (suggestions != null) {
+            suggestions.setTranslationY(0f);
+            suggestions.setAlpha(1f);
+        }
+    }
+
+    private void resetSuggestionsAfterRelayout(View suggestions) {
+        clearPendingSuggestionsTx();
+        if (Math.abs(suggestions.getTranslationY()) < 0.5f) return;
+        mPendingResetTx =
+                (v, l, t, r, b, ol, ot, or, ob) -> {
+                    if ((b - t) != (ob - ot)) clearPendingSuggestionsTx();
+                };
+        suggestions.addOnLayoutChangeListener(mPendingResetTx);
+        // Safety net in case suggestions' height was already shrunk before onEnd ran.
+        mToolbar.postDelayed(mForceResetSuggestionsTx, 60);
+    }
+
+    private void clearPendingSuggestionsTx() {
+        mToolbar.removeCallbacks(mForceResetSuggestionsTx);
+        if (mSuggestions != null) {
+            if (mPendingResetTx != null) {
+                mSuggestions.removeOnLayoutChangeListener(mPendingResetTx);
+            }
+            mSuggestions.setTranslationY(0f);
+        }
+        mPendingResetTx = null;
+    }
+
+    private @Nullable View suggestionsView() {
+        if (mSuggestions != null && mSuggestions.isAttachedToWindow()) {
+            return mSuggestions;
+        }
+        long now = SystemClock.uptimeMillis();
+        if (now - mLastSuggestionsScanMs < SUGGESTIONS_LOOKUP_RETRY_MS) {
+            return mSuggestions;
+        }
+        mLastSuggestionsScanMs = now;
+        mSuggestions = findSuggestions(mToolbar.getRootView());
+        return mSuggestions;
+    }
+
+    private static @Nullable View findSuggestions(View view) {
+        if (view instanceof OmniboxSuggestionsContainer) return view;
+        if (!(view instanceof ViewGroup group)) return null;
+        for (int i = 0; i < group.getChildCount(); i++) {
+            View found = findSuggestions(group.getChildAt(i));
+            if (found != null) return found;
+        }
+        return null;
+    }
+
+    private int currentImeBottom() {
+        WindowInsetsCompat insets = ViewCompat.getRootWindowInsets(mChromeView);
+        return insets == null ? 0 : insets.getInsets(WindowInsetsCompat.Type.ime()).bottom;
+    }
+
+    private boolean keyboardShowing() {
+        WindowInsetsCompat insets = ViewCompat.getRootWindowInsets(mChromeView);
+        return insets != null && insets.isVisible(WindowInsetsCompat.Type.ime());
+    }
+
+    private int navBarBottom() {
+        WindowInsetsCompat insets = ViewCompat.getRootWindowInsets(mChromeView);
+        return insets == null ? 0 : insets.getInsets(WindowInsetsCompat.Type.navigationBars()).bottom;
+    }
+}

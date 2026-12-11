@@ -1,0 +1,58 @@
+# Copyright 2026 The Bone Authors
+# Use of this source code is governed by the MIT license that can be found in
+# the LICENSE file.
+
+import("//third_party/node/node.gni")
+
+# content_cosmetic.js with Brave's procedural_filters.ts transpiled into it,
+# as a C++ string (cosmetic_script.h).
+node("cosmetic_script") {
+  script = "//third_party/node/node.py"
+  _typescript = "//third_party/node/node_modules/typescript/lib/typescript.js"
+  _procedural =
+      "//bone/third_party/brave/cosmetic_filters/procedural_filters.ts"
+  inputs = [
+    "make_cosmetic_script.mjs",
+    "content_cosmetic.js",
+    _procedural,
+    _typescript,
+  ]
+  outputs = [ "$target_gen_dir/cosmetic_script.h" ]
+  args = [
+    rebase_path("make_cosmetic_script.mjs", root_build_dir),
+    "--typescript",
+    rebase_path(_typescript, root_build_dir),
+    "--script",
+    rebase_path("content_cosmetic.js", root_build_dir),
+    "--procedural",
+    rebase_path(_procedural, root_build_dir),
+    "--output",
+    rebase_path(outputs[0], root_build_dir),
+  ]
+}
+
+# Ad block, renderer side: cosmetic filtering and scriptlets per frame. Called
+# from ChromeContentRendererClient::RenderFrameCreated (one-line hook in
+# chrome/renderer/chrome_content_renderer_client.cc; GN dep in
+# chrome/renderer/BUILD.gn).
+source_set("renderer") {
+  sources = [
+    "bone_adblock_renderer.cc",
+    "bone_adblock_renderer.h",
+    "cosmetic_filter_agent.cc",
+    "cosmetic_filter_agent.h",
+  ]
+  sources += get_target_outputs(":cosmetic_script")
+  deps = [
+    ":cosmetic_script",
+    "//base",
+    "//bone/adblock:features",
+    "//bone/adblock/common:mojom",
+    "//content/public/renderer",
+    "//gin",
+    "//mojo/public/cpp/bindings",
+    "//third_party/blink/public:blink",
+    "//url",
+    "//v8",
+  ]
+}

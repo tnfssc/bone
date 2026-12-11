@@ -1,0 +1,20 @@
+diff --git a/chrome/browser/ui/android/toolbar/BUILD.gn b/chrome/browser/ui/android/toolbar/BUILD.gn
+index 363cfea029f741d55a5158f9e305fc03dea3e462..f886376a703d85c89c861562df29bda3adbdfd29 100644
+--- a/chrome/browser/ui/android/toolbar/BUILD.gn
++++ b/chrome/browser/ui/android/toolbar/BUILD.gn
+@@ -243,6 +243,7 @@ android_library("core_java") {
+     "//base:base_java",
+     "//base:service_loader_java",
+     "//base:supplier_java",
++    "//bone/android:ui_java",
+     "//build/android:build_java",
+     "//cc:cc_java",
+     "//chrome/android:chrome_app_java_resources",
+@@ -672,6 +673,7 @@ source_set("toolbar") {
+   ]
+   deps = [
+     "//base",
++    "//bone/browser:location_bar",
+     "//chrome/browser/flags:flags_android",
+     "//chrome/browser/profiles",
+     "//chrome/browser/search",

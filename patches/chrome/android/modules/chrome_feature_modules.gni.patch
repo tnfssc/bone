@@ -1,0 +1,13 @@
+diff --git a/chrome/android/modules/chrome_feature_modules.gni b/chrome/android/modules/chrome_feature_modules.gni
+index a34a5fe875312b38f332b2cdfb9907231ebcb143..73ba7cf5791f4d70901b2c68d8d8347402d4fdd4 100644
+--- a/chrome/android/modules/chrome_feature_modules.gni
++++ b/chrome/android/modules/chrome_feature_modules.gni
+@@ -30,7 +30,7 @@ import("//device/vr/buildflags/buildflags.gni")
+ chrome_module_descs = [
+   on_demand_module_desc,
+   stack_unwinder_module_desc,
+-  xr_module_desc,
++  # Bone: drop unused Android XR / ARCore native libraries (~20 MB).
+ ]
+ if (dfmify_dev_ui) {
+   chrome_module_descs += [ dev_ui_module_desc ]

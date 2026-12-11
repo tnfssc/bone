@@ -1,0 +1,32 @@
+diff --git a/chrome/browser/ui/android/omnibox/java/src/org/chromium/chrome/browser/omnibox/LocationBarMediator.java b/chrome/browser/ui/android/omnibox/java/src/org/chromium/chrome/browser/omnibox/LocationBarMediator.java
+index 149de9b1634a9f77041c1881d2d800725999c450..e3db606fb2371f475e6e0dd30a8cc6cb5226f52e 100644
+--- a/chrome/browser/ui/android/omnibox/java/src/org/chromium/chrome/browser/omnibox/LocationBarMediator.java
++++ b/chrome/browser/ui/android/omnibox/java/src/org/chromium/chrome/browser/omnibox/LocationBarMediator.java
+@@ -53,6 +53,7 @@ import org.chromium.base.supplier.SettableNonNullObservableSupplier;
+ import org.chromium.base.task.PostTask;
+ import org.chromium.base.task.TaskTraits;
+ import org.chromium.base.ui.KeyboardUtils;
++import org.chromium.bone.BoneOmnibox;
+ import org.chromium.build.annotations.EnsuresNonNullIf;
+ import org.chromium.build.annotations.Initializer;
+ import org.chromium.build.annotations.NullMarked;
+@@ -908,7 +909,8 @@ public class LocationBarMediator
+     }
+ 
+     /*package */ void showUrlBarCursorWithoutFocusAnimations() {
+-        if (!DeviceInput.supportsAlphabeticKeyboard()) return;
++        if (!DeviceInput.supportsAlphabeticKeyboard()
++                || BoneOmnibox.disallowsUnanimatedFocus(mIsTablet)) return;
+ 
+         // Verify if Hardware keyboard still requests Software keyboard (IME) to be used.
+         // If that happens, suppress early focus to take Software keyboard out of the way.
+@@ -3015,7 +3017,8 @@ public class LocationBarMediator
+         suspendInput();
+ 
+         // Restore the saved tab state.
+-        FuseboxSessionState state = FuseboxSessionState.from(mLocationBarDataProvider);
++        FuseboxSessionState state = // Bone: drop suspended search sessions on tab switch.
++                BoneOmnibox.sessionToRestore(previousTab, mLocationBarDataProvider, mIsTablet);
+         if (state != null && state.isSessionActive()) {
+             AutocompleteInput input = state.getAutocompleteInput();
+             input.setFocusReason(OmniboxFocusReason.LOCATION_BAR_STATE_RESTORATION);

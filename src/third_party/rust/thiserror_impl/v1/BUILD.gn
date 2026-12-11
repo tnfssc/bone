@@ -1,0 +1,35 @@
+# Copyright 2026 The Bone Authors
+# Use of this source code is governed by the MIT license that can be found in
+# the LICENSE file.
+
+# Hand-written in the shape of gnrt's output. Proc macro for thiserror 1.x.
+
+import("//bone/third_party/rust/bone_cargo_crate.gni")
+
+bone_cargo_crate("lib") {
+  crate_name = "thiserror_impl"
+  epoch = "1"
+  crate_type = "proc-macro"
+  crate_root = "//bone/third_party/rust/vendor/thiserror-impl-v1/src/lib.rs"
+  sources = [
+    "//bone/third_party/rust/vendor/thiserror-impl-v1/src/ast.rs",
+    "//bone/third_party/rust/vendor/thiserror-impl-v1/src/attr.rs",
+    "//bone/third_party/rust/vendor/thiserror-impl-v1/src/expand.rs",
+    "//bone/third_party/rust/vendor/thiserror-impl-v1/src/fmt.rs",
+    "//bone/third_party/rust/vendor/thiserror-impl-v1/src/generics.rs",
+    "//bone/third_party/rust/vendor/thiserror-impl-v1/src/lib.rs",
+    "//bone/third_party/rust/vendor/thiserror-impl-v1/src/prop.rs",
+    "//bone/third_party/rust/vendor/thiserror-impl-v1/src/scan_expr.rs",
+    "//bone/third_party/rust/vendor/thiserror-impl-v1/src/span.rs",
+    "//bone/third_party/rust/vendor/thiserror-impl-v1/src/valid.rs",
+  ]
+  edition = "2021"
+  cargo_pkg_name = "thiserror-impl"
+  cargo_pkg_version = "1.0.69"
+  allow_unsafe = false
+  deps = [
+    "//third_party/rust/proc_macro2/v1:lib",
+    "//third_party/rust/quote/v1:lib",
+    "//third_party/rust/syn/v2:lib",
+  ]
+}

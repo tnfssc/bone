@@ -1,0 +1,15 @@
+# Chromium checkout and toolchain are fetched by scripts/sync.sh, never committed
+/chromium/
+/depot_tools/
+/.tmp/
+/out/
+# Third-party APKs, recordings and screenshots kept for study; not ours to redistribute
+/reference/
+# Crates.io sources fetched by scripts/fetch_rust_crates.py (pinned in src/third_party/brave/adblock_cxx/Cargo.lock)
+/src/third_party/rust/vendor/
+# Rendered branding (scripts/apply_branding.sh) and the pristine copies it restores from
+/branding/out/
+/.branding-pristine/
+/chromium-rel/
+__pycache__/
+*.pyc

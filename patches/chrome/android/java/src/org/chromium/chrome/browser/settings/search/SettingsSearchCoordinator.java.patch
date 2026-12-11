@@ -1,0 +1,20 @@
+diff --git a/chrome/android/java/src/org/chromium/chrome/browser/settings/search/SettingsSearchCoordinator.java b/chrome/android/java/src/org/chromium/chrome/browser/settings/search/SettingsSearchCoordinator.java
+index 09e5953252ccb7cd48b8680cea12909a130ee7ef..a7ba0907de52279a484dc19d42f6d1b94d9b8ef8 100644
+--- a/chrome/android/java/src/org/chromium/chrome/browser/settings/search/SettingsSearchCoordinator.java
++++ b/chrome/android/java/src/org/chromium/chrome/browser/settings/search/SettingsSearchCoordinator.java
+@@ -63,6 +63,7 @@ import org.chromium.base.Log;
+ import org.chromium.base.metrics.RecordHistogram;
+ import org.chromium.base.supplier.MonotonicObservableSupplier;
+ import org.chromium.base.ui.KeyboardUtils;
++import org.chromium.bone.BoneSettings;
+ import org.chromium.build.annotations.Initializer;
+ import org.chromium.build.annotations.NullMarked;
+ import org.chromium.build.annotations.Nullable;
+@@ -1227,6 +1228,7 @@ public class SettingsSearchCoordinator
+         AccessibilitySettings.updateDynamicPreferences(
+                 context, new ChromeAccessibilitySettingsDelegate(profile), indexData);
+ 
++        BoneSettings.pruneIndex(indexData);
+         // Resolve headers and remove any orphaned entries.
+         return indexData.resolveIndex(mainSettingsClassName);
+     }

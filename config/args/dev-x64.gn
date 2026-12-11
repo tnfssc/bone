@@ -1,0 +1,24 @@
+# Internal host-only x86_64 emulator test build (Android 15+). Bone targets
+# arm64 only; this profile exists strictly for local x86_64 KVM emulator runs.
+target_os = "android"
+target_cpu = "x64"
+default_min_sdk_version = 35
+android_ndk_api_level = 29
+is_debug = false
+dcheck_always_on = true
+symbol_level = 0
+blink_symbol_level = 0
+v8_symbol_level = 0
+is_java_debug = true
+android_static_analysis = "off"
+treat_warnings_as_errors = false
+# Unbranded builds otherwise load Google's test experiment config (Gemini, bottom bar trials, ...).
+disable_fieldtrial_testing_config = true
+# Bone's package id with a .dev suffix, so a dev build installs beside a
+# release one. org.bone.browser is a placeholder until the owner confirms it
+# (it can't change once published); see docs/BRANDING.md.
+chrome_public_manifest_package = "org.bone.browser.dev"
+# H.264/AAC: without these most news and social video does not play. Every shipping Chromium
+# browser sets them; the codecs carry patent licensing terms the owner should know about.
+proprietary_codecs = true
+ffmpeg_branding = "Chrome"

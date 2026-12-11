@@ -1,0 +1,13 @@
+diff --git a/chrome/browser/ui/android/omnibox/BUILD.gn b/chrome/browser/ui/android/omnibox/BUILD.gn
+index f4a19f055a712d222d199f0c0bd3ba8266767ce5..4fff224da109416ea3b12a8f0a1aa578db8c6c8c 100644
+--- a/chrome/browser/ui/android/omnibox/BUILD.gn
++++ b/chrome/browser/ui/android/omnibox/BUILD.gn
+@@ -230,6 +230,8 @@ android_library("java") {
+     "java/src/org/chromium/chrome/browser/omnibox/voice/VoicePlateIntegration.java",
+     "java/src/org/chromium/chrome/browser/omnibox/voice/VoiceRecognitionHandler.java",
+     "java/src/org/chromium/chrome/browser/omnibox/voice/VoiceRecognitionIntentHandler.java",
++    "//bone/android/java/src/org/chromium/bone/BoneOmnibox.java",
++    "//bone/android/java/src/org/chromium/bone/BoneSuggestions.java",
+   ]
+ 
+   public_deps = [

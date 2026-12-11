@@ -1,0 +1,12 @@
+diff --git a/chrome/browser/ntp_tiles/BUILD.gn b/chrome/browser/ntp_tiles/BUILD.gn
+index fe70040ce6f95c51c4dfce420c46a211fc36bfba..e3c02e78902a9782fbce784da4a50ab9107d9d49 100644
+--- a/chrome/browser/ntp_tiles/BUILD.gn
++++ b/chrome/browser/ntp_tiles/BUILD.gn
+@@ -21,6 +21,7 @@ source_set("impl") {
+   public_deps = [ ":ntp_tiles" ]
+   deps = [
+     "//base",
++    "//bone/browser:ntp",
+     "//chrome/browser:browser_process",
+     "//chrome/browser/favicon",
+     "//chrome/browser/history",

@@ -1,0 +1,48 @@
+// Copyright 2026 The Bone Authors
+// Use of this source code is governed by the MIT license that can be found in
+// the LICENSE file.
+
+module bone.adblock.mojom;
+
+import "url/mojom/url.mojom";
+
+// What a document needs from the filter lists, computed once per navigation.
+struct CosmeticResources {
+  // CSS for the document, inserted as a user stylesheet before the first
+  // paint: hide rules for this site and the generic rules that are not keyed
+  // by class or id, plus plain `:style()` rules.
+  string stylesheet;
+
+  // uBO-syntax scriptlets for this site, ready to run in the page's main world
+  // at document start; empty when there are none.
+  string scriptlets;
+
+  // Procedural cosmetic filters (`:has-text()`, `:upward()`, `:remove()`, ...)
+  // as adblock-rust's JSON array; empty when there are none.
+  string procedural_filters;
+
+  // True when a `$generichide` exception covers the page: generic rules keyed
+  // by class or id must not be looked up.
+  bool generichide;
+
+  // Generic class/id selectors excepted on this site (`#@#`), to be passed
+  // back with every HiddenClassIdSelectors call.
+  array<string> exceptions;
+};
+
+// Bone's ad block, as seen by renderers. One per renderer process; the
+// browser side lives on the ad block engine's sequence.
+interface CosmeticFilters {
+  // Resources for a document at `url` whose top-level document is at
+  // `top_frame_url` (the per-site switch is keyed by that). Null when cosmetic
+  // filtering and scriptlets are off for the page. Sync: the renderer calls it
+  // while the navigation commits, so the result is ready at document start.
+  [Sync]
+  GetResources(url.mojom.Url url, url.mojom.Url top_frame_url)
+      => (CosmeticResources? resources);
+
+  // CSS hiding the generic rules triggered by these class names and ids, as
+  // one rule per selector; empty when none match.
+  HiddenClassIdSelectors(array<string> classes, array<string> ids,
+                         array<string> exceptions) => (string stylesheet);
+};

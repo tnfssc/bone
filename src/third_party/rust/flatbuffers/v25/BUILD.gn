@@ -1,0 +1,39 @@
+# Copyright 2026 The Bone Authors
+# Use of this source code is governed by the MIT license that can be found in
+# the LICENSE file.
+
+# Hand-written in the shape of gnrt's output. Not in Chromium 159. build.rs only sets
+# cfg(nightly) on nightly compilers; GN does not run it, so no cfg.
+
+import("//bone/third_party/rust/bone_cargo_crate.gni")
+
+bone_cargo_crate("lib") {
+  crate_name = "flatbuffers"
+  epoch = "25"
+  crate_type = "rlib"
+  crate_root = "//bone/third_party/rust/vendor/flatbuffers-v25/src/lib.rs"
+  sources = [
+    "//bone/third_party/rust/vendor/flatbuffers-v25/src/array.rs",
+    "//bone/third_party/rust/vendor/flatbuffers-v25/src/builder.rs",
+    "//bone/third_party/rust/vendor/flatbuffers-v25/src/endian_scalar.rs",
+    "//bone/third_party/rust/vendor/flatbuffers-v25/src/follow.rs",
+    "//bone/third_party/rust/vendor/flatbuffers-v25/src/get_root.rs",
+    "//bone/third_party/rust/vendor/flatbuffers-v25/src/lib.rs",
+    "//bone/third_party/rust/vendor/flatbuffers-v25/src/primitives.rs",
+    "//bone/third_party/rust/vendor/flatbuffers-v25/src/push.rs",
+    "//bone/third_party/rust/vendor/flatbuffers-v25/src/table.rs",
+    "//bone/third_party/rust/vendor/flatbuffers-v25/src/vector.rs",
+    "//bone/third_party/rust/vendor/flatbuffers-v25/src/verifier.rs",
+    "//bone/third_party/rust/vendor/flatbuffers-v25/src/vtable.rs",
+    "//bone/third_party/rust/vendor/flatbuffers-v25/src/vtable_writer.rs",
+  ]
+  edition = "2018"
+  cargo_pkg_name = "flatbuffers"
+  cargo_pkg_version = "25.12.19"
+  allow_unsafe = true
+  deps = [ "//bone/third_party/rust/bitflags/v2:lib" ]
+  features = [
+    "default",
+    "std",
+  ]
+}

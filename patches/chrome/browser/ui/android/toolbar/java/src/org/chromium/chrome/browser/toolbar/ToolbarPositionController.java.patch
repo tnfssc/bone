@@ -1,0 +1,138 @@
+diff --git a/chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/ToolbarPositionController.java b/chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/ToolbarPositionController.java
+index 104043025d69333752a582ba35978dcb68ca015b..03123f84794040bd122a8017302fad1d61d9faac 100644
+--- a/chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/ToolbarPositionController.java
++++ b/chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/ToolbarPositionController.java
+@@ -26,6 +26,8 @@ import org.chromium.base.metrics.RecordHistogram;
+ import org.chromium.base.supplier.MonotonicObservableSupplier;
+ import org.chromium.base.supplier.NonNullObservableSupplier;
+ import org.chromium.base.supplier.SettableNonNullObservableSupplier;
++import org.chromium.bone.BoneBar;
++import org.chromium.bone.BoneImeSync;
+ import org.chromium.build.annotations.NullMarked;
+ import org.chromium.build.annotations.Nullable;
+ import org.chromium.chrome.browser.browser_controls.BottomControlsLayer;
+@@ -281,7 +283,14 @@ public class ToolbarPositionController implements OnSharedPreferenceChangeListen
+ 
+         mIsNtpShowingObserver = (showing) -> updateCurrentPosition();
+         mIsTabSwitcherFinishedShowingObserver = (showing) -> updateCurrentPosition();
+-        mIsOmniboxFocusedObserver = (focused) -> updateCurrentPosition();
++        mIsOmniboxFocusedObserver =
++                (focused) -> {
++                    updateCurrentPosition();
++                    // Bone: bottom omnibox stays at BOTTOM, so refresh IME lift on focus change.
++                    if (BoneBar.floatingBottomBar(mControlContainer.getView().getContext())) {
++                        BoneImeSync.refresh(mControlContainer.getView());
++                    }
++                };
+         mIsFormFieldFocusedObserver =
+                 (focused) -> updateCurrentPosition(/* prefStateChanged= */ false);
+         mIsFindInPageShowingObserver = (showing) -> updateCurrentPosition();
+@@ -325,7 +334,9 @@ public class ToolbarPositionController implements OnSharedPreferenceChangeListen
+ 
+                     @Override
+                     public int getHeight() {
+-                        return mControlContainerHeight;
++                        return BoneBar.floatingBottomBar(mControlContainer.getView().getContext())
++                                ? 0
++                                : mControlContainerHeight;
+                     }
+ 
+                     @Override
+@@ -455,6 +466,12 @@ public class ToolbarPositionController implements OnSharedPreferenceChangeListen
+                 mControlContainerTranslationCallback);
+         mKeyboardHeightSupplier.addSyncObserverAndPostIfNonNull(mKeyboardHeightToolbarCallback);
+         mKeyboardHeightSupplier.addSyncObserverAndPostIfNonNull(mKeyboardHeightProgressBarCallback);
++        BoneImeSync.bindOffsetUpdater( // Bone: 120Hz WindowInsetsAnimation IME sync.
++                mControlContainer.getView(),
++                () -> {
++                    updateViewOffset(mBottomToolbarLayer, mControlContainer.getView());
++                    updateViewOffset(mProgressBarLayer, mToolbarProgressBarContainer);
++                });
+ 
+         // Set up observer to handle edge-to-edge changes.
+         mIsNtpCustomizationV2Enabled = NtpCustomizationUtils.isNtpThemeCustomizationEnabled();
+@@ -511,6 +528,7 @@ public class ToolbarPositionController implements OnSharedPreferenceChangeListen
+         mTopInsetProvider.removeObserver(mTopInsetProviderObserver);
+         mBottomSheetController.removeObserver(mBottomSheetObserver);
+         mBrowserControlsSizer.removeObserver(mBrowserControlsObserver);
++        BoneImeSync.unbind(mControlContainer.getView()); // Bone: release Activity reference.
+         if (mAndroidControlsHidingToken != TokenHolder.INVALID_TOKEN) {
+             mBrowserControlsSizer.releaseAndroidControlsHidingToken(mAndroidControlsHidingToken);
+             mAndroidControlsHidingToken = TokenHolder.INVALID_TOKEN;
+@@ -715,6 +733,10 @@ public class ToolbarPositionController implements OnSharedPreferenceChangeListen
+             boolean doesUserPreferTopToolbar,
+             @ControlsPosition int currentPosition) {
+         @ControlsPosition int newControlsPosition;
++        // Bone: the bar stays at the bottom on the new tab page and while typing.
++        if (BoneBar.keepsBarAtBottom()) {
++            ntpShowing = isOmniboxFocused = doesUserPreferTopToolbar = false;
++        }
+         if (ntpShowing
+                 || tabSwitcherShowing
+                 || isOmniboxFocused
+@@ -758,9 +780,18 @@ public class ToolbarPositionController implements OnSharedPreferenceChangeListen
+     }
+ 
+     private void updateViewOffset(BottomControlsLayerWithOffset layer, View viewForLayer) {
+-        if (mLayerVisibility == LayerVisibility.HIDDEN) return;
++        boolean boneFloating =
++                BoneBar.floatingBottomBar(mControlContainer.getView().getContext());
++        boolean boneFocusedBottom =
++                boneFloating
++                        && mIsOmniboxFocusedSupplier.get()
++                        && mCurrentPosition.get() == ControlsPosition.BOTTOM;
++        if (mLayerVisibility == LayerVisibility.HIDDEN && !boneFocusedBottom) return;
+ 
+-        int layerYOffset = layer.getLayerOffsetPx() + mControlContainerTranslationSupplier.get();
++        int layerYOffset =
++                boneFocusedBottom
++                        ? 0
++                        : layer.getLayerOffsetPx() + mControlContainerTranslationSupplier.get();
+         int chinHeight =
+                 mBottomControlsStacker.isLayerVisible(LayerType.BOTTOM_CHIN)
+                         ? mBottomControlsStacker.getHeightFromLayerToBottom(LayerType.BOTTOM_CHIN)
+@@ -769,7 +800,7 @@ public class ToolbarPositionController implements OnSharedPreferenceChangeListen
+         // remove the chin's height from the final offset.
+         boolean chinVisibleWithAccessory =
+                 mKeyboardAccessoryHeightSupplier.get() > 0 && chinHeight > 0;
+-        if (chinVisibleWithAccessory) {
++        if (chinVisibleWithAccessory && !boneFocusedBottom) {
+             layerYOffset += chinHeight;
+         }
+ 
+@@ -781,8 +812,25 @@ public class ToolbarPositionController implements OnSharedPreferenceChangeListen
+ 
+             int keyboardHeight = windowInsetsCompat.getInsets(WindowInsetsCompat.Type.ime()).bottom;
+ 
+-            // Ignore keyboard's height for offset calculation if the keyboard resizes the window.
+-            if (shouldIgnoreKeyboardHeightInResizeMode()) {
++            // Bone: compute exact lift above the keyboard from BOTH rootWindowInsets and
++            // mKeyboardHeightSupplier (OEM inset consumers can zero one while keeping the other),
++            // relative to controls' actual untranslated bottom so it never hides behind the IME.
++            if (boneFloating) {
++                int navBottom =
++                        windowInsetsCompat.getInsets(WindowInsetsCompat.Type.navigationBars())
++                                .bottom;
++                int supplied = mKeyboardHeightSupplier.get();
++                int imeBottom =
++                        Math.max(keyboardHeight, supplied > 0 ? supplied + navBottom : 0);
++                keyboardHeight = BoneImeSync.keyboardLift(mControlContainer.getView(), imeBottom);
++                if (viewForLayer == mControlContainer.getView()) {
++                    if (viewForLayer.getVisibility() != View.VISIBLE) {
++                        viewForLayer.setVisibility(View.VISIBLE);
++                    }
++                    if (viewForLayer.getAlpha() < 1f) viewForLayer.setAlpha(1f);
++                }
++            } else if (shouldIgnoreKeyboardHeightInResizeMode()) {
++                // Ignore keyboard's height for offset calculation if the keyboard resizes the window.
+                 keyboardHeight = 0;
+             }
+ 
+@@ -904,6 +952,7 @@ public class ToolbarPositionController implements OnSharedPreferenceChangeListen
+         // the status bar inset via mControlContainer.topMargin. Only add internal toolbar top
+         // padding when there is no top scalp (tabShouldDrawFullTopEdgeToEdge(), e.g. NTP with
+         // customized background).
++        if (BoneBar.keepsBarAtBottom()) consumeTopInset = false; // Bone: bottom bar never under status bar.
+         boolean shouldToolbarConsumeTopInset =
+                 consumeTopInset
+                         && (!EdgeToEdgeUtils.isTopEdgeToEdgeEnabled()

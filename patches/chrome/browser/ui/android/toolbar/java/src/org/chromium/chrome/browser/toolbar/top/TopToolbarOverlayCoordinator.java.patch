@@ -1,0 +1,20 @@
+diff --git a/chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/top/TopToolbarOverlayCoordinator.java b/chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/top/TopToolbarOverlayCoordinator.java
+index 3517f14823256b7252f4dc0c3bf61c4f18166ac1..0e35ed3c43f0cc4c1b9580089ad9c8761c7fdc0f 100644
+--- a/chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/top/TopToolbarOverlayCoordinator.java
++++ b/chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/top/TopToolbarOverlayCoordinator.java
+@@ -11,6 +11,7 @@ import org.chromium.base.Callback;
+ import org.chromium.base.supplier.MonotonicObservableSupplier;
+ import org.chromium.base.supplier.NonNullObservableSupplier;
+ import org.chromium.base.supplier.NullableObservableSupplier;
++import org.chromium.bone.BoneBar;
+ import org.chromium.build.annotations.NullMarked;
+ import org.chromium.build.annotations.Nullable;
+ import org.chromium.chrome.browser.browser_controls.BrowserControlsOffsetTagsInfo;
+@@ -170,6 +171,7 @@ public class TopToolbarOverlayCoordinator implements SceneOverlay {
+ 
+     @Override
+     public boolean isSceneOverlayTreeShowing() {
++        if (BoneBar.suppressesCompositorToolbar(mContext)) return false; // Bone: live dock view.
+         return mMediator.shouldBeAttachedToTree();
+     }
+ 

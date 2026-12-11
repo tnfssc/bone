@@ -1,0 +1,16 @@
+! Title: Bone filters
+! Homepage: Bone's repository, src/adblock/data/lists/bone.txt
+! License: MIT (Bone's own; see LICENSE at the repository root)
+!
+! Rules Bone relies on itself, so they do not depend on a line someone else may
+! drop. Written by hand, not fetched (scripts/fetch_filter_lists.py leaves this
+! file alone); bump sha256/bytes in lists.json after editing.
+
+! Background play on YouTube (www., m., music.): YouTube pauses its own player
+! when the page reports itself hidden. Brave's scriptlet makes the page always
+! read as visible. Brave carries the same rule as an "interim fix" in
+! brave-unbreak.txt. With --disable-background-media-suspend (BoneDefaults),
+! video keeps playing behind HOME and with the screen off. Gone when the user
+! allows ads on YouTube (scriptlets go with ad block).
+! .agents/notes/media/finding-youtube-visibility-scriptlet.md
+youtube.com##+js(brave-video-bg-play)

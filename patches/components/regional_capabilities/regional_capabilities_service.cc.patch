@@ -1,0 +1,14 @@
+diff --git a/components/regional_capabilities/regional_capabilities_service.cc b/components/regional_capabilities/regional_capabilities_service.cc
+index f50e2edbf27d8c50e1c2ad24723d69cd971b9a9b..50b3e983c46eab1f4d40e44bf948d26d7e61c211 100644
+--- a/components/regional_capabilities/regional_capabilities_service.cc
++++ b/components/regional_capabilities/regional_capabilities_service.cc
+@@ -421,6 +421,9 @@ RegionalCapabilitiesService::GetRegionalPrepopulatedEngines() {
+   }
+ 
+   ApplyPrepopulatedEnginesMigration(engines);
++  // Bone: Brave Search leads every regional list.
++  std::erase(engines, &TemplateURLPrepopulateData::brave);
++  engines.insert(engines.begin(), &TemplateURLPrepopulateData::brave);
+ 
+   return engines;
+ }

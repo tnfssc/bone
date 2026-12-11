@@ -1,0 +1,330 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="black">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Bone — Gesture-first browser for Android</title>
+  <meta name="description" content="A minimal, gesture-first mobile browser on Chromium. One hand, bottom of the screen, frosted glass chrome, built-in ad blocker, Brave Search by default." />
+  <link rel="canonical" href="https://bone.sharath.page/" />
+  <meta property="og:title" content="Bone — Gesture-first browser for Android" />
+  <meta property="og:description" content="One hand, bottom of the screen, everything reachable by a swipe. Open source on Chromium." />
+  <meta property="og:url" content="https://bone.sharath.page/" />
+  <meta property="og:type" content="website" />
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 108 108'%3E%3Crect width='108' height='108' rx='24' fill='%230d0d10'/%3E%3Cg transform='translate(27 27) scale(2.25)'%3E%3Cpath fill='%23f4f4f6' d='M5.20,12.25 A6.14,6.14 0 0,0 12.25,5.20 A3.28,3.28 0 1,1 18.71,5.29 A3.28,3.28 0 1,1 18.80,11.75 A6.14,6.14 0 0,0 11.75,18.80 A3.28,3.28 0 1,1 5.29,18.71 A3.28,3.28 0 1,1 5.20,12.25Z'/%3E%3C/g%3E%3C/svg%3E" />
+
+  <!-- Tailwind CSS + DaisyUI CDN -->
+  <link href="https://cdn.jsdelivr.net/npm/daisyui@5" rel="stylesheet" type="text/css" />
+  <script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4"></script>
+
+  <style>
+    :root {
+      color-scheme: dark;
+    }
+    body {
+      background: #09090b;
+      color: #f4f4f6;
+      font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", sans-serif;
+      -webkit-font-smoothing: antialiased;
+    }
+    .glass-surface {
+      background: linear-gradient(180deg, rgba(255, 255, 255, 0.08) 0%, rgba(255, 255, 255, 0.03) 100%);
+      border: 1px solid rgba(255, 255, 255, 0.11);
+      backdrop-filter: blur(20px);
+      -webkit-backdrop-filter: blur(20px);
+    }
+    .glass-pill {
+      background: linear-gradient(180deg, rgba(255, 255, 255, 0.14) 0%, rgba(22, 22, 26, 0.84) 45%, rgba(22, 22, 26, 0.9) 100%);
+      border: 1px solid rgba(255, 255, 255, 0.18);
+      backdrop-filter: blur(24px);
+      -webkit-backdrop-filter: blur(24px);
+      box-shadow: 0 16px 40px rgba(0, 0, 0, 0.55);
+    }
+    .hero-glow {
+      background: radial-gradient(60% 50% at 50% 0%, rgba(255, 255, 255, 0.08) 0%, rgba(255, 255, 255, 0) 100%);
+    }
+  </style>
+</head>
+<body class="min-h-screen selection:bg-white selection:text-black">
+  <!-- Subtle ambient top light -->
+  <div class="hero-glow pointer-events-none fixed inset-x-0 top-0 h-[520px] -z-10"></div>
+
+  <!-- Navbar -->
+  <header class="sticky top-0 z-40 border-b border-white/8 bg-[#09090b]/80 backdrop-blur-xl">
+    <div class="mx-auto flex max-w-5xl items-center justify-between px-6 py-4">
+      <a href="https://bone.sharath.page/" class="flex items-center gap-3 text-base font-semibold tracking-tight text-white">
+        <span class="flex h-8 w-8 items-center justify-center rounded-xl border border-white/15 bg-[#121216] shadow-inner">
+          <svg viewBox="0 0 24 24" class="h-5 w-5" aria-hidden="true">
+            <path fill="#f4f4f6" d="M5.20,12.25 A6.14,6.14 0 0,0 12.25,5.20 A3.28,3.28 0 1,1 18.71,5.29 A3.28,3.28 0 1,1 18.80,11.75 A6.14,6.14 0 0,0 11.75,18.80 A3.28,3.28 0 1,1 5.29,18.71 A3.28,3.28 0 1,1 5.20,12.25Z"/>
+          </svg>
+        </span>
+        <span>Bone</span>
+      </a>
+      <nav class="flex items-center gap-2 sm:gap-4">
+        <a href="#gestures" class="btn btn-ghost btn-sm text-zinc-400 hover:text-white">Gestures</a>
+        <a href="#principles" class="btn btn-ghost btn-sm hidden text-zinc-400 hover:text-white sm:inline-flex">Built-ins</a>
+        <a href="https://github.com/tnfssc/bone" target="_blank" rel="noopener noreferrer"
+           class="btn btn-sm rounded-full border border-white/15 bg-white/8 text-white hover:bg-white hover:text-black">
+          <svg class="h-4 w-4" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+            <path fill-rule="evenodd" clip-rule="evenodd" d="M12 2C6.477 2 2 6.484 2 12.017c0 4.425 2.865 8.18 6.839 9.504.5.092.682-.217.682-.483 0-.237-.008-.868-.013-1.703-2.782.605-3.369-1.343-3.369-1.343-.454-1.158-1.11-1.466-1.11-1.466-.908-.62.069-.608.069-.608 1.003.07 1.53 1.032 1.53 1.032.892 1.53 2.341 1.088 2.91.832.092-.647.35-1.088.636-1.338-2.22-.253-4.555-1.113-4.555-4.951 0-1.093.39-1.988 1.029-2.688-.103-.253-.446-1.272.098-2.65 0 0 .84-.27 2.75 1.026A9.564 9.564 0 0112 6.844c.85.004 1.705.115 2.504.337 1.909-1.296 2.747-1.027 2.747-1.027.546 1.379.202 2.398.1 2.651.64.7 1.028 1.595 1.028 2.688 0 3.848-2.339 4.695-4.566 4.943.359.309.678.92.678 1.855 0 1.338-.012 2.419-.012 2.747 0 .268.18.58.688.482A10.019 10.019 0 0022 12.017C22 6.484 17.522 2 12 2z"/>
+          </svg>
+          GitHub
+        </a>
+      </nav>
+    </div>
+  </header>
+
+  <!-- Hero -->
+  <main class="mx-auto max-w-5xl px-6">
+    <section class="grid items-center gap-14 py-16 md:grid-cols-12 md:py-24">
+      <div class="space-y-7 md:col-span-7">
+        <div class="inline-flex items-center gap-2 rounded-full border border-white/12 bg-white/5 px-3.5 py-1.5 text-xs font-medium text-zinc-300">
+          <span class="h-1.5 w-1.5 rounded-full bg-zinc-200"></span>
+          Android 15+ · ARM64 · Open Source on Chromium
+        </div>
+
+        <h1 class="text-4xl font-semibold leading-[1.06] tracking-tight text-white sm:text-6xl">
+          One thumb.<br />
+          <span class="text-zinc-400">Everything at the bottom.</span>
+        </h1>
+
+        <p class="max-w-lg text-base leading-relaxed text-zinc-400 sm:text-lg">
+          Bone is a stripped-back, gesture-first mobile browser built as a thin layer on upstream Chromium.
+          Full-bleed pages under a frosted glass dock, 120Hz gestures, built-in Rust ad blocking, and Brave Search by default — zero bloat.
+        </p>
+
+        <div class="flex flex-wrap items-center gap-3 pt-1">
+          <a href="https://github.com/tnfssc/bone/releases/latest/download/bone-arm64-v8a.apk" target="_blank" rel="noopener noreferrer"
+             class="btn btn-lg rounded-full border-0 bg-white px-7 text-sm font-semibold text-black hover:bg-zinc-200">
+            Download APK
+            <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 3v12m0 0l-4-4m4 4l4-4M4 17v2a2 2 0 002 2h12a2 2 0 002-2v-2"/>
+            </svg>
+          </a>
+          <a href="https://apps.obtainium.imranr.dev/redirect?r=obtainium%3A%2F%2Fadd%2F%7B%22id%22%3A%22org.bone.browser%22%2C%22url%22%3A%22https%3A%2F%2Fgithub.com%2Ftnfssc%2Fbone%22%2C%22author%22%3A%22tnfssc%22%2C%22name%22%3A%22Bone%22%2C%22additionalSettings%22%3A%22%7B%5C%22includePrereleases%5C%22%3Afalse%2C%5C%22fallbackToOlderReleases%5C%22%3Atrue%2C%5C%22filterReleaseTitlesByRegEx%5C%22%3A%5C%22%5C%22%2C%5C%22filterReleaseNotesByRegEx%5C%22%3A%5C%22%5C%22%2C%5C%22verifyLatestTag%5C%22%3Afalse%2C%5C%22sortMethodChoice%5C%22%3A%5C%22date%5C%22%2C%5C%22useLatestAssetDateAsReleaseDate%5C%22%3Afalse%2C%5C%22releaseTitleAsVersion%5C%22%3Afalse%2C%5C%22trackOnly%5C%22%3Afalse%2C%5C%22versionExtractionRegEx%5C%22%3A%5C%22%5C%22%2C%5C%22matchGroupToUse%5C%22%3A%5C%22%5C%22%2C%5C%22versionDetection%5C%22%3Afalse%2C%5C%22releaseDateAsVersion%5C%22%3Afalse%2C%5C%22useVersionCodeAsOSVersion%5C%22%3Afalse%2C%5C%22apkFilterRegEx%5C%22%3A%5C%22arm64-v8a%5C%5C%5C%5C.apk%24%5C%22%2C%5C%22invertAPKFilter%5C%22%3Afalse%2C%5C%22autoApkFilterByArch%5C%22%3Atrue%2C%5C%22appName%5C%22%3A%5C%22%5C%22%2C%5C%22shizukuPretendToBeGooglePlay%5C%22%3Afalse%2C%5C%22allowInsecure%5C%22%3Afalse%2C%5C%22exemptFromBackgroundUpdates%5C%22%3Afalse%2C%5C%22skipUpdateNotifications%5C%22%3Afalse%2C%5C%22about%5C%22%3A%5C%22Gesture-first%20mobile%20browser%20on%20Chromium%20for%20Android%2015%2B%20%28ARM64%29.%5C%22%7D%22%7D" target="_blank" rel="noopener noreferrer"
+             class="btn btn-lg rounded-full border border-white/15 bg-white/8 px-6 text-sm font-medium text-white hover:border-white/30 hover:bg-white/14">
+            Obtainium
+          </a>
+          <a href="https://github.com/tnfssc/bone" target="_blank" rel="noopener noreferrer"
+             class="btn btn-lg rounded-full border border-white/15 bg-transparent px-6 text-sm font-medium text-zinc-200 hover:border-white/30 hover:bg-white/6">
+            View Source
+          </a>
+        </div>
+
+        <div class="flex flex-wrap gap-x-6 gap-y-2 pt-2 text-xs text-zinc-500">
+          <span>MIT licensed</span>
+          <span>·</span>
+          <span>No Google account nags</span>
+          <span>·</span>
+          <span>No Discover feed</span>
+        </div>
+      </div>
+
+      <!-- Interactive Phone Mockup -->
+      <div class="flex justify-center md:col-span-5">
+        <div class="relative w-[290px] rounded-[46px] border border-white/15 bg-[#0e0e11] p-2.5 shadow-[0_32px_90px_rgba(0,0,0,0.85)]">
+          <div class="relative h-[580px] overflow-hidden rounded-[36px] bg-gradient-to-b from-zinc-900 via-[#121216] to-zinc-950">
+            <!-- Status bar -->
+            <div class="flex items-center justify-between px-6 pt-3.5 text-[11px] font-medium text-zinc-400">
+              <span>9:41</span>
+              <div class="h-4 w-16 rounded-full bg-black/80"></div>
+              <div class="flex items-center gap-1.5">
+                <span class="inline-block h-2 w-2 rounded-full bg-zinc-400/70"></span>
+                <span class="inline-block h-2.5 w-4 rounded-sm border border-zinc-400/70 bg-zinc-300/80"></span>
+              </div>
+            </div>
+
+            <!-- Simulated full-bleed article running behind the translucent glass dock -->
+            <div class="space-y-4 px-5 pt-6">
+              <div class="text-[11px] uppercase tracking-widest text-zinc-500">bone.sharath.page</div>
+              <h2 class="text-xl font-semibold leading-snug text-zinc-100">
+                The web, without chrome in the way.
+              </h2>
+              <p class="text-xs leading-relaxed text-zinc-400">
+                Pages run edge-to-edge all the way behind the floating glass bar. Scroll down and both the dock and domain pill glide away cleanly.
+              </p>
+              <div class="rounded-2xl border border-white/8 bg-white/[0.03] p-4">
+                <div class="mb-2 flex items-center justify-between text-[11px] text-zinc-400">
+                  <span>Ad Blocker</span>
+                  <span class="font-mono text-zinc-200">adblock-rust · active</span>
+                </div>
+                <div class="h-1.5 w-full overflow-hidden rounded-full bg-white/10">
+                  <div class="h-full w-4/5 rounded-full bg-zinc-200"></div>
+                </div>
+                <p class="mt-2.5 text-[11px] text-zinc-500">
+                  24 public filter lists update straight from source. Cosmetic rules, scriptlets, and YouTube quick-fixes built in.
+                </p>
+              </div>
+              <p class="text-xs leading-relaxed text-zinc-400">
+                Swipe horizontally on the dock to glide between live tabs with zero blank frames. Swipe up to enter the dark card switcher and flick cards away.
+              </p>
+              <p class="text-xs leading-relaxed text-zinc-500">
+                Every motion follows your finger and is interruptible at 120Hz.
+              </p>
+            </div>
+
+            <!-- Custom Floating Glass Toast (above bar, never blocking it) -->
+            <div class="absolute inset-x-0 bottom-[118px] flex justify-center px-5">
+              <div class="glass-pill inline-flex items-center gap-3 rounded-full py-1.5 pl-4 pr-2 text-[11px] text-zinc-100">
+                <span>Closed tab</span>
+                <span class="rounded-full bg-white/15 px-2.5 py-0.5 font-semibold text-white">Undo</span>
+              </div>
+            </div>
+
+            <!-- Floating Domain Pill -->
+            <div class="absolute inset-x-0 bottom-[78px] flex justify-center">
+              <div class="glass-pill rounded-full px-4 py-1 text-[11px] font-medium text-zinc-200">
+                bone.sharath.page
+              </div>
+            </div>
+
+            <!-- Floating Monochrome Frosted Glass Dock -->
+            <div class="absolute inset-x-3 bottom-4">
+              <div class="glass-pill flex h-[54px] items-center justify-around rounded-full px-2">
+                <!-- Reload -->
+                <svg class="h-[18px] w-[18px] text-zinc-200" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M21 12a9 9 0 1 1-2.64-6.36"/>
+                  <polyline points="21 3 21 9 15 9"/>
+                </svg>
+                <!-- Tabs -->
+                <div class="flex h-[18px] w-[18px] items-center justify-center rounded-[5px] border-[1.8px] border-zinc-200 text-[9px] font-bold text-zinc-100">
+                  3
+                </div>
+                <!-- Monochrome Glass Plus -->
+                <div class="flex h-9 w-11 items-center justify-center rounded-full border border-white/20 bg-white/12">
+                  <svg class="h-[18px] w-[18px] text-white" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+                    <path d="M12 5v14M5 12h14"/>
+                  </svg>
+                </div>
+                <!-- QR Scan -->
+                <svg class="h-[18px] w-[18px] text-zinc-200" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M3 7V5a2 2 0 0 1 2-2h2M17 3h2a2 2 0 0 1 2 2v2M21 17v2a2 2 0 0 1-2 2h-2M7 21H5a2 2 0 0 1-2-2v-2"/>
+                  <line x1="7" y1="12" x2="17" y2="12" opacity="0.55"/>
+                </svg>
+                <!-- Menu -->
+                <svg class="h-[18px] w-[18px] text-zinc-200" viewBox="0 0 24 24" fill="currentColor">
+                  <circle cx="12" cy="6" r="1.7"/>
+                  <circle cx="12" cy="12" r="1.7"/>
+                  <circle cx="12" cy="18" r="1.7"/>
+                </svg>
+              </div>
+            </div>
+
+            <!-- Home indicator -->
+            <div class="absolute inset-x-0 bottom-1.5 flex justify-center">
+              <div class="h-1 w-24 rounded-full bg-white/25"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Gestures -->
+    <section id="gestures" class="border-t border-white/8 py-16">
+      <div class="mb-10 max-w-xl">
+        <p class="text-xs font-medium uppercase tracking-widest text-zinc-500">Motion is the product</p>
+        <h2 class="mt-2 text-2xl font-semibold tracking-tight text-white sm:text-3xl">
+          Designed for one hand, never the top corner.
+        </h2>
+      </div>
+
+      <div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+        <div class="glass-surface rounded-2xl p-6">
+          <div class="text-xs font-mono text-zinc-500">01 / SWIPE LEFT &amp; RIGHT</div>
+          <h3 class="mt-3 text-base font-semibold text-white">Instant tab glide</h3>
+          <p class="mt-2 text-sm leading-relaxed text-zinc-400">
+            Drag across the floating glass dock to slide between adjacent tabs. Neighbor thumbnails stay hot in GPU memory so you never swipe into a blank sheet.
+          </p>
+        </div>
+
+        <div class="glass-surface rounded-2xl p-6">
+          <div class="text-xs font-mono text-zinc-500">02 / SWIPE UP</div>
+          <h3 class="mt-3 text-base font-semibold text-white">Interruptible card switcher</h3>
+          <p class="mt-2 text-sm leading-relaxed text-zinc-400">
+            Pull up from the dock into a dark, spring-driven card carousel. Flick any card up to close it with a floating Undo pill that stays clear of the dock.
+          </p>
+        </div>
+
+        <div class="glass-surface rounded-2xl p-6">
+          <div class="text-xs font-mono text-zinc-500">03 / TAP + OR DOMAIN PILL</div>
+          <h3 class="mt-3 text-base font-semibold text-white">Bottom-up search</h3>
+          <p class="mt-2 text-sm leading-relaxed text-zinc-400">
+            Search opens right above your keyboard in 120Hz lockstep, with suggestions stacked bottom-up so the best match lands right under your thumb.
+          </p>
+        </div>
+      </div>
+    </section>
+
+    <!-- Built-ins / Principles -->
+    <section id="principles" class="border-t border-white/8 py-16">
+      <div class="mb-10 max-w-xl">
+        <p class="text-xs font-medium uppercase tracking-widest text-zinc-500">Defaults that just work</p>
+        <h2 class="mt-2 text-2xl font-semibold tracking-tight text-white sm:text-3xl">
+          Not a feature list. A clean baseline.
+        </h2>
+      </div>
+
+      <div class="grid gap-4 sm:grid-cols-2">
+        <div class="glass-surface rounded-2xl p-6">
+          <h3 class="text-base font-semibold text-white">Rust ad &amp; tracker blocking</h3>
+          <p class="mt-2 text-sm leading-relaxed text-zinc-400">
+            Powered by Brave's <code class="text-zinc-200">adblock-rust</code> engine with network filtering, cosmetic hiding, scriptlets, and 24 public filter lists that refresh directly from upstream sources.
+          </p>
+        </div>
+
+        <div class="glass-surface rounded-2xl p-6">
+          <h3 class="text-base font-semibold text-white">Brave Search by default</h3>
+          <p class="mt-2 text-sm leading-relaxed text-zinc-400">
+            Independent search index out of the box, zero Google sign-in prompts, third-party cookies blocked, and Chrome clutter stripped from the menu and Settings.
+          </p>
+        </div>
+
+        <div class="glass-surface rounded-2xl p-6">
+          <h3 class="text-base font-semibold text-white">Background media play</h3>
+          <p class="mt-2 text-sm leading-relaxed text-zinc-400">
+            Audible video and audio keep playing when you lock your screen or switch apps — with media notification controls that work after long pauses.
+          </p>
+        </div>
+
+        <div class="glass-surface rounded-2xl p-6">
+          <h3 class="text-base font-semibold text-white">Thin layer on Chromium</h3>
+          <p class="mt-2 text-sm leading-relaxed text-zinc-400">
+            Full Chromium security, speed, and web compatibility with a minimal set of hook patches so Bone tracks upstream releases cleanly.
+          </p>
+        </div>
+      </div>
+    </section>
+
+    <!-- Footer CTA -->
+    <section class="border-t border-white/8 py-16 text-center">
+      <div class="glass-surface mx-auto max-w-2xl rounded-3xl px-8 py-12">
+        <div class="mx-auto mb-5 flex h-14 w-14 items-center justify-center rounded-2xl border border-white/15 bg-[#0d0d10] shadow-xl">
+          <svg viewBox="0 0 24 24" class="h-8 w-8" aria-hidden="true">
+            <path fill="#f4f4f6" d="M5.20,12.25 A6.14,6.14 0 0,0 12.25,5.20 A3.28,3.28 0 1,1 18.71,5.29 A3.28,3.28 0 1,1 18.80,11.75 A6.14,6.14 0 0,0 11.75,18.80 A3.28,3.28 0 1,1 5.29,18.71 A3.28,3.28 0 1,1 5.20,12.25Z"/>
+          </svg>
+        </div>
+        <h2 class="text-2xl font-semibold tracking-tight text-white sm:text-3xl">Try Bone on Android 15+</h2>
+        <p class="mx-auto mt-3 max-w-md text-sm text-zinc-400">
+          ARM64 release builds, open source under MIT. Inspect the patches, build from source, or grab the latest APK on GitHub.
+        </p>
+        <div class="mt-7 flex flex-wrap justify-center gap-3">
+          <a href="https://github.com/tnfssc/bone/releases" target="_blank" rel="noopener noreferrer"
+             class="btn rounded-full border-0 bg-white px-7 text-sm font-semibold text-black hover:bg-zinc-200">
+            Latest Release
+          </a>
+          <a href="https://github.com/tnfssc/bone" target="_blank" rel="noopener noreferrer"
+             class="btn rounded-full border border-white/15 bg-transparent px-6 text-sm font-medium text-zinc-200 hover:bg-white/8">
+            github.com/tnfssc/bone
+          </a>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="border-t border-white/8 py-8 text-center text-xs text-zinc-500">
+    <div class="mx-auto flex max-w-5xl flex-col items-center justify-between gap-2 px-6 sm:flex-row">
+      <span>Bone · <a href="https://bone.sharath.page/" class="hover:text-zinc-300">bone.sharath.page</a></span>
+      <span>MIT License · Built on Chromium · <a href="https://github.com/tnfssc/bone" class="hover:text-zinc-300">github.com/tnfssc/bone</a></span>
+    </div>
+  </footer>
+</body>
+</html>

@@ -1,0 +1,50 @@
+# Copyright 2026 The Bone Authors
+# Use of this source code is governed by the MIT license that can be found in
+# the LICENSE file.
+
+# Bone's native profile pref defaults (bone_pref_defaults.h). Called from
+# RegisterProfilePrefs() in chrome/browser/profiles/pref_service_builder_utils.cc.
+source_set("pref_defaults") {
+  sources = [
+    "bone_pref_defaults.cc",
+    "bone_pref_defaults.h",
+  ]
+  deps = [
+    "//base",
+    "//chrome/common:constants",
+    "//components/autofill/core/common",
+    "//components/content_settings/core/browser",
+    "//components/content_settings/core/common",
+    "//components/embedder_support",
+    "//components/password_manager/core/common",
+    "//components/payments/core",
+    "//components/prefs",
+    "//components/privacy_sandbox:privacy_sandbox_prefs",
+    "//components/safe_browsing/core/common:safe_browsing_prefs",
+    "//components/signin/public/base:signin_switches",
+    "//components/translate/core/browser:translate_pref_names",
+    "//components/unified_consent",
+  ]
+  if (is_android) {
+    deps += [ "//components/feed/core/shared_prefs:feed_shared_prefs" ]
+  }
+}
+
+# Domain-only address bar (bone_location_bar.h). Called from
+# chrome/browser/ui/android/toolbar/location_bar_model_android.cc.
+source_set("location_bar") {
+  sources = [
+    "bone_location_bar.cc",
+    "bone_location_bar.h",
+  ]
+  deps = [ "//url" ]
+}
+
+# New tab page shortcut tiles: the user's own sites only (bone_ntp.h). Called
+# from chrome/browser/ntp_tiles/chrome_most_visited_sites_factory.cc.
+source_set("ntp") {
+  sources = [
+    "bone_ntp.cc",
+    "bone_ntp.h",
+  ]
+}

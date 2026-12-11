@@ -1,0 +1,20 @@
+diff --git a/chrome/browser/chrome_content_browser_client_navigation_throttles.cc b/chrome/browser/chrome_content_browser_client_navigation_throttles.cc
+index ff67d9b69d9027e5723cc6fc86dd67bbf27fd581..34265786a38cb30c960bd90d8b155c64c466bf6e 100644
+--- a/chrome/browser/chrome_content_browser_client_navigation_throttles.cc
++++ b/chrome/browser/chrome_content_browser_client_navigation_throttles.cc
+@@ -6,6 +6,7 @@
+ 
+ #include "base/command_line.h"
+ #include "base/feature_list.h"
++#include "bone/adblock/bone_adblock.h"
+ #include "build/build_config.h"
+ #include "build/buildflag.h"
+ #include "chrome/browser/actor/actor_navigation_throttle.h"
+@@ -443,6 +444,7 @@ void CreateAndAddChromeThrottlesForNavigation(
+       ChromePolicyBlocklistServiceFactory::GetForProfile(
+           Profile::FromBrowserContext(context)),
+       SafeSearchFactory::GetForBrowserContext(context)));
++  bone::adblock::MaybeAddDocumentThrottle(registry);  // Bone: malware pages.
+ 
+   // Before setting up SSL error detection, configure SSLErrorHandler to invoke
+   // the relevant extension API whenever an SSL interstitial is shown.

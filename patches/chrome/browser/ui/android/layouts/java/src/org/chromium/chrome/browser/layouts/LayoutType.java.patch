@@ -1,0 +1,19 @@
+diff --git a/chrome/browser/ui/android/layouts/java/src/org/chromium/chrome/browser/layouts/LayoutType.java b/chrome/browser/ui/android/layouts/java/src/org/chromium/chrome/browser/layouts/LayoutType.java
+index 484081df009d9776c6ec6d72ea8d59a0a1e010a6..a7c1ef63ddd9e32d4180f136462d815e10d63188 100644
+--- a/chrome/browser/ui/android/layouts/java/src/org/chromium/chrome/browser/layouts/LayoutType.java
++++ b/chrome/browser/ui/android/layouts/java/src/org/chromium/chrome/browser/layouts/LayoutType.java
+@@ -21,6 +21,7 @@ import java.lang.annotation.RetentionPolicy;
+     LayoutType.HUB,
+     LayoutType.TOOLBAR_SWIPE,
+     LayoutType.SIMPLE_ANIMATION,
++    LayoutType.BONE_SWITCHER,
+ })
+ @Retention(RetentionPolicy.SOURCE)
+ @NullMarked
+@@ -30,5 +31,6 @@ public @interface LayoutType {
+     int HUB = 2;
+     int TOOLBAR_SWIPE = 4;
+     int SIMPLE_ANIMATION = 8;
++    int BONE_SWITCHER = 1 << 16; // Bone's card switcher (//bone BoneSwitcherLayout).
+     // Next layout type should be 16.
+ }

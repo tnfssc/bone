@@ -1,0 +1,23 @@
+# Copyright 2026 The Bone Authors
+# Use of this source code is governed by the MIT license that can be found in
+# the LICENSE file.
+
+# Hand-written in the shape of gnrt's output. Not in Chromium 159.
+
+import("//bone/third_party/rust/bone_cargo_crate.gni")
+
+bone_cargo_crate("lib") {
+  crate_name = "percent_encoding"
+  epoch = "2"
+  crate_type = "rlib"
+  crate_root = "//bone/third_party/rust/vendor/percent-encoding-v2/src/lib.rs"
+  sources = [ "//bone/third_party/rust/vendor/percent-encoding-v2/src/lib.rs" ]
+  edition = "2018"
+  cargo_pkg_name = "percent-encoding"
+  cargo_pkg_version = "2.2.0"
+  allow_unsafe = true
+  features = [
+    "alloc",
+    "default",
+  ]
+}

@@ -1,0 +1,20 @@
+diff --git a/chrome/android/java/src/org/chromium/chrome/browser/settings/SettingsActivity.java b/chrome/android/java/src/org/chromium/chrome/browser/settings/SettingsActivity.java
+index b63756ead3cb0dbaf880f4d26ef0b6ca008cc032..30fbfbf05913c630bcf45047410a3d110fbee681 100644
+--- a/chrome/android/java/src/org/chromium/chrome/browser/settings/SettingsActivity.java
++++ b/chrome/android/java/src/org/chromium/chrome/browser/settings/SettingsActivity.java
+@@ -43,6 +43,7 @@ import org.chromium.base.Log;
+ import org.chromium.base.metrics.RecordHistogram;
+ import org.chromium.base.supplier.ObservableSuppliers;
+ import org.chromium.base.supplier.OneshotSupplierImpl;
++import org.chromium.bone.BoneSettings;
+ import org.chromium.build.annotations.NullMarked;
+ import org.chromium.build.annotations.Nullable;
+ import org.chromium.build.annotations.RequiresNonNull;
+@@ -257,6 +258,7 @@ public class SettingsActivity extends ChromeBaseAppCompatActivity
+                 /* recursive= */ true);
+         fragmentManager.registerFragmentLifecycleCallbacks(
+                 new SettingsMetricsReporter(MAIN_FRAGMENT_TAG), /* recursive= */ true);
++        fragmentManager.registerFragmentLifecycleCallbacks(BoneSettings.pruner(), true);
+ 
+         mContainmentHelper.registerCallbacks(fragmentManager);
+ 

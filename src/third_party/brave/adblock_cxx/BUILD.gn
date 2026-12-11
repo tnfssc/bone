@@ -1,0 +1,44 @@
+# Copyright (c) 2023 The Brave Authors. All rights reserved.
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this file,
+# You can obtain one at https://mozilla.org/MPL/2.0/.
+
+# Lifted from brave-core components/brave_shields/core/common/adblock/rs/BUILD.gn
+# and components/brave_shields/core/common/adblock/BUILD.gn
+# @ 63e2f70a1f557fc7afde0e77f793bcfef5385223; Bone paths, no iOS features.
+
+import("//build/rust/rust_static_library.gni")
+
+rust_static_library("rust_lib") {
+  crate_root = "src/lib.rs"
+  allow_unsafe = true
+  edition = "2021"
+  sources = [
+    "src/convert.rs",
+    "src/engine.rs",
+    "src/filter_set.rs",
+    "src/lib.rs",
+    "src/result.rs",
+  ]
+
+  visibility = [
+    ":*",
+    "//bone/third_party/brave/adblock_resolver",
+  ]
+
+  cxx_bindings = [ "src/lib.rs" ]
+
+  deps = [
+    "//bone/third_party/rust/adblock/v0_13:lib",
+    "//bone/third_party/rust/thiserror/v1:lib",
+    "//third_party/rust/serde_json/v1:lib",
+  ]
+}
+
+# What C++ users depend on: the engine, its generated header
+# (bone/third_party/brave/adblock_cxx/src/lib.rs.h) and the domain resolver
+# the Rust side calls back into.
+group("adblock_cxx") {
+  public_deps = [ ":rust_lib" ]
+  deps = [ "//bone/third_party/brave/adblock_resolver" ]
+}

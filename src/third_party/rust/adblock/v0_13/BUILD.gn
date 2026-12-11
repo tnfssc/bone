@@ -1,0 +1,85 @@
+# Copyright 2026 The Bone Authors
+# Use of this source code is governed by the MIT license that can be found in
+# the LICENSE file.
+
+# Hand-written in the shape of gnrt's output. Features: no css-validation (stage 2 decides), no embedded-domain-resolver
+# (Chromium's registry-controlled-domains resolver is set at runtime), no
+# debug-info.
+
+import("//bone/third_party/rust/bone_cargo_crate.gni")
+
+bone_cargo_crate("lib") {
+  crate_name = "adblock"
+  epoch = "0.13"
+  crate_type = "rlib"
+  crate_root = "//bone/third_party/rust/vendor/adblock-v0_13/src/lib.rs"
+  sources = [
+    "//bone/third_party/rust/vendor/adblock-v0_13/src/blocker.rs",
+    "//bone/third_party/rust/vendor/adblock-v0_13/src/content_blocking.rs",
+    "//bone/third_party/rust/vendor/adblock-v0_13/src/cosmetic_filter_cache.rs",
+    "//bone/third_party/rust/vendor/adblock-v0_13/src/cosmetic_filter_cache_builder.rs",
+    "//bone/third_party/rust/vendor/adblock-v0_13/src/cosmetic_filter_utils.rs",
+    "//bone/third_party/rust/vendor/adblock-v0_13/src/data_format/mod.rs",
+    "//bone/third_party/rust/vendor/adblock-v0_13/src/engine.rs",
+    "//bone/third_party/rust/vendor/adblock-v0_13/src/filters/abstract_network.rs",
+    "//bone/third_party/rust/vendor/adblock-v0_13/src/filters/cosmetic.rs",
+    "//bone/third_party/rust/vendor/adblock-v0_13/src/filters/fb_builder.rs",
+    "//bone/third_party/rust/vendor/adblock-v0_13/src/filters/fb_network.rs",
+    "//bone/third_party/rust/vendor/adblock-v0_13/src/filters/fb_network_builder.rs",
+    "//bone/third_party/rust/vendor/adblock-v0_13/src/filters/filter_data_context.rs",
+    "//bone/third_party/rust/vendor/adblock-v0_13/src/filters/mod.rs",
+    "//bone/third_party/rust/vendor/adblock-v0_13/src/filters/network.rs",
+    "//bone/third_party/rust/vendor/adblock-v0_13/src/filters/network_matchers.rs",
+    "//bone/third_party/rust/vendor/adblock-v0_13/src/filters/token_selector.rs",
+    "//bone/third_party/rust/vendor/adblock-v0_13/src/flatbuffers/containers/fb_index.rs",
+    "//bone/third_party/rust/vendor/adblock-v0_13/src/flatbuffers/containers/flat_map.rs",
+    "//bone/third_party/rust/vendor/adblock-v0_13/src/flatbuffers/containers/flat_multimap.rs",
+    "//bone/third_party/rust/vendor/adblock-v0_13/src/flatbuffers/containers/flat_serialize.rs",
+    "//bone/third_party/rust/vendor/adblock-v0_13/src/flatbuffers/containers/flat_set.rs",
+    "//bone/third_party/rust/vendor/adblock-v0_13/src/flatbuffers/containers/hash_index.rs",
+    "//bone/third_party/rust/vendor/adblock-v0_13/src/flatbuffers/containers/hash_map.rs",
+    "//bone/third_party/rust/vendor/adblock-v0_13/src/flatbuffers/containers/hash_set.rs",
+    "//bone/third_party/rust/vendor/adblock-v0_13/src/flatbuffers/containers/mod.rs",
+    "//bone/third_party/rust/vendor/adblock-v0_13/src/flatbuffers/containers/sorted_index.rs",
+    "//bone/third_party/rust/vendor/adblock-v0_13/src/flatbuffers/fb_network_filter_generated.rs",
+    "//bone/third_party/rust/vendor/adblock-v0_13/src/flatbuffers/mod.rs",
+    "//bone/third_party/rust/vendor/adblock-v0_13/src/flatbuffers/unsafe_tools.rs",
+    "//bone/third_party/rust/vendor/adblock-v0_13/src/lib.rs",
+    "//bone/third_party/rust/vendor/adblock-v0_13/src/lists.rs",
+    "//bone/third_party/rust/vendor/adblock-v0_13/src/network_filter_list.rs",
+    "//bone/third_party/rust/vendor/adblock-v0_13/src/optimizer.rs",
+    "//bone/third_party/rust/vendor/adblock-v0_13/src/regex_manager.rs",
+    "//bone/third_party/rust/vendor/adblock-v0_13/src/request.rs",
+    "//bone/third_party/rust/vendor/adblock-v0_13/src/resources/mod.rs",
+    "//bone/third_party/rust/vendor/adblock-v0_13/src/resources/resource_assembler.rs",
+    "//bone/third_party/rust/vendor/adblock-v0_13/src/resources/resource_storage.rs",
+    "//bone/third_party/rust/vendor/adblock-v0_13/src/sourcemap.rs",
+    "//bone/third_party/rust/vendor/adblock-v0_13/src/url_parser/mod.rs",
+    "//bone/third_party/rust/vendor/adblock-v0_13/src/url_parser/parser.rs",
+    "//bone/third_party/rust/vendor/adblock-v0_13/src/utils.rs",
+  ]
+  edition = "2024"
+  cargo_pkg_name = "adblock"
+  cargo_pkg_version = "0.13.6"
+  allow_unsafe = true
+  deps = [
+    "//bone/third_party/rust/arrayvec/v0_7:lib",
+    "//third_party/rust/base64/v0_23:lib",
+    "//bone/third_party/rust/bitflags/v2:lib",
+    "//bone/third_party/rust/flatbuffers/v25:lib",
+    "//bone/third_party/rust/idna/v1:lib",
+    "//third_party/rust/itertools/v0_14:lib",
+    "//third_party/rust/memchr/v2:lib",
+    "//bone/third_party/rust/percent_encoding/v2:lib",
+    "//bone/third_party/rust/regex/v1:lib",
+    "//bone/third_party/rust/rustc_hash/v2:lib",
+    "//bone/third_party/rust/seahash/v4:lib",
+    "//third_party/rust/serde/v1:lib",
+    "//third_party/rust/serde_json/v1:lib",
+    "//bone/third_party/rust/thiserror/v1:lib",
+  ]
+  features = [
+    "full-regex-handling",
+    "single-thread",
+  ]
+}

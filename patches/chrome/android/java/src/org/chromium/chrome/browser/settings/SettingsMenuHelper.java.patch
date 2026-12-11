@@ -1,0 +1,21 @@
+diff --git a/chrome/android/java/src/org/chromium/chrome/browser/settings/SettingsMenuHelper.java b/chrome/android/java/src/org/chromium/chrome/browser/settings/SettingsMenuHelper.java
+index 61285005535d1cf19f74668b2681e71215f0c0ed..42aa27c5dc36cccf2b71925e5260e01a2fb9ca9d 100644
+--- a/chrome/android/java/src/org/chromium/chrome/browser/settings/SettingsMenuHelper.java
++++ b/chrome/android/java/src/org/chromium/chrome/browser/settings/SettingsMenuHelper.java
+@@ -27,6 +27,7 @@ import androidx.fragment.app.Fragment;
+ import com.google.android.material.appbar.MaterialToolbar;
+ 
+ import org.chromium.base.metrics.RecordUserAction;
++import org.chromium.bone.BoneSettings;
+ import org.chromium.build.annotations.NullMarked;
+ import org.chromium.build.annotations.Nullable;
+ import org.chromium.chrome.R;
+@@ -102,7 +103,7 @@ public class SettingsMenuHelper {
+      * @param delegate The Delegate to provide the host state.
+      */
+     public static void onPrepareOptionsMenu(Menu menu, Delegate delegate) {
+-        if (delegate.isShownInTab()) {
++        if (delegate.isShownInTab() || BoneSettings.hidesHelp()) {
+             removeHelpMenuItems(menu);
+         }
+         for (int i = 0; i < menu.size(); i++) {

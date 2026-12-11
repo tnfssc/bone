@@ -1,0 +1,12 @@
+diff --git a/chrome/browser/permissions/BUILD.gn b/chrome/browser/permissions/BUILD.gn
+index 85d417c5e25fb6e017a3c944b4c0fc16211f6372..4bd9396850e112a3f1915b7cec020783abe71515 100644
+--- a/chrome/browser/permissions/BUILD.gn
++++ b/chrome/browser/permissions/BUILD.gn
+@@ -71,6 +71,7 @@ source_set("permissions") {
+ 
+   deps = [
+     ":permissions_proto",
++    "//bone/adblock:features",
+     "//chrome/browser:browser_process",
+     "//chrome/browser/actor",
+     "//chrome/browser/app_mode",

@@ -1,0 +1,31 @@
+# Copyright 2026 The Bone Authors
+# Use of this source code is governed by the MIT license that can be found in
+# the LICENSE file.
+
+# Hand-written in the shape of gnrt's output. Not in Chromium 159.
+
+import("//bone/third_party/rust/bone_cargo_crate.gni")
+
+bone_cargo_crate("lib") {
+  crate_name = "arrayvec"
+  epoch = "0.7"
+  crate_type = "rlib"
+  crate_root = "//bone/third_party/rust/vendor/arrayvec-v0_7/src/lib.rs"
+  sources = [
+    "//bone/third_party/rust/vendor/arrayvec-v0_7/src/array_string.rs",
+    "//bone/third_party/rust/vendor/arrayvec-v0_7/src/arrayvec.rs",
+    "//bone/third_party/rust/vendor/arrayvec-v0_7/src/arrayvec_impl.rs",
+    "//bone/third_party/rust/vendor/arrayvec-v0_7/src/char.rs",
+    "//bone/third_party/rust/vendor/arrayvec-v0_7/src/errors.rs",
+    "//bone/third_party/rust/vendor/arrayvec-v0_7/src/lib.rs",
+    "//bone/third_party/rust/vendor/arrayvec-v0_7/src/utils.rs",
+  ]
+  edition = "2018"
+  cargo_pkg_name = "arrayvec"
+  cargo_pkg_version = "0.7.6"
+  allow_unsafe = true
+  features = [
+    "default",
+    "std",
+  ]
+}

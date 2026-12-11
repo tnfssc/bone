@@ -1,0 +1,773 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Bone gesture prototype</title>
+<style>
+.wrap{display:flex;flex-wrap:wrap;gap:24px;align-items:flex-start;justify-content:center;font-family:var(--font-sans,system-ui,sans-serif);color:var(--foreground,#18181b)}
+.stage{width:396px;max-width:100%;position:relative;flex:none}
+.bezel{width:396px;height:796px;padding:8px;box-sizing:border-box;border-radius:50px;background:#121215;transform-origin:0 0;position:absolute;left:0;top:0}
+.phone{width:380px;height:780px;border-radius:42px;background:#0b0b0d;position:relative;overflow:hidden;touch-action:none;user-select:none;-webkit-user-select:none;cursor:grab;outline:none;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+.phone:active{cursor:grabbing}
+.status{position:absolute;left:0;right:0;top:0;height:30px;z-index:50;color:#fff;font:600 12px/30px system-ui,sans-serif;padding:0 26px;display:flex;justify-content:space-between;pointer-events:none;background:#0b0b0d}
+.status i{display:inline-block;width:18px;height:9px;border-radius:3px;border:1.5px solid #fff;position:relative;top:1px}
+.status i::after{content:"";position:absolute;left:1.5px;top:1.5px;bottom:1.5px;width:9px;background:#fff;border-radius:1px}
+.view{position:absolute;left:0;right:0;top:30px;bottom:0;overflow:hidden;background:#0b0b0d}
+.tab{position:absolute;left:0;top:0;right:0;bottom:0;transform-origin:50% 44%;will-change:transform}
+.card{position:absolute;left:0;top:0;right:0;bottom:0;overflow:hidden;background:#faf8f5}
+.page{position:absolute;left:0;top:0;right:0;bottom:0;overflow:hidden;background:#faf8f5;color:#1c1b19;will-change:transform}
+.content{position:absolute;left:0;right:0;top:0;padding-bottom:120px;will-change:transform}
+.shade{position:absolute;left:0;top:0;right:0;bottom:0;background:#000;opacity:0;pointer-events:none}
+.spin{position:absolute;left:50%;top:0;width:26px;height:26px;margin-left:0;border-radius:50%;border:3px solid rgba(0,0,0,.14);border-top-color:#1c1b19;box-sizing:border-box;opacity:0;z-index:2;background:#faf8f5;box-shadow:0 2px 8px rgba(0,0,0,.18)}
+.label{position:absolute;left:-40px;right:-40px;top:100%;margin-top:22px;text-align:center;color:#fff;font:600 25px/1.2 system-ui,sans-serif;opacity:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;pointer-events:none}
+.label small{display:block;font-weight:400;font-size:.76em;opacity:.55;margin-top:.2em}
+.hero{height:200px;padding:22px 22px 20px;box-sizing:border-box;display:flex;flex-direction:column;justify-content:flex-end;color:#fff}
+.hero .site{font:600 12px/1 system-ui,sans-serif;letter-spacing:.08em;text-transform:uppercase;opacity:.85;margin-bottom:10px}
+.hero h1{font:700 26px/1.12 Georgia,"Times New Roman",serif;margin:0;letter-spacing:-.01em}
+.art{padding:18px 22px 0}
+.art p{font:400 15.5px/1.55 Georgia,"Times New Roman",serif;margin:0 0 16px;color:#2b2a27}
+.art p.lede{font-size:17px;color:#1c1b19}
+.art .img{height:150px;border-radius:14px;margin:4px 0 18px}
+.link{display:block;border:1px solid rgba(0,0,0,.1);border-radius:14px;padding:13px 15px;margin:2px 0 18px;background:#fff}
+.link b{display:block;font:600 15px/1.3 system-ui,sans-serif;color:#1c1b19}
+.link span{display:block;font:400 12.5px/1.3 system-ui,sans-serif;color:#77736b;margin-top:4px}
+.res{padding:20px 22px 0}
+.res h2{font:600 13px/1 system-ui,sans-serif;color:#77736b;margin:0 0 16px}
+.res .link{border:0;border-bottom:1px solid rgba(0,0,0,.08);border-radius:0;padding:0 0 15px;background:none}
+.res .link b{color:#1a4fb4;font-size:16.5px}
+.res .link em{display:block;font:400 13.5px/1.45 system-ui,sans-serif;color:#44413c;margin-top:6px;font-style:normal}
+.start{height:750px;display:flex;flex-direction:column;align-items:center;justify-content:center;color:#77736b;font:400 14px/1.4 system-ui,sans-serif;padding-bottom:160px;box-sizing:border-box}
+.start .mark{font:800 44px/1 system-ui,sans-serif;letter-spacing:-.04em;color:#1c1b19;margin-bottom:10px}
+.ghost{z-index:5;position:absolute;left:0;top:0;right:0;bottom:0;display:flex;flex-direction:column;align-items:center;justify-content:center;color:#fff;opacity:0;pointer-events:none;font:500 14px/1 system-ui,sans-serif}
+.ghost b{width:58px;height:58px;border-radius:50%;border:2px solid rgba(255,255,255,.7);display:flex;align-items:center;justify-content:center;font:300 34px/1 system-ui,sans-serif;margin-bottom:14px}
+.swhead{z-index:5;position:absolute;left:0;right:0;top:22px;text-align:center;color:#fff;font:600 14px/1 system-ui,sans-serif;opacity:0;pointer-events:none;letter-spacing:.02em}
+.dim{position:absolute;left:0;top:0;right:0;bottom:0;background:#000;opacity:0;z-index:20;pointer-events:none}
+.sugg{position:absolute;left:12px;right:12px;bottom:346px;z-index:26;display:flex;flex-direction:column-reverse;opacity:0;pointer-events:none}
+.sugg .s{padding:13px 15px;background:rgba(32,32,36,.94);color:#fff;border-radius:16px;margin-top:6px;font:500 15px/1.2 system-ui,sans-serif;display:flex;align-items:center;gap:12px}
+.sugg .s u{text-decoration:none;opacity:.5;font-size:13px;width:14px;text-align:center}
+.kb{position:absolute;left:0;right:0;bottom:0;height:262px;background:#1a1a1e;z-index:25;transform:translateY(100%);padding:10px 4px 0;box-sizing:border-box}
+.kb .row{display:flex;justify-content:center;gap:5px;margin-bottom:9px}
+.kb .k{width:32px;height:42px;border-radius:7px;background:#3a3a40;color:#fff;font:400 17px/42px system-ui,sans-serif;text-align:center}
+.kb .k.w{width:48px;background:#2a2a2f;font-size:14px}
+.kb .k.sp{width:190px}
+.kb .k.go{width:84px;background:#e8612d;font-weight:600;font-size:14px}
+.menu{position:absolute;right:12px;bottom:82px;width:236px;border-radius:22px;background:rgba(30,30,34,.97);color:#fff;z-index:28;padding:7px;box-sizing:border-box;transform-origin:100% 100%;display:none;box-shadow:0 12px 40px rgba(0,0,0,.4)}
+.menu div{padding:12px 14px;border-radius:15px;font:500 15px/1.2 system-ui,sans-serif;display:flex;justify-content:space-between}
+.menu div span{opacity:.5;font-weight:400}
+.menu div.on{background:rgba(232,97,45,.18)}
+.menu div.on span{color:#ff9a6c;opacity:1}
+.bar{position:absolute;left:50%;bottom:14px;height:56px;width:356px;margin-left:-178px;border-radius:28px;background:rgba(24,24,27,.88);-webkit-backdrop-filter:blur(18px) saturate(1.4);backdrop-filter:blur(18px) saturate(1.4);color:#fff;z-index:30;box-shadow:0 8px 26px rgba(0,0,0,.3),inset 0 0 0 1px rgba(255,255,255,.08);display:flex;align-items:center;justify-content:space-around;padding:0 6px;box-sizing:border-box}
+.bar .btn{width:56px;height:44px;display:flex;align-items:center;justify-content:center}
+.bar .chev{width:10px;height:10px;border-left:2.6px solid #fff;border-bottom:2.6px solid #fff;transform:rotate(45deg);margin-left:5px;border-radius:1px}
+.bar #bNav .chev{display:none;transform:rotate(225deg);margin:0 5px 0 0}
+.bar #bNav.fw .chev{display:block}
+.bar #bNav.fw .rl{display:none}
+.scan{position:absolute;left:0;top:0;right:0;bottom:0;z-index:40;background:rgba(10,10,12,.94);color:#fff;display:none;flex-direction:column;align-items:center;justify-content:center;font:400 13px/1.5 system-ui,sans-serif}
+.scan .fr{width:216px;height:216px;border-radius:30px;border:3px solid rgba(255,255,255,.92);margin-bottom:26px;position:relative;overflow:hidden}
+.scan .fr i{position:absolute;left:14px;right:14px;top:50%;height:2px;background:#e8612d;box-shadow:0 0 14px #e8612d}
+.scan b{font-size:16px;font-weight:600}
+.scan span{opacity:.55}
+.bar .cnt{min-width:22px;height:22px;border-radius:7px;border:2px solid #fff;font:700 12px/22px system-ui,sans-serif;text-align:center;box-sizing:content-box;padding:0 1px}
+.bar .plus{width:54px;height:40px;border-radius:20px;background:#e8612d;font:300 30px/38px system-ui,sans-serif}
+.bar .dots{display:flex;gap:4px}
+.bar .dots i{width:4.5px;height:4.5px;border-radius:50%;background:#fff}
+.chip{position:absolute;left:50%;z-index:31;background:rgba(24,24,27,.88);-webkit-backdrop-filter:blur(18px) saturate(1.4);backdrop-filter:blur(18px) saturate(1.4);color:#fff;overflow:hidden;box-shadow:0 4px 14px rgba(0,0,0,.25),inset 0 0 0 1px rgba(255,255,255,.08)}
+.lbl{display:flex;align-items:center;justify-content:center;height:100%;padding:0 14px;white-space:nowrap;font:500 15px/1 system-ui,sans-serif;box-sizing:border-box}
+.lbl .ph{opacity:.45}
+.caret{display:inline-block;width:2px;height:19px;background:#ff8a57;margin:0 1px;animation:blink 1s steps(2,start) infinite}
+@keyframes blink{to{visibility:hidden}}
+.dot{position:absolute;left:0;top:0;width:46px;height:46px;margin:-23px 0 0 -23px;border-radius:50%;background:rgba(255,255,255,.32);border:2px solid rgba(255,255,255,.95);box-shadow:0 2px 12px rgba(0,0,0,.45);z-index:99;pointer-events:none;opacity:0;transition:opacity .16s}
+.panel{flex:1 1 250px;min-width:230px;max-width:300px;padding-top:6px}
+.panel button{font:600 14px/1 var(--font-sans,system-ui,sans-serif);padding:11px 18px;border-radius:var(--radius,10px);border:1px solid var(--border,#d4d4d8);background:var(--primary,#18181b);color:var(--primary-foreground,#fff);cursor:pointer}
+.panel button.sec{background:transparent;color:var(--foreground,#18181b);margin-left:6px}
+.seg{display:flex;gap:6px}
+.panel .seg button{padding:8px 13px;background:transparent;color:var(--foreground,#18181b);font-weight:500}
+.panel .seg button.on{background:var(--primary,#18181b);color:var(--primary-foreground,#fff);font-weight:600}
+.cap{min-height:66px;margin:16px 0 14px;font-size:16px;line-height:1.4;font-weight:600}
+.panel h4{font-size:12px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--muted-foreground,#71717a);margin:18px 0 8px}
+.panel ul{margin:0;padding:0;list-style:none;font-size:13.5px;line-height:1.45}
+.panel li{padding:5px 0;border-top:1px solid var(--border,#e4e4e7)}
+.panel li b{font-weight:600}
+.panel label{display:flex;align-items:center;gap:10px;font-size:13px;margin:6px 0}
+.panel label span{width:56px}
+.panel input[type=range]{flex:1;accent-color:var(--primary,#18181b)}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="stage" id="stage">
+    <div class="bezel" id="bezel">
+      <div class="phone" id="phone" tabindex="0">
+        <div class="status"><span>9:41</span><span><i></i></span></div>
+        <div class="view" id="view">
+          <div class="ghost" id="ghost"><b>+</b>Search</div>
+          <div class="swhead" id="swhead"></div>
+        </div>
+        <div class="dim" id="dim"></div>
+        <div class="sugg" id="sugg"></div>
+        <div class="menu" id="menu">
+          <div class="on" data-m="1">Ad block <span>14 blocked</span></div>
+          <div data-m="1">Reader</div>
+          <div data-m="1">Share</div>
+          <div data-m="1">Find in page</div>
+          <div data-m="1">Desktop site</div>
+          <div data-m="1">Settings</div>
+        </div>
+        <div class="kb" id="kb"></div>
+        <div class="bar" id="bar">
+          <div class="btn" id="bNav"><i class="chev"></i><svg class="rl" width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M23 4v6h-6"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg></div>
+          <div class="btn"><div class="cnt" id="cnt">6</div></div>
+          <div class="btn plus">+</div>
+          <div class="btn"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.2"/><rect x="14" y="3" width="7" height="7" rx="1.2"/><rect x="3" y="14" width="7" height="7" rx="1.2"/><path d="M14 14h3v3h-3zM21 14v2.5M14 21h2.5M20.5 20.5h.5v.5h-.5z"/></svg></div>
+          <div class="btn"><div class="dots"><i></i><i></i><i></i></div></div>
+        </div>
+        <div class="chip" id="pill"><div class="lbl" id="lbl"></div></div>
+        <div class="scan" id="scan"><div class="fr"><i></i></div><b>Point at a QR code</b><span>Tap anywhere to close</span></div>
+        <div class="dot" id="dot"></div>
+      </div>
+    </div>
+  </div>
+  <div class="panel">
+    <button id="play">Play demo</button><button id="reset" class="sec">Reset</button>
+    <div class="cap" id="cap">Drag inside the phone, or play the demo.</div>
+    <h4>Tab switcher</h4>
+    <div class="seg" id="seg"><button data-v="carousel" class="on">Cards</button><button data-v="grid">Grid</button><button data-v="list">List</button></div>
+    <h4>Try it</h4>
+    <ul>
+      <li><b>Bar, sideways:</b> switch tabs. Past the last one opens search.</li>
+      <li><b>Bar, up:</b> your tabs as cards, like the app switcher. Push a card up to close, down to open.</li>
+      <li><b>Address bubble:</b> tap it and it grows into the search box, for this tab.</li>
+      <li><b>+:</b> the same search box, result opens in a new tab. No new-tab page.</li>
+      <li><b>Buttons:</b> reload (forward after you go back), tabs, +, QR scan, menu.</li>
+      <li><b>Left edge, inward:</b> back, after tapping a link.</li>
+      <li><b>Pull down at top:</b> refresh.</li>
+      <li><b>Scroll:</b> the bar leaves, the bubble stays.</li>
+    </ul>
+    <h4>Feel</h4>
+    <label><span>Snap</span><input type="range" id="kK" min="110" max="460" value="230"></label>
+    <label><span>Bounce</span><input type="range" id="kZ" min="0" max="50" value="10"></label>
+  </div>
+</div>
+<script>
+(() => {
+const W = 380, H = 780, ST = 30, HV = H - ST, KB = 262, BARY = H - 42;
+const $ = s => document.querySelector(s);
+const phone = $('#phone'), view = $('#view'), bar = $('#bar'), pill = $('#pill'), lbl = $('#lbl'),
+  bNav = $('#bNav'), scan = $('#scan'), cnt = $('#cnt'), dim = $('#dim'), kb = $('#kb'), sugg = $('#sugg'),
+  menu = $('#menu'), swhead = $('#swhead'), ghost = $('#ghost'), dot = $('#dot'), cap = $('#cap'),
+  stage = $('#stage'), bezel = $('#bezel'), playBtn = $('#play');
+const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+const lerp = (a, b, t) => a + (b - a) * t;
+let clock = () => performance.now();
+const now = () => clock();
+const esc = s => String(s).replace(/[&<>"]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'}[c]));
+
+let K = 230, Z = 0.9;
+class Spring {
+  constructor(x = 0, eps = 0.001) { this.x = x; this.v = 0; this.t = x; this.eps = eps; }
+  set(x) { this.x = x; this.t = x; this.v = 0; }
+  to(t, v) { this.t = t; if (v !== undefined) this.v = v; }
+  get rest() { return this.x === this.t && this.v === 0; }
+  step(dt) {
+    if (this.rest) return;
+    const a = -K * (this.x - this.t) - 2 * Math.sqrt(K) * Z * this.v;
+    this.v += a * dt; this.x += this.v * dt;
+    if (Math.abs(this.v) < this.eps * 8 && Math.abs(this.x - this.t) < this.eps) { this.x = this.t; this.v = 0; }
+  }
+}
+
+const SITES = [
+  {domain: 'fieldnotes.dev', name: 'Field Notes', hue: 18, head: 'A browser should fit in one hand',
+    links: ['Why the address bar moved to the bottom', 'Forty-eight pixels: the smallest honest target', 'Motion that follows the finger']},
+  {domain: 'slowcoffee.co', name: 'Slow Coffee', hue: 150, head: 'The case for a worse grinder',
+    links: ['Water first, beans second', 'A week with a hand mill', 'What a refractometer cannot taste']},
+  {domain: 'atlas.travel', name: 'Atlas', hue: 212, head: 'Nine days on the night train',
+    links: ['Packing for a bunk, not a room', 'Border stamps at 3 a.m.', 'The dining car is the whole point']},
+  {domain: 'longread.pub', name: 'Longread', hue: 282, head: 'What the thumb can reach',
+    links: ['The top of the screen is a suburb', 'Menus are a tax', 'Undo beats confirm']},
+  {domain: 'quietcode.io', name: 'Quiet Code', hue: 340, head: 'Delete the feature',
+    links: ['Settings are unpaid debt', 'The default is the product', 'Ship less, finish more']},
+  {domain: 'greenhouse.garden', name: 'Greenhouse', hue: 96, head: 'Tomatoes do not keep your schedule',
+    links: ['Watering by weight', 'What yellow leaves mean', 'A bench you can reach across']}
+];
+const PARAS = [
+  'A thumb resting on the edge of a phone sweeps an arc across the lower third of the glass. Everything outside that arc costs a second hand or a shuffle of the grip.',
+  'Most software ignores this. The controls people use fifty times a day sit at the top, where they were put when screens were three inches tall and nobody has dared to move them since.',
+  'Put the controls where the thumb already is, and the next question is how they should move. A button is a place you have to aim at. A swipe can start anywhere near it.',
+  'Good motion is not decoration. When a page follows the finger and settles with the speed you gave it, the hand learns the distance once and stops looking.',
+  'The test is simple enough: use it on a moving bus with a coffee in the other hand. If you never have to look at where your thumb is, it passed.',
+  'None of this is new. It is only rare, because it has to be tuned by feel, on a device, by someone who is willing to throw the first ten versions away.'
+];
+const hueOf = s => { let h = 0; for (const c of s) h = (h * 31 + c.charCodeAt(0)) % 360; return h; };
+
+function articleHTML(site, head) {
+  const h = site.hue, L = site.links || SITES[0].links;
+  const link = t => `<div class="link" data-link="${esc(t)}"><b>${esc(t)}</b><span>${esc(site.domain)}</span></div>`;
+  const img = d => `<div class="img" style="background:linear-gradient(135deg,hsl(${h + d} 46% 86%),hsl(${h + d + 30} 50% 78%))"></div>`;
+  return `<div class="hero" style="background:linear-gradient(150deg,hsl(${h} 72% 62%),hsl(${h + 38} 66% 44%))">` +
+    `<span class="site">${esc(site.name)}</span><h1>${esc(head)}</h1></div><div class="art">` +
+    `<p class="lede">${PARAS[0]}</p>${link(L[0])}<p>${PARAS[1]}</p>${img(0)}<p>${PARAS[2]}</p>${link(L[1])}` +
+    `<p>${PARAS[3]}</p>${img(60)}<p>${PARAS[4]}</p><p>${PARAS[5]}</p>${link(L[2])}<p>${PARAS[0]}</p></div>`;
+}
+function resultsHTML(site, q) {
+  const r = ['The complete guide', 'What nobody tells you', 'A practical comparison', 'Notes from ten years', 'Start here', 'Common mistakes'];
+  return `<div class="res"><h2>Brave Search results for &ldquo;${esc(q)}&rdquo;</h2>` + r.map((t, i) =>
+    `<div class="link" data-d="${i % 4}" data-link="${esc(q + ': ' + t.toLowerCase())}"><span>${esc(SITES[i % 4].domain)}</span>` +
+    `<b>${esc(q)}: ${t.toLowerCase()}</b><em>${PARAS[i].slice(0, 118)}&hellip;</em></div>`).join('') + '</div>';
+}
+
+// ---- state ----
+const pos = new Spring(0), sw = new Spring(0), q = new Spring(0), col = new Spring(0), mn = new Spring(0), qr = new Spring(0);
+let searchNew = false;  // search opened from +: the result lands in a new tab. From the bubble: in this tab.
+let tabs = [], query = '', g = null, demoRun = 0, lblKey = '';
+// Tab switcher variants. grid/list anchor tabs to the bottom of the screen; carousel is the zoomed-out strip.
+let variant = 'carousel', gs = 0, gvy = 0;
+const CELL = {grid: {w: 169, h: 196, pitch: 242}, list: {w: 48, h: 48, pitch: 64}};
+const GB = HV - 100;  // bottom edge of the grid/list, just above the bar
+function cellOf(i, n) {
+  if (variant === 'grid') return {x: 14 + (i % 2) * 183, y: GB - (Math.ceil(n / 2) - Math.floor(i / 2)) * 242};
+  return {x: 16, y: GB - (n - i) * 64};
+}
+const gmax = () => { const n = tabs.length, rows = variant === 'grid' ? Math.ceil(n / 2) : n; return Math.max(0, rows * CELL[variant].pitch - (GB - 56)); };
+function cardHit(x, y) {
+  const c = CELL[variant];
+  for (let i = 0; i < tabs.length; i++) {
+    const t = tabs[i], cx = t.cx.x, cy = t.cy.x + gs + ST;
+    if (y >= cy && y <= cy + c.pitch - 6 && (variant === 'list' || (x >= cx && x <= cx + c.w))) return i;
+  }
+  return -1;
+}
+function setVariant(v) {
+  variant = v; gs = 0; gvy = 0;
+  for (const t of tabs) { t.cellInit = false; t.slide.set(0); t.lift.set(0); }
+  for (const b of document.querySelectorAll('#seg button')) b.classList.toggle('on', b.dataset.v === v);
+}
+
+function mkPage(site, head, kind) {
+  const el = document.createElement('div'); el.className = 'page';
+  const content = document.createElement('div'); content.className = 'content';
+  if (kind === 'blank') content.innerHTML = '<div class="start"><div class="mark">bone</div>No open tabs</div>';
+  else if (kind === 'results') content.innerHTML = resultsHTML(site, head);
+  else content.innerHTML = articleHTML(site, head);
+  const spin = document.createElement('div'); spin.className = 'spin';
+  const shade = document.createElement('div'); shade.className = 'shade';
+  el.append(content, spin, shade);
+  return {el, content, spin, shade, site, head, blank: kind === 'blank', scroll: 0, vy: 0, max: 0, pull: new Spring(0, 0.3), refresh: 0};
+}
+const top = t => t.stack[t.stack.length - 1];
+function setLabel(t) {
+  const p = top(t);
+  t.label.innerHTML = p.blank ? 'No tabs' : `${esc(p.head)}<small>${esc(p.site.domain)}</small>`;
+}
+function pushPage(t, p, anim, keepFwd) {
+  if (!keepFwd) t.fwd = [];
+  t.stack.push(p); t.card.append(p.el);
+  p.max = Math.max(0, p.content.offsetHeight - HV);
+  if (anim) { t.nav.set(1); t.nav.to(0); }
+  setLabel(t);
+}
+function mkTab(site, head, kind) {
+  const el = document.createElement('div'); el.className = 'tab';
+  const card = document.createElement('div'); card.className = 'card';
+  const label = document.createElement('div'); label.className = 'label';
+  el.append(card, label); view.insertBefore(el, ghost);
+  const t = {el, card, label, stack: [], fwd: [], nav: new Spring(0), shift: new Spring(0), lift: new Spring(0, 0.3), slide: new Spring(0, 0.3), cx: new Spring(0, 0.3), cy: new Spring(0, 0.3), cellInit: false, closing: false, pop: false};
+  pushPage(t, mkPage(site, head, kind), false);
+  return t;
+}
+const curIndex = () => clamp(Math.round(pos.t), 0, tabs.length - 1);
+const curTab = () => tabs[curIndex()];
+const pitch = () => W * (1 - 0.42 * sw.x) + 14 + 8 * sw.x;
+const cardAt = x => Math.round(pos.x + (x - W / 2) / pitch());
+
+function reset() {
+  for (const t of tabs) t.el.remove();
+  tabs = SITES.map(s => mkTab(s, s.head));
+  pos.set(0); sw.set(0); q.set(0); col.set(0); mn.set(0); qr.set(0); searchNew = false; query = ''; g = null; gs = 0; gvy = 0; renderSugg();
+}
+function onTabChange() { col.to(0); mn.to(0); }
+function openSearch(nw) { searchNew = !!nw; query = ''; renderSugg(); top(curTab()).vy = 0; q.to(1); col.to(0); mn.to(0); }
+function closeSearch(v) { q.to(0, v); }
+function removeTab(t) {
+  const i = tabs.indexOf(t), c = Math.round(pos.x);
+  t.el.remove(); tabs.splice(i, 1);
+  if (!tabs.length) { tabs.push(mkTab(null, null, 'blank')); pos.set(0); sw.to(0); openSearch(true); return; }  // nothing left: straight to search
+  if (i < c) { pos.set(pos.x - 1); for (let j = 0; j < i; j++) { tabs[j].shift.set(-1); tabs[j].shift.to(0); } }
+  else { for (let j = i; j < tabs.length; j++) { tabs[j].shift.set(1); tabs[j].shift.to(0); } }
+  pos.to(clamp(Math.round(pos.x), 0, tabs.length - 1));
+}
+function submit(text) {
+  text = (text || '').trim(); if (!text) { closeSearch(); return; }
+  let t = curTab(); const isUrl = /^[^\s]+\.[a-z]{2,}$/i.test(text);
+  const p = isUrl
+    ? mkPage({domain: text, name: text.split('.')[0], hue: hueOf(text)}, 'Welcome to ' + text)
+    : mkPage({domain: 'search.brave.com', name: 'Brave Search', hue: 16}, text, 'results');
+  if (searchNew && !top(t).blank) {  // the tab is born with its page; there is no empty new-tab page
+    t = mkTab(null, null, 'blank'); tabs.push(t);
+    if (sw.x > 0.5) pos.to(tabs.length - 1); else pos.set(tabs.length - 1);
+    sw.to(0);
+  }
+  if (top(t).blank) { top(t).el.remove(); t.stack = []; pushPage(t, p, false); p.content.animate([{opacity: 0}, {opacity: 1}], {duration: 260}); }
+  else pushPage(t, p, true);
+  closeSearch();
+}
+function typeKey(k) {
+  if (k === 'del') query = query.slice(0, -1);
+  else if (k === 'go') { submit(query || 'bone browser'); return; }
+  else if (k === 'space') query += ' ';
+  else query += k;
+  renderSugg();
+}
+function renderSugg() {
+  const list = query ? [query, query + ' review', query + ' near me', query.replace(/\s+/g, '') + '.com']
+    : ['fieldnotes.dev', 'night train routes', 'espresso grinder'];
+  sugg.innerHTML = list.map((s, i) => `<div class="s" data-s="${esc(s)}"><u>${i === 0 && query ? '&crarr;' : '&#8599;'}</u>${esc(s)}</div>`).join('');
+}
+kb.innerHTML = ['qwertyuiop', 'asdfghjkl', 'zxcvbnm'].map((r, i) => '<div class="row">' +
+  [...r].map(c => `<div class="k" data-k="${c}">${c}</div>`).join('') +
+  (i === 2 ? '<div class="k w" data-k="del">del</div>' : '') + '</div>').join('') +
+  '<div class="row"><div class="k w">123</div><div class="k sp" data-k="space"></div><div class="k go" data-k="go">go</div></div>';
+
+// ---- gestures: down / move / up in phone coordinates, shared by pointer input and the demo ----
+function hit(x, y) {
+  const r = phone.getBoundingClientRect(), S = r.width / W, cx = r.left + x * S, cy = r.top + y * S;
+  const el = document.elementFromPoint(cx, cy);
+  if (el) return el;
+  // elementFromPoint is null when the frame has no viewport yet (headless, hidden iframe): fall back to rects.
+  for (const c of phone.querySelectorAll('[data-link],[data-k],[data-s]')) {
+    const b = c.getBoundingClientRect();
+    if (b.width && cx >= b.left && cx <= b.right && cy >= b.top && cy <= b.bottom) return c;
+  }
+  return null;
+}
+function vel() {
+  const s = g.s, b = s[s.length - 1]; let a = s[0];
+  for (const p of s) if (b.t - p.t <= 90) { a = p; break; }
+  const dt = (b.t - a.t) / 1000;
+  return dt < 0.008 ? {x: 0, y: 0} : {x: (b.x - a.x) / dt, y: (b.y - a.y) / dt};
+}
+function down(x, y) {
+  g = {x0: x, y0: y, x, y, bx: x, by: y, s: [{x, y, t: now()}], mode: null, zone: null};
+  const barH = col.x > 0.5 ? 46 : 116;
+  if (qr.t === 1 || qr.x > 0.5) g.zone = 'scan';
+  else if (q.t === 1 || q.x > 0.5) g.zone = 'search';
+  else if (mn.t === 1 || mn.x > 0.5) g.zone = 'menu';
+  else if (y > H - barH) g.zone = 'bar';
+  else g.zone = sw.x > 0.5 ? 'cards' : 'page';
+  if (g.zone === 'page') top(curTab()).vy = 0;
+  // Catch a running animation where the finger lands: motion is interruptible.
+  if (!pos.rest && (variant === 'carousel' ? (g.zone === 'bar' || g.zone === 'cards') : (g.zone === 'bar' && sw.t === 0))) { g.mode = 'tabs'; g.p0 = pos.x; pos.set(pos.x); }
+  else if (g.zone === 'bar' && !sw.rest) { g.mode = 'sw'; g.s0 = sw.x; sw.set(sw.x); }
+}
+function decide(hz, dx, dy) {
+  const t = curTab();
+  if (g.zone === 'bar') {
+    if (hz) { if (variant === 'carousel' || sw.t === 0) { g.mode = 'tabs'; g.p0 = pos.x; pos.set(pos.x); } }
+    else if ((dy < 0 && sw.t === 0) || (dy > 0 && sw.t === 1)) { g.mode = 'sw'; g.s0 = sw.x; sw.set(sw.x); }
+  } else if (g.zone === 'page') {
+    if (hz) { if (g.x0 < 26 && dx > 0 && t.stack.length > 1 && !t.pop) { g.mode = 'back'; g.tab = t; g.n0 = t.nav.x; } }
+    else { const p = top(t); g.mode = 'scroll'; g.p = p; g.sc0 = p.scroll; g.pull0 = p.pull.x; g.lastSc = p.scroll; col.set(col.x); }
+  } else if (g.zone === 'cards' && variant !== 'carousel') {
+    if (hz) { const i = cardHit(g.x0, g.y0); if (tabs[i] && !tabs[i].closing) { g.mode = 'slide'; g.tab = tabs[i]; g.sl0 = tabs[i].slide.x; } }
+    else if (dy > 0 && gs >= gmax() - 1) { g.mode = 'sw'; g.s0 = sw.x; sw.set(sw.x); }
+    else { g.mode = 'gscroll'; g.gs0 = gs; gvy = 0; }
+  } else if (g.zone === 'cards') {
+    if (hz) { g.mode = 'tabs'; g.p0 = pos.x; pos.set(pos.x); }
+    else if (dy < 0) { const i = cardAt(g.x0); if (tabs[i] && !tabs[i].closing) { g.mode = 'close'; g.tab = tabs[i]; g.l0 = tabs[i].lift.x; } }
+    else { const i = cardAt(g.x0); if (tabs[i]) pos.to(i); g.mode = 'sw'; g.s0 = sw.x; sw.set(sw.x); }
+  } else if (g.zone === 'search') {
+    if (!hz && dy > 0) { g.mode = 'qclose'; g.q0 = q.x; }
+  } else if (g.zone === 'menu') mn.to(0);
+  if (!g.mode) g.mode = 'none';
+}
+function move(x, y) {
+  if (!g) return;
+  g.x = x; g.y = y; g.s.push({x, y, t: now()}); if (g.s.length > 14) g.s.shift();
+  if (!g.mode) {
+    const dx = x - g.x0, dy = y - g.y0;
+    if (Math.hypot(dx, dy) < 8) return;
+    decide(Math.abs(dx) > Math.abs(dy), dx, dy); g.bx = x; g.by = y;
+  }
+  const mx = x - g.bx, my = y - g.by, hi = tabs.length - 1;
+  switch (g.mode) {
+    case 'tabs': {
+      let p = g.p0 - mx / pitch();
+      if (p < 0) p *= 0.3;
+      else if (p > hi) p = hi + (p - hi) * (sw.t === 1 ? 0.3 : 0.8);
+      pos.set(p); break;
+    }
+    case 'sw': sw.set(clamp(g.s0 - my / 300, -0.06, 1.08)); break;
+    case 'scroll': {
+      const p = g.p, target = g.sc0 - my;
+      if (target < 0) {
+        p.scroll = 0;
+        if (!p.refresh) { const over = -target; p.pull.set(g.pull0 + over * 0.5 / (1 + over / 400)); }
+      } else { if (!p.refresh) p.pull.set(0); p.scroll = Math.min(target, p.max); }
+      if (p.max > 40) col.set(clamp(col.x + (p.scroll - g.lastSc) / 80, 0, 1));
+      g.lastSc = p.scroll; break;
+    }
+    case 'back': g.tab.nav.set(clamp(g.n0 + mx / W, 0, 1)); break;
+    case 'close': { let l = g.l0 + my; if (l > 0) l *= 0.25; g.tab.lift.set(l); break; }
+    case 'qclose': q.set(clamp(g.q0 - my / KB, 0, 1)); break;
+    case 'slide': g.tab.slide.set(g.sl0 + mx); break;
+    case 'gscroll': gs = clamp(g.gs0 + my, 0, gmax()); break;
+  }
+}
+function up() {
+  if (!g) return;
+  const v = vel(), G = g; g = null;
+  switch (G.mode) {
+    case null: tap(G.x, G.y, G.zone); break;
+    case 'tabs': {
+      const pv = clamp(-v.x / pitch(), -8, 8), n = tabs.length, cur = pos.x;
+      if (sw.t === 1) { pos.to(clamp(Math.round(cur + pv * 0.22), 0, n - 1), pv); break; }
+      const base = Math.round(G.p0), d = cur - base; let tgt = base;
+      if (d > 0.5 || (pv > 1.2 && d > 0.02)) tgt = base + 1;
+      else if (d < -0.5 || (pv < -1.2 && d < -0.02)) tgt = base - 1;
+      if (tgt > n - 1) { if (cur > n - 1 + 0.25 || pv > 1.2) { pos.to(n - 1, pv); openSearch(true); break; } tgt = n - 1; }
+      tgt = clamp(tgt, 0, n - 1); pos.to(tgt, pv); if (tgt !== base) onTabChange(); break;
+    }
+    case 'sw': { const sv = clamp(-v.y / 300, -8, 8), open = sw.x + sv * 0.18 > 0.5; sw.to(open ? 1 : 0, sv); if (open) col.to(0); break; }
+    case 'scroll': {
+      const p = G.p;
+      if (p.pull.x > 0.5 && !p.refresh) { if (p.pull.x > 64) { p.refresh = now(); p.pull.to(58); } else p.pull.to(0); }
+      else p.vy = clamp(-v.y, -4200, 4200);
+      break;
+    }
+    case 'back': { const t = G.tab, nv = v.x / W; if (t.nav.x + nv * 0.2 > 0.5) { t.pop = true; t.nav.to(1, nv); } else t.nav.to(0, nv); break; }
+    case 'close': { const t = G.tab; if (t.lift.x < -150 || v.y < -700) { t.closing = true; t.lift.to(-HV, Math.min(v.y, -900)); } else t.lift.to(0, v.y); break; }
+    case 'slide': {
+      const t = G.tab;
+      if (Math.abs(t.slide.x) > 90 || Math.abs(v.x) > 700) { const d = Math.sign(t.slide.x || v.x) || -1; t.closing = true; t.slide.to(d * W * 1.3, d * Math.max(900, Math.abs(v.x))); }
+      else t.slide.to(0, v.x);
+      break;
+    }
+    case 'gscroll': gvy = clamp(v.y, -3000, 3000); break;
+    case 'qclose': { const qv = -v.y / KB; if (q.x + qv * 0.15 > 0.5) q.to(1, qv); else closeSearch(qv); break; }
+  }
+}
+function tap(x, y, zone) {
+  const el = hit(x, y);
+  if (zone === 'bar') {
+    // Collapsed: only the address bubble is left. Tapping it searches; tapping beside it brings the bar back.
+    if (col.x > 0.5) { if (Math.abs(x - W / 2) < 90) openSearch(top(curTab()).blank); else col.to(0); return; }
+    if (y < H - 74) { if (Math.abs(x - W / 2) < 95 && sw.t === 0) openSearch(top(curTab()).blank); return; }
+    const slot = clamp(Math.floor((x - 18) / 68.8), 0, 4), t = curTab();  // reload/forward, tabs, +, scan, menu
+    if (slot === 0) {
+      if (sw.t !== 0 || top(t).blank || t.pop) return;
+      if (t.fwd.length) pushPage(t, t.fwd.pop(), true, true);
+      else { top(t).content.animate([{opacity: 0.25}, {opacity: 1}], {duration: 420}); bNav.querySelector('.rl').animate([{transform: 'rotate(0)'}, {transform: 'rotate(360deg)'}], {duration: 620, easing: 'cubic-bezier(.2,.7,.2,1)'}); }
+    }
+    else if (slot === 1) { sw.to(sw.t === 1 ? 0 : 1); top(t).vy = 0; mn.to(0); }
+    else if (slot === 2) openSearch(true);
+    else if (slot === 3) { qr.to(1); mn.to(0); }
+    else mn.to(mn.t === 1 ? 0 : 1);
+  } else if (zone === 'page') {
+    const l = el && el.closest('[data-link]');
+    if (l) { const t = curTab(), s = l.dataset.d ? SITES[+l.dataset.d] : top(t).site; pushPage(t, mkPage({...s, hue: s.hue + 24}, l.dataset.link), true); col.to(0); }
+  } else if (zone === 'cards') {
+    if (variant === 'carousel') { const i = cardAt(x); if (tabs[i]) pos.to(i); sw.to(0); onTabChange(); }
+    else { const i = cardHit(x, y); if (tabs[i]) { pos.set(i); sw.to(0); onTabChange(); } }
+  } else if (zone === 'search') {
+    const k = el && el.closest('[data-k]'), s = el && el.closest('[data-s]');
+    if (k) typeKey(k.dataset.k); else if (s) submit(s.dataset.s);
+    else if (y < H - KB - 76 && !(el && el.closest('#sugg'))) closeSearch();
+  } else if (zone === 'menu') mn.to(0);
+  else if (zone === 'scan') qr.to(0);
+}
+
+// ---- frame loop ----
+function setLbl(key, html, align) {
+  if (key === lblKey) return; lblKey = key; lbl.innerHTML = html; lbl.style.justifyContent = align;
+}
+function paintPage(p, t) {
+  p.content.style.transform = `translate3d(0,${-p.scroll + p.pull.x}px,0)`;
+  const pl = p.pull.x;
+  p.spin.style.opacity = clamp(pl / 46, 0, 1);
+  p.spin.style.transform = `translate3d(-50%,${Math.min(pl, 96) - 40}px,0) rotate(${p.refresh ? (t - p.refresh) * 0.62 : pl * 4.5}deg)`;
+}
+function render(t) {
+  const s = clamp(sw.x, -0.06, 1.1), sc = 1 - 0.42 * s, pt = pitch(), n = tabs.length;
+  const qq = clamp(q.x, 0, 1.04), c = clamp(col.x, 0, 1), m = clamp(mn.x, 0, 1.05);
+  const frac = pos.x - Math.round(pos.x);
+  const rad = (Math.min(1, Math.abs(frac) * 10) * 20 * (1 - clamp(s, 0, 1)) + 30 * clamp(s, 0, 1)) / sc;
+  const car = variant === 'carousel', s1 = clamp(s, 0, 1), curI = clamp(Math.round(pos.x), 0, n - 1);
+  tabs.forEach((tb, i) => {
+    let x, y, scl, ch = HV, r = rad, op = 1;
+    if (car) {
+      x = (i + tb.shift.x - pos.x) * pt; y = -36 * s + tb.lift.x; scl = sc * (1 - 0.035 * qq);
+      if (tb.lift.x < 0) op = Math.max(0, 1 + tb.lift.x / 520);
+    } else {
+      // Each page shrinks into its own cell; the others fly in from the strip.
+      const c = CELL[variant], cs = c.w / W;
+      scl = lerp(1, cs, s1) * (1 - 0.035 * qq * (1 - s1));
+      x = lerp((i - pos.x) * (W + 14), tb.cx.x, s1) + tb.slide.x;
+      y = lerp(0, tb.cy.x + gs, s1);
+      ch = lerp(HV, c.h / cs, s1);
+      r = (Math.min(1, Math.abs(frac) * 10) * 20 * (1 - s1) + (variant === 'grid' ? 16 : 11) * s1) / scl;
+      op = 1 - Math.min(1, Math.abs(tb.slide.x) / 240);
+    }
+    const vis = car ? Math.abs(x) < W * 1.25 : (x > -W * 1.3 && x < W * 1.3 && y > -HV && y < HV);
+    tb.el.style.display = vis ? '' : 'none'; if (!vis) return;
+    tb.el.style.transformOrigin = car ? '50% 44%' : '0 0';
+    tb.el.style.zIndex = i === curI ? 2 : 1;
+    tb.el.style.transform = `translate3d(${x}px,${y}px,0) scale(${scl})`;
+    tb.el.style.opacity = op;
+    tb.card.style.height = ch + 'px';
+    tb.card.style.borderRadius = r + 'px';
+    const L = tb.label.style;
+    L.opacity = clamp(s * 1.5 - 0.4, 0, 1);
+    if (car) { L.left = L.right = '-40px'; L.width = ''; L.top = '100%'; L.marginTop = '22px'; L.textAlign = 'center'; L.fontSize = '25px'; }
+    else if (variant === 'grid') { L.left = L.right = '0'; L.width = ''; L.top = ch + 'px'; L.marginTop = 8 / scl + 'px'; L.textAlign = 'left'; L.fontSize = 13 / scl + 'px'; }
+    else { L.left = W + 14 / scl + 'px'; L.right = 'auto'; L.width = (W - 112) / scl + 'px'; L.top = '0'; L.marginTop = 5 / scl + 'px'; L.textAlign = 'left'; L.fontSize = 14.5 / scl + 'px'; }
+    const st = tb.stack, tp = st[st.length - 1], un = st[st.length - 2], nv = clamp(tb.nav.x, 0, 1);
+    for (const p of st) p.el.style.display = (p === tp || (p === un && nv > 0.001)) ? '' : 'none';
+    tp.el.style.transform = nv > 0 ? `translate3d(${nv * W}px,0,0)` : '';
+    tp.el.style.boxShadow = nv > 0 ? '-14px 0 44px rgba(0,0,0,.28)' : '';
+    tp.shade.style.opacity = 0;
+    if (un && nv > 0.001) { un.el.style.transform = `translate3d(${-(1 - nv) * W * 0.28}px,0,0)`; un.shade.style.opacity = (1 - nv) * 0.34; paintPage(un, t); }
+    paintPage(tp, t);
+  });
+  const over = pos.x - (n - 1);
+  ghost.style.opacity = sw.t === 0 && over > 0.02 ? clamp(over * 3, 0, 1) : 0;
+  ghost.style.transform = `translate3d(${W / 2 - Math.max(0, over) * pt / 2}px,0,0) scale(${clamp(0.6 + over * 1.4, 0.6, 1)})`;
+  swhead.style.opacity = variant !== 'carousel' && gmax() > 0 ? 0 : clamp(s * 1.6 - 0.5, 0, 1); { const r = n === 1 && top(tabs[0]).blank ? 0 : n; swhead.textContent = r + (r === 1 ? ' tab' : ' tabs'); }
+  dim.style.opacity = Math.max(qq * 0.55, m * 0.22);
+  kb.style.transform = `translate3d(0,${(1 - qq) * 100}%,0)`;
+  sugg.style.opacity = clamp(qq * 1.7 - 0.6, 0, 1); sugg.style.transform = `translate3d(0,${(1 - qq) * 26}px,0)`;
+  menu.style.display = m < 0.01 ? 'none' : 'block'; menu.style.opacity = clamp(m, 0, 1);
+  menu.style.transform = `translate3d(0,${(1 - m) * 18}px,0) scale(${0.9 + 0.1 * m})`;
+
+  const q1 = clamp(qq, 0, 1);
+  bar.style.transform = `translate3d(0,${c * 96 + q1 * 44}px,0)`; bar.style.opacity = (1 - c) * (1 - q1);
+  const real = n === 1 && top(tabs[0]).blank ? 0 : n;
+  bNav.classList.toggle('fw', tabs[curI].fwd.length > 0);
+  bNav.style.opacity = !top(tabs[curI]).blank && s1 < 0.5 ? 1 : 0.3;
+  scan.style.display = qr.x < 0.01 ? 'none' : 'flex'; scan.style.opacity = clamp(qr.x, 0, 1);
+  // The address is a small bubble above the bar. Tapped, it grows into the search field over the keyboard.
+  const cw = lerp(150, 364, q1), chh = lerp(26, 52, q1);
+  pill.style.width = cw + 'px'; pill.style.marginLeft = -cw / 2 + 'px'; pill.style.height = chh + 'px';
+  pill.style.borderRadius = chh / 2 + 'px'; pill.style.bottom = lerp(lerp(78, 10, c), KB + 8, q1) + 'px';
+  pill.style.opacity = Math.max(q1, 1 - s1);
+  lbl.style.fontSize = lerp(12.5, 15, q1) + 'px';
+  cnt.textContent = real;
+  let lo = Math.abs(2 * q1 - 1), lx = 0;
+  if (qq > 0.5) setLbl('q:' + query, query ? esc(query).replace(/ /g, '&nbsp;') + '<i class="caret"></i>' : '<i class="caret"></i><span class="ph">Search or type an address</span>', 'flex-start');
+  else {
+    const p = top(tabs[clamp(Math.round(pos.x), 0, n - 1)]);
+    setLbl('d:' + (p.blank ? '' : p.site.domain), p.blank ? '<span class="ph">Search</span>' : esc(p.site.domain), 'center');
+    lx = -frac * 60; lo *= 1 - Math.min(1, Math.abs(frac) * 2.3);
+  }
+  lbl.style.opacity = lo; lbl.style.transform = `translate3d(${lx}px,0,0)`;
+}
+let last = now();
+function tick(t) {
+  const dt = clamp((t - last) / 1000, 0, 0.034); last = t;
+  for (let i = 0; i < 3; i++) {
+    const h = dt / 3;
+    pos.step(h); sw.step(h); q.step(h); col.step(h); mn.step(h); qr.step(h);
+    for (const tb of tabs) { tb.nav.step(h); tb.shift.step(h); tb.lift.step(h); tb.slide.step(h); tb.cx.step(h); tb.cy.step(h); top(tb).pull.step(h); }
+  }
+  if (variant !== 'carousel') {
+    tabs.forEach((tb, i) => { const c = cellOf(i, tabs.length); if (tb.cellInit) { tb.cx.to(c.x); tb.cy.to(c.y); } else { tb.cx.set(c.x); tb.cy.set(c.y); tb.cellInit = true; } });
+    if (!(g && g.mode === 'gscroll') && Math.abs(gvy) > 6) { gs += gvy * dt; gvy *= Math.exp(-dt * 3); } else if (!(g && g.mode === 'gscroll')) gvy = 0;
+    gs = clamp(gs, 0, gmax());
+  }
+  const cp = top(curTab());
+  if (!(g && g.mode === 'scroll')) {
+    if (Math.abs(cp.vy) > 6) {
+      const b = cp.scroll; cp.scroll = clamp(cp.scroll + cp.vy * dt, 0, cp.max);
+      if (cp.scroll === 0 || cp.scroll === cp.max) cp.vy = 0;
+      cp.vy *= Math.exp(-dt * 2.4);
+      if (cp.max > 40 && q.t === 0 && sw.t === 0) col.set(clamp(col.x + (cp.scroll - b) / 80, 0, 1));
+    } else { cp.vy = 0; if (col.t !== 0 && col.t !== 1) col.to(col.x > 0.5 ? 1 : 0); }
+    if (cp.scroll < 2 && col.t === 1) col.to(0);
+  }
+  for (const tb of [...tabs]) {
+    const p = top(tb);
+    if (p.refresh && t - p.refresh > 1100) { p.refresh = 0; p.pull.to(0); p.content.animate([{opacity: 0.3}, {opacity: 1}], {duration: 380}); }
+    if (tb.pop && tb.nav.x >= 0.99) { const pg = tb.stack.pop(); pg.el.remove(); tb.fwd.push(pg); tb.nav.set(0); tb.pop = false; setLabel(tb); }
+    if (tb.closing && (tb.lift.x < -HV * 0.72 || Math.abs(tb.slide.x) > W * 0.85)) removeTab(tb);
+  }
+  render(t);
+}
+function frame() { tick(now()); requestAnimationFrame(frame); }
+
+// ---- pointer, wheel, keyboard ----
+function pt(e) { const r = phone.getBoundingClientRect(), S = r.width / W; return [(e.clientX - r.left) / S, (e.clientY - r.top) / S]; }
+phone.addEventListener('pointerdown', e => {
+  stopDemo(); phone.focus({preventScroll: true});
+  try { phone.setPointerCapture(e.pointerId); } catch (_) {}
+  const [x, y] = pt(e); down(x, y); e.preventDefault();
+});
+phone.addEventListener('pointermove', e => { if (g && !demoRun) { const [x, y] = pt(e); move(x, y); } });
+const end = () => { if (!demoRun) up(); };
+phone.addEventListener('pointerup', end); phone.addEventListener('pointercancel', end);
+let wheelAt = 0;
+phone.addEventListener('wheel', e => {
+  e.preventDefault(); if (demoRun || q.t === 1 || mn.t === 1) return;
+  if (sw.t === 1) {
+    if (now() - wheelAt > 220) { wheelAt = now(); pos.to(clamp(Math.round(pos.t) + Math.sign(e.deltaX || e.deltaY), 0, tabs.length - 1)); }
+    return;
+  }
+  const p = top(curTab()), b = p.scroll; p.vy = 0; p.scroll = clamp(p.scroll + e.deltaY, 0, p.max);
+  if (p.max > 40) col.set(clamp(col.x + (p.scroll - b) / 80, 0, 1));
+}, {passive: false});
+window.addEventListener('keydown', e => {
+  if (q.t !== 1 || e.metaKey || e.ctrlKey || e.altKey) return;
+  if (e.key === 'Enter') typeKey('go'); else if (e.key === 'Backspace') typeKey('del');
+  else if (e.key === 'Escape') closeSearch(); else if (e.key === ' ') typeKey('space');
+  else if (e.key.length === 1) typeKey(e.key); else return;
+  e.preventDefault();
+});
+
+// ---- scripted demo: drives the same down/move/up as a finger ----
+const CANCEL = {};
+const sleepRaw = ms => new Promise(r => setTimeout(r, ms));
+const raf = () => new Promise(r => requestAnimationFrame(r));
+function dotAt(x, y, on) { dot.style.transform = `translate3d(${x}px,${y}px,0) scale(${on ? 1 : 1.25})`; dot.style.opacity = on ? 1 : 0; }
+function stopDemo() {
+  if (!demoRun) return; demoRun = 0; if (g) up(); dot.style.opacity = 0; playBtn.textContent = 'Play demo';
+  cap.textContent = 'Your turn. Drag inside the phone.';
+}
+async function playDemo() {
+  const id = demoRun = now(); playBtn.textContent = 'Stop';
+  const ok = () => { if (demoRun !== id) throw CANCEL; };
+  const sleep = async ms => { await sleepRaw(ms); ok(); };
+  const say = s => { cap.textContent = s; };
+  const swipe = async (x1, y1, x2, y2, dur) => {
+    ok(); dotAt(x1, y1, true); await sleep(140); down(x1, y1); const t0 = now();
+    for (;;) {
+      await raf(); ok();
+      const k = Math.min(1, (now() - t0) / dur), x = x1 + (x2 - x1) * k, y = y1 + (y2 - y1) * k;
+      dotAt(x, y, true); move(x, y); if (k >= 1) break;
+    }
+    up(); dotAt(x2, y2, false);
+  };
+  const tapAt = async (x, y) => { ok(); dotAt(x, y, true); await sleep(160); down(x, y); await sleep(90); up(); dotAt(x, y, false); };
+  try {
+    reset(); await sleep(500);
+    say('Scroll. The bar leaves; only the address bubble stays.');
+    await swipe(200, 560, 200, 330, 300); await sleep(1300);
+    say('Scroll back up and it returns.');
+    await swipe(200, 330, 200, 540, 280); await sleep(1200);
+    say('Swipe the bar sideways to change tabs. The page follows your thumb.');
+    await swipe(290, BARY, 90, BARY, 230); await sleep(850);
+    await swipe(290, BARY, 90, BARY, 230); await sleep(850);
+    say('Either direction.');
+    await swipe(90, BARY, 290, BARY, 230); await sleep(1000);
+    say('Tap a link.');
+    { const l = top(curTab()).el.querySelector('[data-link]'), r = l.getBoundingClientRect(), pr = phone.getBoundingClientRect(), S = pr.width / W;
+      await tapAt((r.left + r.width / 2 - pr.left) / S, (r.top + r.height / 2 - pr.top) / S); }
+    await sleep(1000);
+    say('Swipe in from the left edge to go back. The last page is underneath.');
+    await swipe(6, 400, 260, 400, 420); await sleep(1100);
+    say('Swipe up on the bar for all tabs. They follow your thumb.');
+    await swipe(190, BARY, 190, 470, 420); await sleep(1100);
+    if (variant === 'carousel') {
+      say('Flick through them.');
+      await swipe(290, 380, 120, 380, 210); await sleep(1000);
+      say('Push a card up to close it.');
+      await swipe(190, 400, 190, 170, 170); await sleep(1100);
+      say('Push one down, or tap it, to open it.');
+      await swipe(190, 300, 190, 520, 260); await sleep(1100);
+    } else {
+      const ctr = i => { const c = cellOf(i, tabs.length), k = CELL[variant]; return [variant === 'list' ? 210 : c.x + k.w / 2, c.y + k.h / 2 + ST]; };
+      say('Tabs sit at the bottom, under your thumb. Swipe one sideways to close it.');
+      { const [x, y] = ctr(3); await swipe(x + 30, y, x - 160, y, 200); } await sleep(1200);
+      say('Tap one to open it. It grows from where it sat.');
+      { const [x, y] = ctr(2); await tapAt(x, y); } await sleep(1200);
+    }
+    say('Tap the address bubble: it grows into the search box, keyboard up.');
+    await tapAt(190, H - 91); await sleep(800);
+    for (const ch of 'night train') { typeKey(ch === ' ' ? 'space' : ch); await sleep(80); }
+    await sleep(700); submit(query); await sleep(1400);
+    say('Pull down to refresh.');
+    await swipe(190, 200, 190, 480, 520); await sleep(2000);
+    say('Forward takes the reload button\'s place after going back.');
+    await swipe(6, 400, 260, 400, 420); await sleep(1100); await tapAt(52, BARY); await sleep(1200);
+    say('Swipe past the last tab, or tap +, to search into a new tab.');
+    while (curIndex() < tabs.length - 1) { await swipe(290, BARY, 90, BARY, 200); await sleep(550); }
+    await swipe(300, BARY, 80, BARY, 220); await sleep(1400);
+    say('Swipe the keyboard down to dismiss.');
+    await swipe(190, 560, 190, 745, 220); await sleep(900);
+    demoRun = 0; playBtn.textContent = 'Play demo'; say('Your turn. Drag inside the phone.');
+  } catch (e) { if (e !== CANCEL) throw e; }
+}
+playBtn.addEventListener('click', () => { if (demoRun) stopDemo(); else playDemo(); });
+for (const b of document.querySelectorAll('#seg button')) b.addEventListener('click', () => { stopDemo(); setVariant(b.dataset.v); });
+$('#reset').addEventListener('click', () => { stopDemo(); reset(); cap.textContent = 'Drag inside the phone, or play the demo.'; });
+$('#kK').addEventListener('input', e => { K = +e.target.value; });
+$('#kZ').addEventListener('input', e => { Z = 1 - e.target.value / 100; });
+
+function fit() { const S = Math.min(1, (stage.clientWidth || 396) / 396); bezel.style.transform = `scale(${S})`; stage.style.height = 796 * S + 'px'; }
+window.addEventListener('resize', fit); if (window.ResizeObserver) new ResizeObserver(fit).observe(stage); fit();
+reset();
+// Test hook: gestures.html#sim=<steps,comma separated> runs gestures on a fake clock and leaves one still frame.
+const sim = location.hash.startsWith('#sim=') ? location.hash.slice(5).split(',') : null;
+const runSim = () => {
+  let T = 1000; clock = () => T; last = T;
+  const adv = ms => { for (let e = 0; e < ms; e += 8) { T += 8; tick(T); } };
+  const drag = (x1, y1, x2, y2, dur, stop = 1) => {
+    down(x1, y1); const n = Math.round(dur / 8);
+    for (let i = 1; i <= n * stop; i++) { T += 8; const k = i / n; move(x1 + (x2 - x1) * k, y1 + (y2 - y1) * k); tick(T); }
+    if (stop >= 1) up();
+  };
+  const tp = (x, y) => { down(x, y); T += 60; up(); };
+  const linkXY = () => { const r = top(curTab()).el.querySelector('[data-link]').getBoundingClientRect(), pr = phone.getBoundingClientRect(), S = pr.width / W;
+    return [(r.left + r.width / 2 - pr.left) / S, (r.top + r.height / 2 - pr.top) / S]; };
+  const steps = {
+    scroll: () => { drag(200, 560, 200, 330, 300); adv(900); },
+    scrollup: () => { drag(200, 330, 200, 540, 280); adv(900); },
+    tabhalf: () => drag(290, BARY, 90, BARY, 230, 0.55),
+    tab: () => { drag(290, BARY, 90, BARY, 230); adv(900); },
+    tabprev: () => { drag(90, BARY, 290, BARY, 230); adv(900); },
+    link: () => { tp(...linkXY()); adv(900); },
+    linkmid: () => { tp(...linkXY()); adv(120); },
+    backhalf: () => drag(6, 400, 260, 400, 420, 0.6),
+    back: () => { drag(6, 400, 260, 400, 420); adv(900); },
+    sw: () => { drag(190, BARY, 190, 520, 260); adv(900); },
+    swhalf: () => drag(190, BARY, 190, 520, 260, 0.5),
+    flick: () => { drag(290, 380, 120, 380, 210); adv(900); },
+    closehalf: () => drag(190, 400, 190, 170, 170, 0.6),
+    close: () => { drag(190, 400, 190, 170, 170); adv(1000); },
+    open: () => { tp(190, 360); adv(900); },
+    search: () => { tp(190, H - 91); adv(800); for (const ch of 'night train') typeKey(ch === ' ' ? 'space' : ch); },
+    type: () => { for (const ch of 'night train') typeKey(ch === ' ' ? 'space' : ch); },
+    go: () => { submit(query); adv(1000); },
+    pullhold: () => drag(190, 200, 190, 480, 520, 0.999),
+    pull: () => { drag(190, 200, 190, 480, 520); adv(500); },
+    pulldone: () => adv(1500),
+    last: () => { while (curIndex() < tabs.length - 1) { drag(290, BARY, 90, BARY, 200); adv(600); } },
+    newhalf: () => drag(300, BARY, 80, BARY, 220, 0.8),
+    newtab: () => { drag(300, BARY, 80, BARY, 220); adv(1000); },
+    dismiss: () => { drag(190, 560, 190, 745, 220); adv(900); },
+    menu: () => { tp(350, BARY); adv(600); },
+    plus: () => { tp(190, BARY); adv(900); },
+    navbtn: () => { tp(52, BARY); adv(900); },
+    scan: () => { tp(258, BARY); adv(600); },
+    pushdown: () => { drag(190, 300, 190, 520, 260); adv(900); },
+    vgrid: () => setVariant('grid'), vlist: () => setVariant('list'), vcar: () => setVariant('carousel'),
+    gslidehalf: () => { const c = cellOf(3, tabs.length), k = CELL[variant], x = variant === 'list' ? 210 : c.x + k.w / 2, y = c.y + k.h / 2 + ST; drag(x + 30, y, x - 160, y, 200, 0.5); },
+    gslide: () => { const c = cellOf(3, tabs.length), k = CELL[variant], x = variant === 'list' ? 210 : c.x + k.w / 2, y = c.y + k.h / 2 + ST; drag(x + 30, y, x - 160, y, 200); adv(900); },
+    gopen: () => { const c = cellOf(2, tabs.length), k = CELL[variant]; tp(variant === 'list' ? 210 : c.x + k.w / 2, c.y + k.h / 2 + ST); adv(900); },
+    gopenmid: () => { const c = cellOf(2, tabs.length), k = CELL[variant]; tp(variant === 'list' ? 210 : c.x + k.w / 2, c.y + k.h / 2 + ST); adv(130); },
+    gpull: () => drag(190, 300, 190, 520, 300, 0.6),
+    more: () => { for (let i = 0; i < 5; i++) tabs.push(mkTab(SITES[i], SITES[i].links[0])); },
+    gscroll: () => { drag(190, 300, 190, 520, 300); adv(700); }
+  };
+  try { for (const st of sim) steps[st](); tick(T); } catch (e) { cap.textContent = 'SIM ERROR ' + (e && e.stack || e); document.title = 'sim-error'; return; }
+  cap.textContent = JSON.stringify({pos: +pos.x.toFixed(3), sw: +sw.x.toFixed(3), q: +q.x.toFixed(3), col: +col.x.toFixed(3), tabs: tabs.length,
+    stack: curTab().stack.length, scroll: Math.round(top(curTab()).scroll), pull: Math.round(top(curTab()).pull.x), dom: top(curTab()).blank ? 'blank' : top(curTab()).site.domain});
+  document.title = 'sim-done';
+};
+if (sim) { if (innerWidth > 0) runSim(); else window.addEventListener('load', () => setTimeout(runSim, 60)); }
+else {
+  requestAnimationFrame(frame);
+  if (location.hash.includes('autoplay')) playDemo();
+}
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,33 @@
+# Lifted from brave-core components/brave_shields/core/common/adblock/rs/Cargo.toml
+# @ 63e2f70a1f557fc7afde0e77f793bcfef5385223 (MPL-2.0). Bone changes: exact
+# version pins, adblock features for stage 1 (no css-validation, no debug-info),
+# the idna shim patch below.
+#
+# Cargo never builds this: GN does (BUILD.gn here, crates in
+# //bone/third_party/rust). This manifest and Cargo.lock pin every crates.io
+# crate in Bone's Rust tree; scripts/fetch_rust_crates.py reads Cargo.lock.
+# After changing a dependency: `cargo update -p <crate> --precise <version>`
+# here, then the matching BUILD.gn under src/third_party/rust/.
+
+[package]
+name = "adblock-cxx"
+version = "1.0.0"
+edition = "2021"
+license = "MPL-2.0"
+publish = false
+
+[dependencies]
+adblock = { version = "=0.13.6", default-features = false, features = ["full-regex-handling", "single-thread"] }
+cxx = "=1.0.205"
+serde_json = "=1.0.154"
+thiserror = "=1.0.69"
+
+[lib]
+name = "adblock_cxx"
+path = "src/lib.rs"
+crate-type = ["rlib"]
+
+# Bone's `idna` shim (canonicalizes through Chromium's //url instead of
+# shipping a second Unicode/IDNA implementation).
+[patch.crates-io]
+idna = { path = "../../rust/idna/v1" }

@@ -1,0 +1,60 @@
+# Copyright 2026 The Bone Authors
+# Use of this source code is governed by the MIT license that can be found in
+# the LICENSE file.
+
+# Hand-written in the shape of gnrt's output. Chromium's own regex target is testonly in 159,
+# so it cannot ship. This builds the same vendored source as a shippable
+# target, with the same features as Chromium's.
+
+import("//bone/third_party/rust/bone_cargo_crate.gni")
+
+bone_cargo_crate("lib") {
+  crate_name = "regex"
+  epoch = "1"
+  crate_type = "rlib"
+  crate_root = "//third_party/rust/chromium_crates_io/vendor/regex-v1/src/lib.rs"
+  sources = [
+    "//third_party/rust/chromium_crates_io/vendor/regex-v1/src/builders.rs",
+    "//third_party/rust/chromium_crates_io/vendor/regex-v1/src/bytes.rs",
+    "//third_party/rust/chromium_crates_io/vendor/regex-v1/src/error.rs",
+    "//third_party/rust/chromium_crates_io/vendor/regex-v1/src/find_byte.rs",
+    "//third_party/rust/chromium_crates_io/vendor/regex-v1/src/lib.rs",
+    "//third_party/rust/chromium_crates_io/vendor/regex-v1/src/pattern.rs",
+    "//third_party/rust/chromium_crates_io/vendor/regex-v1/src/regex/bytes.rs",
+    "//third_party/rust/chromium_crates_io/vendor/regex-v1/src/regex/mod.rs",
+    "//third_party/rust/chromium_crates_io/vendor/regex-v1/src/regex/string.rs",
+    "//third_party/rust/chromium_crates_io/vendor/regex-v1/src/regexset/bytes.rs",
+    "//third_party/rust/chromium_crates_io/vendor/regex-v1/src/regexset/mod.rs",
+    "//third_party/rust/chromium_crates_io/vendor/regex-v1/src/regexset/string.rs",
+  ]
+  edition = "2021"
+  cargo_pkg_name = "regex"
+  cargo_pkg_version = "1.13.1"
+  allow_unsafe = true
+  deps = [
+    "//bone/third_party/rust/aho_corasick/v1:lib",
+    "//third_party/rust/memchr/v2:lib",
+    "//bone/third_party/rust/regex_automata/v0_4:lib",
+    "//third_party/rust/regex_syntax/v0_8:lib",
+  ]
+  features = [
+    "default",
+    "perf",
+    "perf-backtrack",
+    "perf-cache",
+    "perf-dfa",
+    "perf-inline",
+    "perf-literal",
+    "perf-onepass",
+    "std",
+    "unicode",
+    "unicode-age",
+    "unicode-bool",
+    "unicode-case",
+    "unicode-gencat",
+    "unicode-perl",
+    "unicode-script",
+    "unicode-segment",
+  ]
+  rustc_metadata = "bone-regex-1"
+}

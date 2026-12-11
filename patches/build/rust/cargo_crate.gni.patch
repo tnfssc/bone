@@ -1,0 +1,14 @@
+diff --git a/build/rust/cargo_crate.gni b/build/rust/cargo_crate.gni
+index eed497773b14d5eb9e55f64d3af37216a776b8b4..20c97af91239e787f4c6638e0ac4ebad9d0daceb 100644
+--- a/build/rust/cargo_crate.gni
++++ b/build/rust/cargo_crate.gni
+@@ -281,7 +281,8 @@ template("cargo_crate") {
+ 
+       testonly = _testonly
+       if (defined(invoker.visibility)) {
+-        visibility = invoker.visibility
++        # Bone: its own crates (//bone/third_party/rust) build on Chromium's.
++        visibility = invoker.visibility + [ "//bone/*" ]
+       }
+       if (_target_type == "rust_executable") {
+         # `rust_executable` uses `crate_name` because executables cannot be

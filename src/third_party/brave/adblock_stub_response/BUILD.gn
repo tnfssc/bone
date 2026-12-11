@@ -1,0 +1,19 @@
+# Copyright 2026 The Bone Authors.
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this file,
+# You can obtain one at https://mozilla.org/MPL/2.0/.
+
+# Stub (redirect) responses for blocked requests; used by //bone/adblock.
+source_set("adblock_stub_response") {
+  sources = [
+    "adblock_stub_response.cc",
+    "adblock_stub_response.h",
+  ]
+  public_deps = [ "//services/network/public/mojom:url_loader_base" ]
+  deps = [
+    "//base",
+    "//net",
+    "//services/network/public/cpp",
+    "//url",
+  ]
+}

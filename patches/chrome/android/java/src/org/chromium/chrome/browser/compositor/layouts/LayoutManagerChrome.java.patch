@@ -1,0 +1,99 @@
+diff --git a/chrome/android/java/src/org/chromium/chrome/browser/compositor/layouts/LayoutManagerChrome.java b/chrome/android/java/src/org/chromium/chrome/browser/compositor/layouts/LayoutManagerChrome.java
+index e83d8ce2d6258953118b278a007877dd58bb0063..7d45491c4362fcc4c7603168fdf7afb6e0722ab4 100644
+--- a/chrome/android/java/src/org/chromium/chrome/browser/compositor/layouts/LayoutManagerChrome.java
++++ b/chrome/android/java/src/org/chromium/chrome/browser/compositor/layouts/LayoutManagerChrome.java
+@@ -22,6 +22,7 @@ import org.chromium.base.lifetime.DestroyChecker;
+ import org.chromium.base.metrics.RecordUserAction;
+ import org.chromium.base.supplier.MonotonicObservableSupplier;
+ import org.chromium.base.supplier.NonNullObservableSupplier;
++import org.chromium.bone.BoneSwitcherLayout;
+ import org.chromium.build.annotations.Initializer;
+ import org.chromium.build.annotations.NullMarked;
+ import org.chromium.build.annotations.Nullable;
+@@ -50,6 +51,7 @@ import org.chromium.chrome.browser.theme.ToolbarThemeColorProvider;
+ import org.chromium.chrome.browser.toolbar.ControlContainer;
+ import org.chromium.chrome.browser.toolbar.ToolbarPositionController;
+ import org.chromium.components.browser_ui.desktop_windowing.DesktopWindowStateManager;
++import org.chromium.components.browser_ui.widget.gesture.BackPressHandler.BackPressResult;
+ import org.chromium.components.browser_ui.widget.gesture.SwipeGestureListener.ScrollDirection;
+ import org.chromium.components.browser_ui.widget.gesture.SwipeGestureListener.SwipeHandler;
+ import org.chromium.ui.resources.dynamics.DynamicResourceLoader;
+@@ -75,6 +77,9 @@ public class LayoutManagerChrome extends LayoutManagerImpl implements Accessibil
+      */
+     protected @Nullable HubLayout mHubLayout;
+ 
++    // Bone: the card switcher that takes every Hub request on phones (null on tablets).
++    private final @Nullable BoneSwitcherLayout mBoneSwitcher;
++
+     // Event Filter Handlers
+     private final SwipeHandler mToolbarSwipeHandler;
+ 
+@@ -120,11 +125,13 @@ public class LayoutManagerChrome extends LayoutManagerImpl implements Accessibil
+             Supplier<ToolbarThemeColorProvider> toolbarThemeColorProvider,
+             HubLayoutDependencyHolder hubLayoutDependencyHolder) {
+         super(host, contentContainer, tabContentManagerSupplier, toolbarThemeColorProvider);
++        mBoneSwitcher =
++                BoneSwitcherLayout.create(host, this, super.getHandleBackPressChangedSupplier());
+         // Build Event Filter Handlers
+         mToolbarSwipeHandler =
+-                createToolbarSwipeHandler(
++                BoneSwitcherLayout.wrapSwipeHandler(mBoneSwitcher, createToolbarSwipeHandler(
+                         /* supportsSwipeToShowTabSwitcher= */ !TabSwitcherUtils
+-                                .isGridTabSwitcherDisabled());
++                                .isGridTabSwitcherDisabled()));
+ 
+         mTabContentManagerSupplier = tabContentManagerSupplier;
+         mTabContentManagerSupplier.addSyncObserverAndPostIfNonNull(mOnTabContentManager);
+@@ -227,6 +234,7 @@ public class LayoutManagerChrome extends LayoutManagerImpl implements Accessibil
+         TabContentManager content = assertNonNull(mTabContentManagerSupplier.get());
+         mToolbarSwipeLayout.setTabModelSelector(selector);
+         mToolbarSwipeLayout.setTabContentManager(content);
++        if (mBoneSwitcher != null) mBoneSwitcher.init(selector, content);
+ 
+         if (mHubLayout != null) {
+             mHubLayout.setTabModelSelector(selector);
+@@ -240,6 +248,7 @@ public class LayoutManagerChrome extends LayoutManagerImpl implements Accessibil
+     @Override
+     public void showLayout(int layoutType, boolean animate) {
+         if (mDestroyChecker.isDestroyed()) return;
++        if (mBoneSwitcher != null && mBoneSwitcher.interceptShowLayout(layoutType, animate)) return;
+ 
+         if (layoutType == LayoutType.HUB) {
+             if (TabSwitcherUtils.isGridTabSwitcherDisabled()) {
+@@ -299,6 +308,7 @@ public class LayoutManagerChrome extends LayoutManagerImpl implements Accessibil
+         if (mToolbarSwipeLayout != null) {
+             mToolbarSwipeLayout.destroy();
+         }
++        if (mBoneSwitcher != null) mBoneSwitcher.destroy();
+     }
+ 
+     @Override
+@@ -306,6 +316,9 @@ public class LayoutManagerChrome extends LayoutManagerImpl implements Accessibil
+         Layout layout = null;
+         if (layoutType == LayoutType.TOOLBAR_SWIPE) {
+             layout = mToolbarSwipeLayout;
++        } else if (mBoneSwitcher != null
++                && (layoutType == LayoutType.BONE_SWITCHER || layoutType == LayoutType.HUB)) {
++            layout = mBoneSwitcher;
+         } else if (layoutType == LayoutType.HUB) {
+             if (mHubLayout != null) {
+                 layout = mHubLayout;
+@@ -316,6 +329,18 @@ public class LayoutManagerChrome extends LayoutManagerImpl implements Accessibil
+         return assumeNonNull(layout);
+     }
+ 
++    @Override
++    public @BackPressResult int handleBackPress() {
++        if (mBoneSwitcher == null) return super.handleBackPress();
++        return mBoneSwitcher.handleBackPress(super::handleBackPress);
++    }
++
++    @Override
++    public NonNullObservableSupplier<Boolean> getHandleBackPressChangedSupplier() {
++        if (mBoneSwitcher == null) return super.getHandleBackPressChangedSupplier();
++        return mBoneSwitcher.getHandleBackPressChangedSupplier();
++    }
++
+     @Override
+     public void doneHiding() {
+         if (getNextLayout() == getDefaultLayout()) {
