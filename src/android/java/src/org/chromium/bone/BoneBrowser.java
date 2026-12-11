@@ -328,7 +328,7 @@ public final class BoneBrowser {
                     @Override
                     protected void onObservingDifferentTab(@Nullable Tab tab) {
                         attachScrollListener(tab);
-                        if (mChromeView != null) mChromeView.resetScrollCollapse();
+                        if (mChromeView != null) mChromeView.clearManualHide();
                         syncLoadProgress(tab);
                         updateNav();
                         updateChrome();

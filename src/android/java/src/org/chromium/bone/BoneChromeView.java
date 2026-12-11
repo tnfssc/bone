@@ -65,6 +65,11 @@ final class BoneChromeView extends FrameLayout {
     private static final float PILL_EDGE_DP = 8f;
     private static final float SIGN_DP = 13f;
     private static final float SIGN_GAP_DP = 5f;
+    private static final float HIDE_DRAG_DISTANCE_DP = 72f;
+    private static final float REVEAL_DRAG_DISTANCE_DP = 64f;
+    private static final float HIDE_COMMIT_FRACTION = 0.35f;
+    private static final float REVEAL_COMMIT_FRACTION = 0.30f;
+    private static final float FLING_DP_PER_SEC = 500f;
 
     private static final int INK = 0xD816161B;
     private static final int HAIRLINE = 0x26FFFFFF;
@@ -95,6 +100,7 @@ final class BoneChromeView extends FrameLayout {
     private final @Nullable SwipeGestureListener mPillGestures;
     private final @Nullable GestureDetector mPillTapFallback;
     private final @Nullable BandWatch mBand;
+    private final @Nullable ThreeFingerRevealWatch mRevealWatch;
 
     // Springs for smooth domain-pill collapse and show/hide.
     private final BoneSpring mCollapse = new BoneSpring(0, 0.001f);
@@ -118,6 +124,8 @@ final class BoneChromeView extends FrameLayout {
     private boolean mSearchActive;
     private float mSwitcherProgress;
     private float mScrollCollapse;
+    private boolean mManuallyHidden;
+    private float mHideDragProgress = -1f;
     private boolean mLoading;
     private float mLoadTarget;
     private float mLoadProgress;
@@ -134,9 +142,20 @@ final class BoneChromeView extends FrameLayout {
     private static final int TOUCH_DOCK_SWIPE = 1;
     private static final int TOUCH_PILL = 2;
     private static final int TOUCH_DOCK_PASSIVE = 3;
+    private static final int TOUCH_HIDE_DRAG = 4;
+    private static final int PILL_UNDECIDED = 0;
+    private static final int PILL_FORWARD = 1;
+    private static final int PILL_HIDE_DRAG = 2;
     private int mTouchMode = TOUCH_NONE;
+    private int mPillSwipeMode = PILL_UNDECIDED;
     private @Nullable MotionEvent mDownCopy;
     private boolean mTrackingDockDown;
+    private float mDragDownX;
+    private float mDragDownY;
+    private float mDragLastY;
+    private long mDragLastTime;
+    private float mDragVelocityY;
+    private boolean mHideArmedHaptic;
 
     private BrowserControlsStateProvider.@Nullable Observer mControlsObserver;
     private LayoutStateProvider.@Nullable LayoutStateObserver mLayoutObserver;
@@ -245,6 +264,7 @@ final class BoneChromeView extends FrameLayout {
                 page != null && swipeHandler != null
                         ? new BandWatch(context, page, swipeHandler)
                         : null;
+        mRevealWatch = page != null ? new ThreeFingerRevealWatch(context, page) : null;
     }
 
     static @Nullable BoneChromeView attach(
@@ -414,6 +434,28 @@ final class BoneChromeView extends FrameLayout {
         }
     }
 
+    /** Clears manual bar-hide mode (e.g. when switching tabs or opening search). */
+    void clearManualHide() {
+        if (mManuallyHidden || mHideDragProgress >= 0f) {
+            mManuallyHidden = false;
+            mHideDragProgress = -1f;
+            mScrollCollapse = 0f;
+            update();
+        }
+    }
+
+    /** Manually hides or reveals the bottom bar + URL pill. */
+    void setManuallyHidden(boolean hidden) {
+        mHideDragProgress = -1f;
+        if (hidden) {
+            mManuallyHidden = true;
+        } else {
+            mManuallyHidden = false;
+            mScrollCollapse = 0f;
+        }
+        update();
+    }
+
     /** Called frame-by-frame by BoneSwitcherLayout as the user drags into/out of the switcher. */
     void setSwitcherProgress(float sw) {
         float clamped = Math.max(0f, Math.min(1f, sw));
@@ -430,9 +472,12 @@ final class BoneChromeView extends FrameLayout {
         if (active) {
             // Hide dock and pill immediately so the real focused search box is completely
             // unobstructed at frame 0 as it rises in 120Hz lockstep with the keyboard.
+            mManuallyHidden = false;
+            mHideDragProgress = -1f;
             mSearchHide.set(1f);
             cancelActiveGestures();
             if (mBand != null) mBand.cancel();
+            if (mRevealWatch != null) mRevealWatch.cancelAndDetach();
         } else {
             mSearchHide.to(0f);
         }
@@ -461,7 +506,26 @@ final class BoneChromeView extends FrameLayout {
         mCollapse.to(collapsedFraction());
         mPillShow.to(shouldShowPill() ? 1f : 0f);
         applyDockState();
+        syncRevealWatch();
         scheduleFrame();
+    }
+
+    private boolean shouldWatchThreeFingerReveal() {
+        if (mSearchActive || mFullscreen.getPersistentFullscreenMode()) return false;
+        if (mSwitcherProgress > 0.01f
+                || mLayouts.getActiveLayoutType() != LayoutType.BROWSING) {
+            return false;
+        }
+        return mManuallyHidden || mScrollCollapse > 0.5f;
+    }
+
+    private void syncRevealWatch() {
+        if (mRevealWatch == null) return;
+        if (shouldWatchThreeFingerReveal() || mRevealWatch.isClaimed()) {
+            mRevealWatch.attach();
+        } else {
+            mRevealWatch.detach();
+        }
     }
 
     private void updateDockMargins() {
@@ -533,6 +597,12 @@ final class BoneChromeView extends FrameLayout {
         if (mSwitcherProgress > 0.01f
                 || mLayouts.getActiveLayoutType() == LayoutType.BONE_SWITCHER) {
             return 0f;
+        }
+        if (mHideDragProgress >= 0f) {
+            return mHideDragProgress;
+        }
+        if (mManuallyHidden) {
+            return 1f;
         }
         int height = mBrowserControls.getBottomControlsHeight();
         int range = height - mBrowserControls.getBottomControlsMinHeight();
@@ -807,12 +877,15 @@ final class BoneChromeView extends FrameLayout {
             float y = event.getY();
             if (isOnPill(x, y)) {
                 mTouchMode = TOUCH_PILL;
+                mPillSwipeMode = PILL_UNDECIDED;
+                beginDragMetrics(x, y, event.getEventTime());
                 if (getParent() != null) getParent().requestDisallowInterceptTouchEvent(true);
                 return true;
             }
             if (isInDockZone(y)) {
                 mTrackingDockDown = true;
                 mDownCopy = MotionEvent.obtain(event);
+                beginDragMetrics(x, y, event.getEventTime());
                 return false; // Let dock buttons receive ACTION_DOWN until drag exceeds slop.
             }
             // Band beside the pill (between pill top and dock top): let taps reach the web page,
@@ -827,12 +900,19 @@ final class BoneChromeView extends FrameLayout {
             return false;
         }
         if (action == MotionEvent.ACTION_MOVE && mTrackingDockDown && mDownCopy != null) {
+            updateDragVelocity(event.getY(), event.getEventTime());
             float dx = event.getX() - mDownCopy.getX();
             float dy = event.getY() - mDownCopy.getY();
             if (dx * dx + dy * dy > mTouchSlop * mTouchSlop) {
                 mTrackingDockDown = false;
-                mTouchMode = TOUCH_DOCK_SWIPE;
                 if (getParent() != null) getParent().requestDisallowInterceptTouchEvent(true);
+                if (canManualHideNow() && dy > 0 && dy >= Math.abs(dx) * 1.15f) {
+                    mTouchMode = TOUCH_HIDE_DRAG;
+                    mHideArmedHaptic = false;
+                    updateHideDrag(event.getY());
+                    return true;
+                }
+                mTouchMode = TOUCH_DOCK_SWIPE;
                 if (mDockGestures != null) {
                     mDockGestures.onTouchEvent(mDownCopy);
                 }
@@ -865,6 +945,7 @@ final class BoneChromeView extends FrameLayout {
                 mTouchMode = TOUCH_DOCK_PASSIVE;
                 if (mDownCopy != null) mDownCopy.recycle();
                 mDownCopy = MotionEvent.obtain(event);
+                beginDragMetrics(event.getX(), event.getY(), event.getEventTime());
                 if (mDockGestures != null) mDockGestures.onTouchEvent(event);
                 if (getParent() != null) getParent().requestDisallowInterceptTouchEvent(true);
                 return true;
@@ -872,6 +953,33 @@ final class BoneChromeView extends FrameLayout {
             return false;
         }
         if (mTouchMode == TOUCH_PILL) {
+            if (action == MotionEvent.ACTION_MOVE) {
+                updateDragVelocity(event.getY(), event.getEventTime());
+                if (mPillSwipeMode == PILL_UNDECIDED) {
+                    float dx = event.getX() - mDragDownX;
+                    float dy = event.getY() - mDragDownY;
+                    if (dx * dx + dy * dy > mTouchSlop * mTouchSlop) {
+                        if (canManualHideNow() && dy > 0 && dy >= Math.abs(dx) * 1.15f) {
+                            mPillSwipeMode = PILL_HIDE_DRAG;
+                            mHideArmedHaptic = false;
+                            cancelPillGestureListener();
+                        } else {
+                            mPillSwipeMode = PILL_FORWARD;
+                        }
+                    }
+                }
+                if (mPillSwipeMode == PILL_HIDE_DRAG) {
+                    updateHideDrag(event.getY());
+                    return true;
+                }
+            }
+            if (mPillSwipeMode == PILL_HIDE_DRAG) {
+                if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+                    finishHideDrag(action == MotionEvent.ACTION_UP);
+                    cancelTracking();
+                }
+                return true;
+            }
             if (mPillGestures != null) {
                 mPillGestures.onTouchEvent(event);
             } else if (mPillTapFallback != null) {
@@ -882,7 +990,32 @@ final class BoneChromeView extends FrameLayout {
             }
             return true;
         }
+        if (mTouchMode == TOUCH_HIDE_DRAG) {
+            if (action == MotionEvent.ACTION_MOVE) {
+                updateDragVelocity(event.getY(), event.getEventTime());
+                updateHideDrag(event.getY());
+            } else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+                finishHideDrag(action == MotionEvent.ACTION_UP);
+                cancelTracking();
+            }
+            return true;
+        }
         if (mTouchMode == TOUCH_DOCK_SWIPE || mTouchMode == TOUCH_DOCK_PASSIVE) {
+            if (mTouchMode == TOUCH_DOCK_PASSIVE && action == MotionEvent.ACTION_MOVE) {
+                updateDragVelocity(event.getY(), event.getEventTime());
+                float dx = event.getX() - mDragDownX;
+                float dy = event.getY() - mDragDownY;
+                if (canManualHideNow()
+                        && dx * dx + dy * dy > mTouchSlop * mTouchSlop
+                        && dy > 0
+                        && dy >= Math.abs(dx) * 1.15f) {
+                    cancelDockGestureListener();
+                    mTouchMode = TOUCH_HIDE_DRAG;
+                    mHideArmedHaptic = false;
+                    updateHideDrag(event.getY());
+                    return true;
+                }
+            }
             if (mDockGestures != null) mDockGestures.onTouchEvent(event);
             if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
                 cancelTracking();
@@ -892,10 +1025,106 @@ final class BoneChromeView extends FrameLayout {
         return false;
     }
 
+    private boolean canManualHideNow() {
+        return !mSearchActive
+                && mSwitcherProgress <= 0.01f
+                && mLayouts.getActiveLayoutType() == LayoutType.BROWSING;
+    }
+
+    private void beginDragMetrics(float x, float y, long eventTime) {
+        mDragDownX = x;
+        mDragDownY = y;
+        mDragLastY = y;
+        mDragLastTime = eventTime;
+        mDragVelocityY = 0f;
+        mHideArmedHaptic = false;
+    }
+
+    private void updateDragVelocity(float y, long eventTime) {
+        long dt = eventTime - mDragLastTime;
+        if (dt > 0) {
+            float instant = (y - mDragLastY) * 1000f / dt;
+            mDragVelocityY = mDragVelocityY == 0f ? instant : mDragVelocityY * 0.45f + instant * 0.55f;
+            mDragLastY = y;
+            mDragLastTime = eventTime;
+        }
+    }
+
+    private void updateHideDrag(float y) {
+        float progress = Math.max(0f, Math.min(1f, (y - mDragDownY) / (HIDE_DRAG_DISTANCE_DP * mDp)));
+        mHideDragProgress = progress;
+        boolean armed = progress >= HIDE_COMMIT_FRACTION;
+        if (armed != mHideArmedHaptic) {
+            mHideArmedHaptic = armed;
+            if (armed) BoneHaptics.armed(this);
+            else BoneHaptics.disarmed(this);
+        }
+        mCollapse.set(progress);
+        applyDockState();
+        invalidate();
+    }
+
+    private void finishHideDrag(boolean allowCommit) {
+        float progress = Math.max(0f, mHideDragProgress);
+        boolean commit =
+                allowCommit
+                        && (progress >= HIDE_COMMIT_FRACTION
+                                || mDragVelocityY >= FLING_DP_PER_SEC * mDp);
+        if (commit && !mHideArmedHaptic) {
+            BoneHaptics.tick(this);
+        }
+        mHideArmedHaptic = false;
+        mHideDragProgress = -1f;
+        if (commit) {
+            setManuallyHidden(true);
+        } else {
+            update();
+        }
+    }
+
+    private void cancelPillGestureListener() {
+        long now = SystemClock.uptimeMillis();
+        MotionEvent cancel = MotionEvent.obtain(now, now, MotionEvent.ACTION_CANCEL, 0f, 0f, 0);
+        if (mPillGestures != null) mPillGestures.onTouchEvent(cancel);
+        else if (mPillTapFallback != null) mPillTapFallback.onTouchEvent(cancel);
+        cancel.recycle();
+    }
+
+    private void cancelDockGestureListener() {
+        if (mDockGestures == null) return;
+        long now = SystemClock.uptimeMillis();
+        MotionEvent cancel = MotionEvent.obtain(now, now, MotionEvent.ACTION_CANCEL, 0f, 0f, 0);
+        mDockGestures.onTouchEvent(cancel);
+        cancel.recycle();
+    }
+
+    private void onThreeFingerRevealDrag(float dragUp) {
+        float clamped = Math.max(0f, Math.min(1f, dragUp));
+        mHideDragProgress = 1f - clamped;
+        mCollapse.set(mHideDragProgress);
+        applyDockState();
+        invalidate();
+    }
+
+    private void onThreeFingerRevealEnd(boolean commit) {
+        mHideDragProgress = -1f;
+        if (commit) {
+            setManuallyHidden(false);
+        } else {
+            update();
+        }
+    }
+
     private void cancelActiveGestures() {
         int mode = mTouchMode;
+        int pillMode = mPillSwipeMode;
         cancelTracking();
-        if (mode == TOUCH_NONE) return;
+        if (mHideDragProgress >= 0f) {
+            mHideDragProgress = -1f;
+            update();
+        }
+        if (mode == TOUCH_NONE || mode == TOUCH_HIDE_DRAG) return;
+        if (mode == TOUCH_PILL && pillMode == PILL_HIDE_DRAG) return;
         long now = SystemClock.uptimeMillis();
         MotionEvent cancel = MotionEvent.obtain(now, now, MotionEvent.ACTION_CANCEL, 0f, 0f, 0);
         if (mode == TOUCH_PILL) {
@@ -909,7 +1138,9 @@ final class BoneChromeView extends FrameLayout {
 
     private void cancelTracking() {
         mTouchMode = TOUCH_NONE;
+        mPillSwipeMode = PILL_UNDECIDED;
         mTrackingDockDown = false;
+        mHideArmedHaptic = false;
         if (mDownCopy != null) {
             mDownCopy.recycle();
             mDownCopy = null;
@@ -946,6 +1177,7 @@ final class BoneChromeView extends FrameLayout {
             mKeyboardListener = null;
         }
         if (mBand != null) mBand.cancel();
+        if (mRevealWatch != null) mRevealWatch.cancelAndDetach();
     }
 
     /**
@@ -1044,6 +1276,225 @@ final class BoneChromeView extends FrameLayout {
                 cancel();
             }
             return true;
+        }
+    }
+
+    /**
+     * Attached to {@link CompositorViewHolder} only while the bar is hidden (manually or via
+     * scroll). Watches for a 3-finger upward swipe anywhere on the page and smoothly drags the
+     * floating dock + URL pill back into view without blocking normal 1-finger or 2-finger web
+     * gestures.
+     */
+    private final class ThreeFingerRevealWatch implements TouchEventObserver {
+        private final CompositorViewHolder mPage;
+        private final int mSlop;
+        private boolean mAttached;
+        private boolean mTracking;
+        private boolean mClaimed;
+        private boolean mResolved;
+        private boolean mSendingCancel;
+        private boolean mArmedHaptic;
+        private float mStartAvgX;
+        private float mStartAvgY;
+        private float mLastAvgY;
+        private long mLastTime;
+        private float mVelocityY;
+        private float mLastDrag;
+
+        ThreeFingerRevealWatch(Context context, CompositorViewHolder page) {
+            mPage = page;
+            mSlop = ViewConfiguration.get(context).getScaledTouchSlop();
+        }
+
+        boolean isClaimed() {
+            return mClaimed;
+        }
+
+        void attach() {
+            if (mAttached) return;
+            mAttached = true;
+            mPage.addTouchEventObserver(this);
+        }
+
+        void detach() {
+            if (!mAttached) return;
+            mAttached = false;
+            reset();
+            mPage.removeTouchEventObserver(this);
+        }
+
+        void cancelAndDetach() {
+            if (mClaimed && !mResolved) {
+                mResolved = true;
+                onThreeFingerRevealEnd(false);
+            }
+            detach();
+        }
+
+        private void reset() {
+            mTracking = false;
+            mClaimed = false;
+            mResolved = false;
+            mArmedHaptic = false;
+            mVelocityY = 0f;
+            mLastDrag = 0f;
+        }
+
+        @Override
+        public boolean mayInterceptTouchSequenceInWebContents() {
+            // Required on Android 15+ (InputVizard) so multi-finger pointer events stay routed
+            // through CompositorViewHolder while the bar is hidden.
+            return true;
+        }
+
+        @Override
+        public boolean onInterceptTouchEvent(MotionEvent e) {
+            return mClaimed;
+        }
+
+        @Override
+        public boolean onTouchEvent(MotionEvent e) {
+            return mClaimed;
+        }
+
+        @Override
+        public boolean dispatchTouchEvent(MotionEvent e) {
+            if (mSendingCancel) return false;
+            int action = e.getActionMasked();
+            if (action == MotionEvent.ACTION_DOWN) {
+                reset();
+                return false;
+            }
+            if (action == MotionEvent.ACTION_POINTER_DOWN) {
+                if (mClaimed) return true;
+                if (e.getPointerCount() >= 3 && shouldWatchThreeFingerReveal()) {
+                    mTracking = true;
+                    mStartAvgX = avgX(e);
+                    mStartAvgY = avgY(e);
+                    mLastAvgY = mStartAvgY;
+                    mLastTime = e.getEventTime();
+                    mVelocityY = 0f;
+                    mLastDrag = 0f;
+                }
+                return false;
+            }
+            if (action == MotionEvent.ACTION_MOVE) {
+                if (mClaimed) {
+                    if (!mResolved && e.getPointerCount() >= 3) {
+                        updateRevealMove(e);
+                    }
+                    return true;
+                }
+                if (mTracking && e.getPointerCount() >= 3) {
+                    float curX = avgX(e);
+                    float curY = avgY(e);
+                    updateRevealVelocity(curY, e.getEventTime());
+                    float dx = curX - mStartAvgX;
+                    float dy = curY - mStartAvgY;
+                    if (Math.abs(dx) > mSlop * 2f || dy > mSlop * 2f) {
+                        mTracking = false;
+                        return false;
+                    }
+                    if (-dy > mSlop && -dy >= Math.abs(dx) * 0.9f) {
+                        mClaimed = true;
+                        mResolved = false;
+                        mArmedHaptic = false;
+                        sendCancelToPage(e);
+                        updateRevealMove(e);
+                        return true;
+                    }
+                }
+                return false;
+            }
+            if (action == MotionEvent.ACTION_POINTER_UP) {
+                if (mClaimed) {
+                    if (!mResolved && (e.getPointerCount() - 1) < 3) {
+                        resolveReveal(/* allowCommit= */ true);
+                    }
+                    return true;
+                }
+                if (mTracking && (e.getPointerCount() - 1) < 3) {
+                    mTracking = false;
+                }
+                return false;
+            }
+            if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+                if (mClaimed) {
+                    if (!mResolved) {
+                        resolveReveal(action == MotionEvent.ACTION_UP);
+                    }
+                    reset();
+                    syncRevealWatch();
+                    return true;
+                }
+                reset();
+                return false;
+            }
+            return mClaimed;
+        }
+
+        private void updateRevealVelocity(float curY, long eventTime) {
+            long dt = eventTime - mLastTime;
+            if (dt > 0) {
+                float instant = (curY - mLastAvgY) * 1000f / dt;
+                mVelocityY = mVelocityY == 0f ? instant : mVelocityY * 0.45f + instant * 0.55f;
+                mLastAvgY = curY;
+                mLastTime = eventTime;
+            }
+        }
+
+        private void updateRevealMove(MotionEvent e) {
+            float curY = avgY(e);
+            updateRevealVelocity(curY, e.getEventTime());
+            float dragUp =
+                    Math.max(0f, Math.min(1f, (mStartAvgY - curY) / (REVEAL_DRAG_DISTANCE_DP * mDp)));
+            mLastDrag = dragUp;
+            boolean armed = dragUp >= REVEAL_COMMIT_FRACTION;
+            if (armed != mArmedHaptic) {
+                mArmedHaptic = armed;
+                if (armed) BoneHaptics.armed(BoneChromeView.this);
+                else BoneHaptics.disarmed(BoneChromeView.this);
+            }
+            onThreeFingerRevealDrag(dragUp);
+        }
+
+        private void resolveReveal(boolean allowCommit) {
+            mResolved = true;
+            boolean commit =
+                    allowCommit
+                            && (mLastDrag >= REVEAL_COMMIT_FRACTION
+                                    || mVelocityY <= -FLING_DP_PER_SEC * mDp);
+            if (commit && !mArmedHaptic) {
+                BoneHaptics.tick(BoneChromeView.this);
+            }
+            mArmedHaptic = false;
+            onThreeFingerRevealEnd(commit);
+        }
+
+        private void sendCancelToPage(MotionEvent source) {
+            MotionEvent cancel = MotionEvent.obtain(source);
+            cancel.setAction(MotionEvent.ACTION_CANCEL);
+            mSendingCancel = true;
+            try {
+                mPage.dispatchTouchEvent(cancel);
+            } finally {
+                mSendingCancel = false;
+                cancel.recycle();
+            }
+        }
+
+        private float avgX(MotionEvent e) {
+            int n = e.getPointerCount();
+            float sum = 0f;
+            for (int i = 0; i < n; i++) sum += e.getX(i);
+            return sum / n;
+        }
+
+        private float avgY(MotionEvent e) {
+            int n = e.getPointerCount();
+            float sum = 0f;
+            for (int i = 0; i < n; i++) sum += e.getY(i);
+            return sum / n;
         }
     }
 }
