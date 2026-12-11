@@ -661,9 +661,22 @@ public final class BoneBrowser {
         updateNav();
     }
 
+    private boolean hasRealTabs() {
+        if (!mActivity.areTabModelsInitialized()) return false;
+        for (TabModel model : mActivity.getTabModelSelector().getModels()) {
+            for (int i = 0; i < model.getCount(); i++) {
+                Tab tab = model.getTabAt(i);
+                if (tab != null && !tab.isClosing() && !isEmptyState(tab)) return true;
+            }
+        }
+        return false;
+    }
+
     private void toggleSwitcher() {
         if (mLayouts.getActiveLayoutType() == LayoutType.BONE_SWITCHER) {
             BoneSwitcherLayout.closeToCenteredCard(mLayouts);
+        } else if (!hasRealTabs()) {
+            openSearch(/* newTab= */ true, null);
         } else {
             BoneThumbnails.capture(mActivity.getTabContentManager(), currentTab());
             mLayouts.showLayout(LayoutType.BONE_SWITCHER, /* animate= */ true);

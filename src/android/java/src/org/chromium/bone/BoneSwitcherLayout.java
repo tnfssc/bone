@@ -23,6 +23,7 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 
 import org.chromium.base.CommandLine;
+import org.chromium.base.ThreadUtils;
 import org.chromium.base.supplier.NonNullObservableSupplier;
 import org.chromium.base.supplier.ObservableSuppliers;
 import org.chromium.base.supplier.SettableNonNullObservableSupplier;
@@ -193,6 +194,7 @@ public class BoneSwitcherLayout extends Layout {
      * twice (pending close, then finishing it) opens it once.
      */
     private boolean mEmptyStateAsked;
+    private boolean mInShow;
 
     // The last visible ids handed to TabContentManager. Native rebuilds its read queue on every
     // call naming a tab it holds no thumbnail for (the live tab never has one), so an unchanged
@@ -330,6 +332,10 @@ public class BoneSwitcherLayout extends Layout {
             if (!isStartingToHide()) openCard(Math.round(mPos.t), 0);
             return true;
         }
+        if (!hasRealTabs()) {
+            openSearchWithoutSwitcher();
+            return true;
+        }
         mManager.showLayout(LayoutType.BONE_SWITCHER, animate);
         return true;
     }
@@ -366,12 +372,18 @@ public class BoneSwitcherLayout extends Layout {
                 if (switcher.isActive()) return !switcher.isStartingToHide();
                 return direction == ScrollDirection.UP
                         && switcher.barAtBottom()
+                        && switcher.hasRealTabs()
                         && upstream.isSwipeEnabled(direction, e);
             }
 
             @Override
             public boolean isSwipeEnabled(@ScrollDirection int direction, MotionEvent e) {
                 if (switcher.isActive()) return !switcher.isStartingToHide();
+                if (direction == ScrollDirection.UP
+                        && switcher.barAtBottom()
+                        && !switcher.hasRealTabs()) {
+                    return false;
+                }
                 return upstream.isSwipeEnabled(direction, e);
             }
 
@@ -425,6 +437,37 @@ public class BoneSwitcherLayout extends Layout {
         return mHost.getBrowserControlsManager().getControlsPosition() == ControlsPosition.BOTTOM;
     }
 
+    private boolean hasRealTabs() {
+        TabModelSelector selector = mTabModelSelector;
+        if (selector == null) return false;
+        for (int m = 0; m < 2; m++) {
+            TabModel model = selector.getModel(m == 1);
+            for (int i = 0; i < model.getCount(); i++) {
+                Tab tab = model.getTabAt(i);
+                if (tab != null && !tab.isClosing() && !BoneBrowser.isEmptyState(tab)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    /** Opens search directly when 0 real tabs exist without ever entering BONE_SWITCHER. */
+    private void openSearchWithoutSwitcher() {
+        TabModelSelector selector = mTabModelSelector;
+        if (selector == null || !selector.isTabStateInitialized()) return;
+        TabModel regular = selector.getModel(/* incognito= */ false);
+        for (int i = 0; i < regular.getCount(); i++) {
+            Tab tab = regular.getTabAt(i);
+            if (tab != null && !tab.isClosing() && BoneBrowser.isEmptyState(tab)) {
+                TabModelUtils.selectTabById(selector, tab.getId(), TabSelectionType.FROM_USER);
+                BoneBrowser.openSearchFrom(selector);
+                return;
+            }
+        }
+        BoneBrowser.openEmptyState(selector);
+    }
+
     // ---------------------------------------------------------------------------------------
     // Layout.
 
@@ -438,12 +481,25 @@ public class BoneSwitcherLayout extends Layout {
         mLastUpdateNs = 0;
         mNeedsSync = false;
         mEmptyStateAsked = false;
-        syncCards();
+        mInShow = true;
+        try {
+            syncCards();
+        } finally {
+            mInShow = false;
+        }
         TabModelSelector selector = mTabModelSelector;
         if (mCards.isEmpty()) {
-            // Nothing to show: straight to search, as when the last card is closed.
+            // Never call mManager.showLayout() synchronously inside show(): LayoutManagerImpl
+            // calls setContentOverlayVisibility(false) and onStartedShowing(BONE_SWITCHER) AFTER
+            // show() returns, which would clobber BROWSING's overlay visibility and detach
+            // BoneEmptyTabPage (leaving a blank white compositor surface).
             mSw.set(0);
-            openEmptyStateOnce();
+            ThreadUtils.postOnUiThread(
+                    () -> {
+                        if (isActive() && !isStartingToHide() && mCards.isEmpty()) {
+                            openEmptyStateOnce();
+                        }
+                    });
             return;
         }
         mLiveTabId = selector != null ? selector.getCurrentTabId() : Tab.INVALID_TAB_ID;
@@ -733,7 +789,7 @@ public class BoneSwitcherLayout extends Layout {
                 mCards.add(card != null ? card : new Card(tab.getId(), incognito));
             }
         }
-        if (mCards.isEmpty() && isActive() && !mClosingTab) openEmptyStateOnce();
+        if (mCards.isEmpty() && isActive() && !mClosingTab && !mInShow) openEmptyStateOnce();
         int newAnchor = indexOfTab(anchorId);
         if (newAnchor >= 0 && newAnchor != anchorIndex) {
             float delta = newAnchor - anchorIndex;
@@ -926,6 +982,7 @@ public class BoneSwitcherLayout extends Layout {
         boolean horizontal =
                 direction == ScrollDirection.LEFT || direction == ScrollDirection.RIGHT;
         if (!isActive()) {
+            if (!hasRealTabs()) return;
             // From the page: the page follows the finger into its card.
             mBarMode = MODE_SW;
             mBarFromPage = true;
@@ -1565,7 +1622,10 @@ public class BoneSwitcherLayout extends Layout {
                 mMode = MODE_TABS;
                 mP0 = mPos.x;
                 mPos.set(mPos.x);
-            } else if (dy < 0 && mSw.atRest()) {
+            } else if (dy < 0 && (mSw.atRest() || (mSw.t >= 0.5f && mSw.x >= 0.35f))) {
+                // Allow closing on the very first upward swipe once the switcher is committed to
+                // opening, without waiting ~700ms for mSw's spring tail to settle to eps == 0.001.
+                if (!mSw.atRest()) mSw.to(1f);
                 int i = cardAt(mX0);
                 if (mCaught) mPos.to(Math.round(mPos.x));
                 if (i >= 0 && i < mCards.size() && !mCards.get(i).closing) {
