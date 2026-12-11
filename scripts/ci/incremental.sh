@@ -40,10 +40,7 @@ git ls-files -z | xargs -0 rm -f
 zstd -dc -q "$archive" | "$TAR" -xf -
 rm -f "$archive"
 
-if ! git diff --quiet -- CHROMIUM_VERSION; then
-  echo "CHROMIUM_VERSION moved since run $BASE: a full build" >&2
-  exit 3
-fi
+old_chromium="$(tr -d '[:space:]' < CHROMIUM_VERSION)"
 
 # Bone's branding.py keeps .branding-pristine/ in the source archive, so
 # branding additions (or re-runs with only added lines) apply cleanly without
@@ -99,12 +96,50 @@ done < <(git status --porcelain=v1 -z --untracked-files=all --no-renames)
 echo "$restored files updated, $removed removed"
 git status --porcelain=v1 | grep . && { echo "the tree still differs from HEAD" >&2; exit 1; }
 
+if [[ -n ${BONE_CHROMIUM_OVERRIDE:-} ]]; then
+  printf '%s\n' "$BONE_CHROMIUM_OVERRIDE" > CHROMIUM_VERSION
+fi
+new_chromium="$(tr -d '[:space:]' < CHROMIUM_VERSION)"
+
+upstream_touched="$SCRATCH/upstream-touched.txt"
+upstream_branded="$SCRATCH/upstream-branded.flag"
+: > "$upstream_touched"
+echo "0" > "$upstream_branded"
+chromium_moved=0
+if [[ $old_chromium != "$new_chromium" ]]; then
+  step "Updating Chromium incrementally ($old_chromium -> $new_chromium)"
+  rc=0
+  python3 -I "$ROOT/scripts/ci/update_chromium_incremental.py" \
+    "$old_chromium" "$new_chromium" \
+    --touched-out "$upstream_touched" \
+    --branded-flag "$upstream_branded" || rc=$?
+  if ((rc != 0)); then
+    echo "incremental Chromium update exited $rc: falling back to full fetch" >&2
+    exit 3
+  fi
+  chromium_moved=1
+  if [[ $(cat "$upstream_branded") == 1 ]]; then
+    rebrand=1
+  fi
+fi
+
 step "Updating Bone's upstream patches"
 apply() { GIT_CEILING_DIRECTORIES="$ROOT" git -C chromium/src apply "$@"; }
 changed=0
 while IFS= read -r rel; do
   [[ -n $rel ]] || continue
+  target="${rel%.patch}"
   o="$old_patches/$rel" n="$ROOT/patches/$rel"
+  if grep -qxF "$target" "$upstream_touched"; then
+    # Upstream file was just replaced with pristine new version; re-apply new patch only.
+    if [[ -f $n ]]; then
+      apply --check "$n" || { echo "can't apply patch $rel to updated upstream file" >&2; exit 3; }
+      apply "$n"
+      echo "re-applied $target (updated upstream)"
+      changed=$((changed + 1))
+    fi
+    continue
+  fi
   if [[ -f $o && -f $n ]] && cmp -s "$o" "$n"; then continue; fi
   if [[ -f $o ]]; then
     apply --reverse --check "$o" || { echo "can't reverse base patch $rel" >&2; exit 3; }
@@ -114,16 +149,21 @@ while IFS= read -r rel; do
     apply --check "$n" || { echo "can't apply patch $rel" >&2; exit 3; }
     apply "$n"
   fi
-  echo "updated ${rel%.patch}"
+  echo "updated $target"
   changed=$((changed + 1))
 done < <({ (cd "$old_patches" && find . -name '*.patch'); (cd patches && find . -name '*.patch'); } |
   sed 's#^\./##' | LC_ALL=C sort -u)
 echo "$changed patches changed"
-rm -rf "$old_patches"
+rm -rf "$old_patches" "$upstream_touched" "$upstream_branded"
 
 if ((rebrand)); then
   step "Re-applying branding"
   scripts/apply_branding.sh || { echo "re-applying branding failed" >&2; exit 3; }
+fi
+
+if ((chromium_moved)); then
+  step "Checking BoneDefaults against updated Chromium"
+  python3 -I "$ROOT/scripts/check_defaults.py"
 fi
 
 step "Verifying Rust crates"

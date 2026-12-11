@@ -27,14 +27,13 @@ output() { echo "$1=$2"; [[ -z ${GITHUB_OUTPUT:-} ]] || echo "$1=$2" >> "$GITHUB
 
 BONE_TOOLCHAIN="$(. /etc/os-release && echo "$ID $VERSION_ID")"
 export BONE_TOOLCHAIN
-BONE_FULL_BUILD_INPUTS="CHROMIUM_VERSION branding scripts/branding.py scripts/apply_branding.sh scripts/apply_patches.sh scripts/sync.sh scripts/ci/fetch.sh scripts/ci/check_deps.py scripts/ci/prune_chromium_source.py"
+BONE_FULL_BUILD_INPUTS="branding scripts/branding.py scripts/apply_branding.sh scripts/apply_patches.sh scripts/sync.sh scripts/ci/check_deps.py scripts/ci/prune_chromium_source.py"
 export BONE_FULL_BUILD_INPUTS
 echo "Toolchain: $BONE_TOOLCHAIN"
 
 if [[ -n ${BONE_CHROMIUM_OVERRIDE:-} ]]; then
   printf '%s\n' "$BONE_CHROMIUM_OVERRIDE" > CHROMIUM_VERSION
-  echo "Overriding CHROMIUM_VERSION to $BONE_CHROMIUM_OVERRIDE (forcing full fetch)"
-  BONE_BASE_RUN=""
+  echo "Overriding CHROMIUM_VERSION to $BONE_CHROMIUM_OVERRIDE (trying incremental first if base available)"
 fi
 
 if [[ -n ${BONE_BASE_RUN:-} ]]; then
@@ -51,6 +50,9 @@ if [[ -n ${BONE_BASE_RUN:-} ]]; then
     output based_on "$BONE_BASE_RUN"
     step "Done (incremental)"
     exit 0
+  elif ((status != 3)); then
+    echo "Incremental update failed (exit $status); not falling back to full fetch" >&2
+    exit "$status"
   fi
   step "Can't build incrementally on run $BONE_BASE_RUN (exit $status): doing full fetch"
   rm -rf chromium depot_tools .cache .branding-pristine branding/out src/third_party/rust/vendor

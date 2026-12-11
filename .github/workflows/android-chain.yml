@@ -83,7 +83,6 @@ jobs:
 
       - name: Find trusted base build
         id: base
-        if: inputs.chromium_version == ''
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
