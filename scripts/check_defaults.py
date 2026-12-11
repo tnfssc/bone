@@ -15,6 +15,7 @@ listing what is gone.
   check_defaults.py --list   print what would be checked
 """
 
+import os
 import pathlib
 import re
 import subprocess
@@ -91,14 +92,19 @@ def wanted():
 
 
 def git_grep(*args):
-  result = subprocess.run(['git', '-C', str(SRC), 'grep', '-I', *args],
-                          capture_output=True, text=True)
+  cmd = ['git', '-C', str(SRC), 'grep']
+  env = None
+  if not (SRC / '.git').exists():
+    cmd.append('--no-index')
+    env = dict(os.environ, GIT_CEILING_DIRECTORIES=str(ROOT))
+  cmd += ['-I', *args]
+  result = subprocess.run(cmd, capture_output=True, text=True, env=env)
   if result.returncode not in (0, 1):
     sys.exit(f'git grep failed: {result.stderr.strip()}')
   return result.stdout
 
 
-NON_TEST = [':!*test*', ':!*Test*', ':!*/junit/*', ':!*/javatests/*']
+NON_TEST = [':!*test*', ':!*Test*', ':!*/junit/*', ':!*/javatests/*', ':!out/*', ':!bone/*']
 
 
 def declared_features():
