@@ -11,5 +11,6 @@
 /branding/out/
 /.branding-pristine/
 /chromium-rel/
+/.cache/
 __pycache__/
 *.pyc

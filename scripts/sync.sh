@@ -11,7 +11,8 @@ fi
 [ -f "$BONE_ROOT/depot_tools/python3_bin_reldir.txt" ] || "$BONE_ROOT/depot_tools/ensure_bootstrap"
 
 mkdir -p "$CHROMIUM_DIR"
-cat > "$CHROMIUM_DIR/.gclient" <<GCLIENT
+if [ ! -f "$CHROMIUM_DIR/.gclient" ]; then
+  cat > "$CHROMIUM_DIR/.gclient" <<GCLIENT
 solutions = [
   {
     "name": "src",
@@ -23,6 +24,7 @@ solutions = [
 ]
 target_os = ["android"]
 GCLIENT
+fi
 
 tag="refs/tags/$BONE_CHROMIUM_VERSION"
 if [ ! -d "$CHROMIUM_SRC/.git" ]; then

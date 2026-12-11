@@ -1,8 +1,16 @@
 #!/usr/bin/env bash
 # Build a Chromium target with one of the arg profiles in config/args/.
-# Usage: scripts/build.sh <profile> [target...]   e.g. scripts/build.sh dev-arm64 chrome_public_apk
+# Usage: scripts/build.sh [--gen] <profile> [target...]
+#   e.g. scripts/build.sh dev-arm64 chrome_public_apk
+#        scripts/build.sh --gen ci-arm64
 set -euo pipefail
 source "$(dirname "$0")/env.sh"
+
+gen_only=0
+if [ "${1:-}" = "--gen" ]; then
+  gen_only=1
+  shift
+fi
 
 profile="${1:?profile name, one of: $(ls "$BONE_ROOT/config/args" | sed 's/\.gn$//' | tr '\n' ' ')}"
 shift
@@ -22,5 +30,13 @@ if ! cmp -s "$args_file" "$out/args.gn"; then
   cp "$args_file" "$out/args.gn"
 fi
 gn gen "$out"
-autoninja -C "$out" "${targets[@]}"
+if [ "$gen_only" -eq 1 ]; then
+  echo "GEN_DONE $profile"
+  exit 0
+fi
+ninja_args=(-C "$out")
+if [ -n "${JOBS:-${BONE_JOBS:-}}" ]; then
+  ninja_args+=(-j "${JOBS:-$BONE_JOBS}")
+fi
+autoninja "${ninja_args[@]}" "${targets[@]}"
 echo "BUILD_DONE $profile ${targets[*]}"

@@ -1,0 +1,148 @@
+# Nightly Android ARM64 build + incremental base keeper for Bone.
+#
+# Runs daily on `main` (skipping when nothing app-relevant changed AND the
+# cached 14-day base is under 10 days old, so release tags always have a warm
+# incremental base and finish in ~25-45 min instead of a 10 h cold rebuild).
+#
+# Publishes the rolling `nightly` pre-release (--prerelease --latest=false),
+# leaving Obtainium's stable release channel untouched.
+name: Android nightly
+
+on:
+  schedule:
+    - cron: "17 2 * * *"
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Branch, tag, or commit to build (empty for main)
+        required: false
+        default: ""
+
+permissions: {}
+
+concurrency:
+  group: android-${{ inputs.ref || github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    name: Decide whether to build
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      build: ${{ steps.plan.outputs.build }}
+      trusted: ${{ steps.plan.outputs.trusted }}
+    steps:
+      - name: Checkout (SHA-256 compatible)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REF: ${{ inputs.ref || github.sha }}
+        run: |
+          git init --object-format=sha256 -q .
+          git remote add origin "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          git fetch -q --depth=1 origin "$REF"
+          git checkout -q --force FETCH_HEAD
+          git remote set-url origin "https://github.com/${GITHUB_REPOSITORY}.git"
+
+      - name: Check changes and base freshness
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN: ${{ github.run_id }}
+          EVENT: ${{ github.event_name }}
+          SHA: ${{ github.sha }}
+          BRANCH: main
+          RELEASE_WORKFLOW: release.yml
+          TRUSTED: >-
+            ${{ github.ref == 'refs/heads/main' &&
+            (inputs.ref == '' || inputs.ref == 'main' || inputs.ref == null) }}
+        run: |
+          echo "trusted=$TRUSTED" >> "$GITHUB_OUTPUT"
+          build=true
+          if [[ $EVENT == schedule ]]; then
+            # Always keep the 14-day incremental base warm: refresh if missing or >=10 days old.
+            base_out="$(GITHUB_OUTPUT= scripts/ci/find_base.sh android-nightly.yml bone-android)"
+            base_run="$(sed -n 's/^base_run=//p' <<<"$base_out" | tail -n 1)"
+            base_age="$(sed -n 's/^base_age_days=//p' <<<"$base_out" | tail -n 1)"
+            if [[ -z $base_run ]]; then
+              echo "No warm base found: building to seed incremental cache." >> "$GITHUB_STEP_SUMMARY"
+            elif [[ -n $base_age && $base_age -ge 10 ]]; then
+              echo "Warm base run $base_run is ${base_age}d old (>=10d): refreshing before 14d expiry." >> "$GITHUB_STEP_SUMMARY"
+            else
+              old="$(gh api "repos/$GH_REPO/git/ref/tags/nightly" --jq .object.sha 2>/dev/null || true)"
+              if [[ -n $old ]] && cmp="$(gh api "repos/$GH_REPO/compare/$old...$SHA" \
+                  --jq '[.status, (.files | length)] | @tsv' 2>/dev/null)"; then
+                read -r status count <<< "$cmp"
+                changed="$(gh api "repos/$GH_REPO/compare/$old...$SHA" --jq '.files[].filename' |
+                  grep -E '^(src/|patches/|branding/|config/|scripts/|CHROMIUM_VERSION$|\.github/workflows/android)' || true)"
+                if [[ ($status == identical || $status == ahead) && $count -lt 300 && -z $changed ]]; then
+                  echo "No app changes since nightly (${old:0:7}) and base $base_run is fresh (${base_age:-0}d): skipping." >> "$GITHUB_STEP_SUMMARY"
+                  build=false
+                fi
+              fi
+            fi
+          fi
+          echo "build=$build" >> "$GITHUB_OUTPUT"
+
+  build:
+    name: Build ARM64 APK
+    needs: plan
+    if: needs.plan.outputs.build == 'true'
+    uses: ./.github/workflows/android-chain.yml
+    secrets: inherit
+    permissions:
+      contents: read
+      actions: write
+    with:
+      ref: ${{ inputs.ref || github.sha }}
+      keep_base: ${{ needs.plan.outputs.trusted == 'true' }}
+
+  release:
+    name: Update nightly pre-release
+    needs: [plan, build]
+    if: ${{ !cancelled() && needs.build.result == 'success' && needs.plan.outputs.trusted == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    concurrency:
+      group: android-nightly-release
+      cancel-in-progress: false
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      SHA: ${{ needs.build.outputs.sha }}
+      CHROMIUM: ${{ needs.build.outputs.chromium }}
+      SHA256: ${{ needs.build.outputs.sha256 }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    steps:
+      - name: Download APK
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: bone-arm64-v8a.apk
+          path: dist
+
+      - name: Download checksums
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: bone-android-meta
+          path: dist
+
+      - name: Publish nightly pre-release
+        run: |
+          cd dist
+          cat > notes.md <<EOF
+          Bone nightly Android ARM64 build from \`main\` at \`${SHA:0:12}\` (Chromium \`$CHROMIUM\`) by [this run]($RUN_URL).
+
+          - **APK:** \`bone-arm64-v8a.apk\` (Android 15+, ARM64)
+          - **SHA-256:** \`$SHA256\`
+          EOF
+          gh release delete nightly --cleanup-tag --yes || true
+          gh release create nightly bone-arm64-v8a.apk SHA256SUMS.txt \
+            --target "$SHA" --prerelease --latest=false \
+            --title "Bone nightly ($(date -u +%Y-%m-%d), ${SHA:0:7})" \
+            --notes-file notes.md

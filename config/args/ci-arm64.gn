@@ -1,0 +1,32 @@
+# CI release build for arm64 phones (Android 15+) on GitHub Actions free
+# ubuntu-24.04 runners (4 cores, 16 GB RAM, 6 h job limit).
+#
+# Matches rel-arm64.gn (release optimization, no DCHECKs, R8-shrunk Java,
+# stable channel, org.bone.browser) except is_official_build = false: ThinLTO
+# and PGO exceed 16 GB RAM and a single build slice on free runners.
+target_os = "android"
+target_cpu = "arm64"
+default_min_sdk_version = 35
+android_ndk_api_level = 29
+is_debug = false
+is_official_build = false
+dcheck_always_on = false
+is_java_debug = false
+# enable_android_secondary_abi must be true when android_channel="stable" and
+# is_java_debug=false so gn gen resolves //chrome/android:validate_expectations;
+# chrome_public_apk itself builds and ships 64-bit arm64 only.
+enable_android_secondary_abi = true
+symbol_level = 0
+blink_symbol_level = 0
+v8_symbol_level = 0
+# Skip host Blink rebuild for V8 context snapshots (~28k extra steps).
+include_both_v8_snapshots = false
+use_v8_context_snapshot = false
+android_channel = "stable"
+android_static_analysis = "off"
+treat_warnings_as_errors = false
+# Unbranded builds otherwise load Google's test experiment config.
+disable_fieldtrial_testing_config = true
+proprietary_codecs = true
+ffmpeg_branding = "Chrome"
+chrome_public_manifest_package = "org.bone.browser"

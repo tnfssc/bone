@@ -1,0 +1,130 @@
+#!/usr/bin/env bash
+# CI: turns an earlier run's source archive into this commit's tree, touching
+# only changed files so siso rebuilds only the diff on top of the base out/.
+#
+#   GH_TOKEN=... GH_REPO=owner/repo BONE_TOOLCHAIN=<id> \
+#     BONE_FULL_BUILD_INPUTS="<space-separated repo paths>" \
+#     scripts/ci/incremental.sh <base run id> <artifact prefix> <scratch dir>
+#
+# Exits 0 on success; exits 3 when a full fetch is required (new Chromium,
+# changed fetch inputs/toolchain, expired archive, or patch conflict).
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+BASE="${1:?usage: $0 <base run id> <artifact prefix> <scratch dir>}"
+PREFIX="${2:?usage: $0 <base run id> <artifact prefix> <scratch dir>}"
+SCRATCH="${3:?usage: $0 <base run id> <artifact prefix> <scratch dir>}"
+: "${BONE_TOOLCHAIN:?set BONE_TOOLCHAIN}" "${BONE_FULL_BUILD_INPUTS:?set BONE_FULL_BUILD_INPUTS}"
+cd "$ROOT"
+mkdir -p "$SCRATCH"
+
+step() { echo "==> $* ($(date -u +%H:%M:%S))"; }
+TAR="$(command -v gtar || command -v tar)"
+"$TAR" --version | grep -q 'GNU tar' || { echo "needs GNU tar" >&2; exit 1; }
+
+archive="$SCRATCH/base-source.tar.zst"
+if [[ -n ${BONE_BASE_ARCHIVE:-} ]]; then
+  cp "$BONE_BASE_ARCHIVE" "$archive"
+else
+  : "${GH_REPO:?set GH_REPO}"
+  step "Downloading the source of run $BASE"
+  id="$(gh api "repos/$GH_REPO/actions/runs/$BASE/artifacts?per_page=100" \
+    --jq ".artifacts[] | select(.name == \"$PREFIX-source.tar.zst\" and (.expired | not)) | .id")"
+  [[ -n $id ]] || { echo "run $BASE has no source archive any more" >&2; exit 3; }
+  gh api "repos/$GH_REPO/actions/artifacts/$id/zip" > "$archive"
+fi
+ls -lh "$archive"
+
+step "Unpacking base source"
+git ls-files -z | xargs -0 rm -f
+zstd -dc -q "$archive" | "$TAR" -xf -
+rm -f "$archive"
+
+if ! git diff --quiet -- CHROMIUM_VERSION; then
+  echo "CHROMIUM_VERSION moved since run $BASE: a full build" >&2
+  exit 3
+fi
+
+# Bone's branding.py keeps .branding-pristine/ in the source archive, so
+# branding additions (or re-runs with only added lines) apply cleanly without
+# needing chromium/src/.git.
+branding_only_grew() {
+  local entry code path deleted
+  while IFS= read -r entry; do
+    code="${entry:0:2}" path="${entry:3}"
+    case "$path" in
+      branding/*) [[ $code == ' D' ]] || { echo "$entry"; return 1; } ;;
+      scripts/branding.py | scripts/apply_branding.sh)
+        deleted="$(git diff -R --numstat -- "$path" | awk '{ print $2 }')"
+        [[ $code == ' M' && $deleted == 0 ]] || { echo "$entry"; return 1; } ;;
+      *) echo "$entry"; return 1 ;;
+    esac
+  done <<<"$1"
+}
+
+# shellcheck disable=SC2086
+changed_inputs="$(git status --porcelain=v1 --untracked-files=all --no-renames -- $BONE_FULL_BUILD_INPUTS)"
+rebrand=0
+if [[ -n $changed_inputs ]]; then
+  if not_grown="$(branding_only_grew "$changed_inputs")"; then
+    echo "only additions to branding since run $BASE: re-applying it"
+    echo "$changed_inputs"
+    rebrand=1
+  else
+    echo "inputs of the fetch changed since run $BASE: a full build" >&2
+    echo "$changed_inputs" >&2
+    echo "not an addition to branding: $not_grown" >&2
+    exit 3
+  fi
+fi
+
+if [[ $BONE_TOOLCHAIN != any && "$(cat .cache/ci-toolchain 2>/dev/null)" != "$BONE_TOOLCHAIN" ]]; then
+  echo "run $BASE built with '$(cat .cache/ci-toolchain 2>/dev/null)', not '$BONE_TOOLCHAIN': a full build" >&2
+  exit 3
+fi
+
+old_patches="$SCRATCH/base-patches"
+rm -rf "$old_patches"
+cp -R patches "$old_patches"
+
+step "Bringing in this commit's changes"
+restored=0 removed=0
+while IFS= read -r -d '' entry; do
+  code="${entry:0:2}" path="${entry:3}"
+  case "$code" in
+    '??') rm -rf -- "$path"; echo "removed $path"; removed=$((removed + 1)) ;;
+    *) git checkout -q -- "$path"; echo "updated $path"; restored=$((restored + 1)) ;;
+  esac
+done < <(git status --porcelain=v1 -z --untracked-files=all --no-renames)
+echo "$restored files updated, $removed removed"
+git status --porcelain=v1 | grep . && { echo "the tree still differs from HEAD" >&2; exit 1; }
+
+step "Updating Bone's upstream patches"
+apply() { GIT_CEILING_DIRECTORIES="$ROOT" git -C chromium/src apply "$@"; }
+changed=0
+while IFS= read -r rel; do
+  [[ -n $rel ]] || continue
+  o="$old_patches/$rel" n="$ROOT/patches/$rel"
+  if [[ -f $o && -f $n ]] && cmp -s "$o" "$n"; then continue; fi
+  if [[ -f $o ]]; then
+    apply --reverse --check "$o" || { echo "can't reverse base patch $rel" >&2; exit 3; }
+    apply --reverse "$o"
+  fi
+  if [[ -f $n ]]; then
+    apply --check "$n" || { echo "can't apply patch $rel" >&2; exit 3; }
+    apply "$n"
+  fi
+  echo "updated ${rel%.patch}"
+  changed=$((changed + 1))
+done < <({ (cd "$old_patches" && find . -name '*.patch'); (cd patches && find . -name '*.patch'); } |
+  sed 's#^\./##' | LC_ALL=C sort -u)
+echo "$changed patches changed"
+rm -rf "$old_patches"
+
+if ((rebrand)); then
+  step "Re-applying branding"
+  scripts/apply_branding.sh || { echo "re-applying branding failed" >&2; exit 3; }
+fi
+
+step "Verifying Rust crates"
+python3 "$ROOT/scripts/fetch_rust_crates.py"

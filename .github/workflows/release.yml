@@ -1,0 +1,98 @@
+# Release build for Bone (Android 15+, ARM64), Obtainium-compatible.
+#
+# Fires automatically whenever a SemVer tag vX.Y.Z is pushed — either via
+# `git tag v0.2.0 && git push origin v0.2.0` OR by creating a release/tag in
+# GitHub's Releases UI — or manually via workflow_dispatch.
+#
+# Reuses the newest trusted incremental base from android-nightly.yml or an
+# earlier release.yml run (~25-45 min incremental; ~8-10 h if cold).
+name: Release
+
+on:
+  push:
+    tags:
+      - "v[0-9]+.[0-9]+.[0-9]+"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: SemVer tag to build and attach (e.g. v0.2.0)
+        required: true
+        type: string
+
+permissions: {}
+
+concurrency:
+  group: release-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  validate:
+    name: Validate release tag
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      tag: ${{ steps.check.outputs.tag }}
+    steps:
+      - name: Check tag format
+        id: check
+        env:
+          TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          if [[ ! $TAG =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Release tag '$TAG' must match vX.Y.Z for Obtainium compatibility."
+            exit 1
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+
+  build:
+    name: Build ARM64 APK
+    needs: validate
+    uses: ./.github/workflows/android-chain.yml
+    secrets: inherit
+    permissions:
+      contents: read
+      actions: write
+    with:
+      ref: ${{ needs.validate.outputs.tag }}
+      keep_base: true
+
+  publish:
+    name: Publish GitHub Release
+    needs: [validate, build]
+    if: ${{ !cancelled() && needs.build.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ needs.validate.outputs.tag }}
+      CHROMIUM: ${{ needs.build.outputs.chromium }}
+      SHA256: ${{ needs.build.outputs.sha256 }}
+    steps:
+      - name: Download APK
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: bone-arm64-v8a.apk
+          path: dist
+
+      - name: Download checksums
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: bone-android-meta
+          path: dist
+
+      - name: Attach assets or create release
+        run: |
+          cd dist
+          ls -lh bone-arm64-v8a.apk SHA256SUMS.txt
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release $TAG already exists: uploading APK + SHA256SUMS.txt (--clobber)"
+            gh release upload "$TAG" bone-arm64-v8a.apk SHA256SUMS.txt --clobber
+          else
+            echo "Creating Obtainium-compatible release $TAG"
+            gh release create "$TAG" bone-arm64-v8a.apk SHA256SUMS.txt \
+              --title "Bone $TAG (Chromium $CHROMIUM)" \
+              --generate-notes
+          fi

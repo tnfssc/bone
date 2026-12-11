@@ -1,0 +1,285 @@
+# Reusable Android ARM64 build chain: fetches pinned Chromium + applies Bone's
+# patches & branding, then chains up to 8 ~5 h build slices on free ubuntu-24.04
+# runners, reusing the newest trusted incremental base when available.
+name: Android build chain
+
+on:
+  workflow_call:
+    inputs:
+      ref:
+        description: Branch, tag, or commit to build
+        required: true
+        type: string
+      keep_base:
+        description: Keep source and out/ci-arm64 for 14 days as an incremental base (trusted main/tag runs only)
+        required: false
+        default: false
+        type: boolean
+    outputs:
+      sha:
+        description: Bone commit SHA built
+        value: ${{ jobs.fetch.outputs.sha }}
+      chromium:
+        description: Pinned Chromium version
+        value: ${{ jobs.fetch.outputs.chromium }}
+      apk_name:
+        description: Packaged APK artifact name
+        value: ${{ jobs.check.outputs.apk_name }}
+      sha256:
+        description: Packaged APK SHA-256 digest
+        value: ${{ jobs.check.outputs.sha256 }}
+
+permissions: {}
+
+jobs:
+  fetch:
+    name: Fetch Chromium and apply Bone
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      sha: ${{ steps.ref.outputs.sha }}
+      chromium: ${{ steps.ref.outputs.chromium }}
+      based_on: ${{ steps.fetch.outputs.based_on }}
+    steps:
+      - name: Checkout (SHA-256 compatible)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REF: ${{ inputs.ref }}
+        run: |
+          git init --object-format=sha256 -q .
+          git remote add origin "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          git fetch -q --depth=1 origin "$REF"
+          git checkout -q --force FETCH_HEAD
+          git remote set-url origin "https://github.com/${GITHUB_REPOSITORY}.git"
+
+      - name: Resolve commit and Chromium version
+        id: ref
+        run: |
+          sha=$(git rev-parse HEAD)
+          chromium=$(tr -d '[:space:]' < CHROMIUM_VERSION)
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          echo "chromium=$chromium" >> "$GITHUB_OUTPUT"
+          echo "Building Bone \`${sha:0:12}\` on Chromium \`$chromium\`" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Prepare the runner
+        run: scripts/ci/runner_setup.sh
+
+      - name: Find trusted base build
+        id: base
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN: ${{ github.run_id }}
+          BRANCH: main
+          RELEASE_WORKFLOW: release.yml
+        run: scripts/ci/find_base.sh android-nightly.yml bone-android
+
+      - name: Fetch Chromium, apply patches & branding, gn gen
+        id: fetch
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          BONE_BASE_RUN: ${{ steps.base.outputs.base_run }}
+        run: |
+          scripts/ci/fetch.sh
+          based_on=$(sed -n 's/^based_on=//p' "$GITHUB_OUTPUT" | tail -n 1)
+          if [[ -n $based_on ]]; then
+            echo "Incremental: built on run $based_on's tree and out/ci-arm64" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "Full build: fresh Android Chromium checkout" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Pack source archive
+        run: |
+          scripts/ci/archive.sh pack-source "$BONE_SCRATCH/bone-android-source.tar.zst"
+          df -h / /mnt 2>/dev/null || df -h /
+
+      - name: Upload source archive
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: ${{ env.BONE_SCRATCH }}/bone-android-source.tar.zst
+          archive: false
+          overwrite: true
+          retention-days: ${{ inputs.keep_base && 14 || 3 }}
+          if-no-files-found: error
+
+  build-01:
+    needs: [fetch]
+    uses: ./.github/workflows/android-build.yml
+    secrets: inherit
+    permissions:
+      contents: read
+      actions: read
+    with:
+      slice: 1
+      sha: ${{ needs.fetch.outputs.sha }}
+      base_run: ${{ needs.fetch.outputs.based_on }}
+      keep_base: ${{ inputs.keep_base }}
+
+  build-02:
+    needs: [fetch, build-01]
+    if: needs.build-01.outputs.status == 'running'
+    uses: ./.github/workflows/android-build.yml
+    secrets: inherit
+    permissions:
+      contents: read
+      actions: read
+    with:
+      slice: 2
+      sha: ${{ needs.fetch.outputs.sha }}
+      keep_base: ${{ inputs.keep_base }}
+
+  build-03:
+    needs: [fetch, build-02]
+    if: needs.build-02.outputs.status == 'running'
+    uses: ./.github/workflows/android-build.yml
+    secrets: inherit
+    permissions:
+      contents: read
+      actions: read
+    with:
+      slice: 3
+      sha: ${{ needs.fetch.outputs.sha }}
+      keep_base: ${{ inputs.keep_base }}
+
+  build-04:
+    needs: [fetch, build-03]
+    if: needs.build-03.outputs.status == 'running'
+    uses: ./.github/workflows/android-build.yml
+    secrets: inherit
+    permissions:
+      contents: read
+      actions: read
+    with:
+      slice: 4
+      sha: ${{ needs.fetch.outputs.sha }}
+      keep_base: ${{ inputs.keep_base }}
+
+  build-05:
+    needs: [fetch, build-04]
+    if: needs.build-04.outputs.status == 'running'
+    uses: ./.github/workflows/android-build.yml
+    secrets: inherit
+    permissions:
+      contents: read
+      actions: read
+    with:
+      slice: 5
+      sha: ${{ needs.fetch.outputs.sha }}
+      keep_base: ${{ inputs.keep_base }}
+
+  build-06:
+    needs: [fetch, build-05]
+    if: needs.build-05.outputs.status == 'running'
+    uses: ./.github/workflows/android-build.yml
+    secrets: inherit
+    permissions:
+      contents: read
+      actions: read
+    with:
+      slice: 6
+      sha: ${{ needs.fetch.outputs.sha }}
+      keep_base: ${{ inputs.keep_base }}
+
+  build-07:
+    needs: [fetch, build-06]
+    if: needs.build-06.outputs.status == 'running'
+    uses: ./.github/workflows/android-build.yml
+    secrets: inherit
+    permissions:
+      contents: read
+      actions: read
+    with:
+      slice: 7
+      sha: ${{ needs.fetch.outputs.sha }}
+      keep_base: ${{ inputs.keep_base }}
+
+  build-08:
+    needs: [fetch, build-07]
+    if: needs.build-07.outputs.status == 'running'
+    uses: ./.github/workflows/android-build.yml
+    secrets: inherit
+    permissions:
+      contents: read
+      actions: read
+    with:
+      slice: 8
+      sha: ${{ needs.fetch.outputs.sha }}
+      keep_base: ${{ inputs.keep_base }}
+
+  check:
+    name: Build finished
+    needs: [fetch, build-01, build-02, build-03, build-04, build-05, build-06, build-07, build-08]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    outputs:
+      apk_name: ${{ steps.check.outputs.apk_name }}
+      sha256: ${{ steps.check.outputs.sha256 }}
+    steps:
+      - name: Check
+        id: check
+        env:
+          FAILED: ${{ contains(needs.*.result, 'failure') || needs.fetch.result != 'success' }}
+          FINISHED: ${{ contains(needs.*.outputs.status, 'finished') }}
+          APK_NAME: ${{ join(needs.*.outputs.apk_name, '') }}
+          SHA256: ${{ join(needs.*.outputs.sha256, '') }}
+        run: |
+          if [[ $FAILED == true ]]; then
+            echo "a slice failed; re-run failed jobs to continue" >&2
+            exit 1
+          fi
+          if [[ $FINISHED != true ]]; then
+            echo "not finished after 8 slices; add more slices to android-chain.yml" >&2
+            exit 1
+          fi
+          echo "apk_name=$APK_NAME" >> "$GITHUB_OUTPUT"
+          echo "sha256=$SHA256" >> "$GITHUB_OUTPUT"
+
+  cleanup:
+    name: Prune intermediate build archives
+    needs: [fetch, check]
+    if: ${{ !cancelled() && needs.check.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RUN: ${{ github.run_id }}
+      KEEP_BASE: ${{ inputs.keep_base }}
+      BRANCH: main
+      RELEASE_WORKFLOW: release.yml
+    steps:
+      - name: Checkout (SHA-256 compatible)
+        env:
+          REF: ${{ needs.fetch.outputs.sha }}
+        run: |
+          git init --object-format=sha256 -q .
+          git remote add origin "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          git fetch -q --depth=1 origin "$REF"
+          git checkout -q --force FETCH_HEAD
+          git remote set-url origin "https://github.com/${GITHUB_REPOSITORY}.git"
+
+      - name: Delete superseded archives
+        run: |
+          delete_own() {
+            gh api --paginate "repos/$GH_REPO/actions/runs/$RUN/artifacts" \
+              --jq ".artifacts[] | select(.name | test(\"$1\")) | \"\(.id) \(.name)\"" |
+              while read -r id name; do
+                echo "deleting $name"
+                gh api -X DELETE "repos/$GH_REPO/actions/artifacts/$id"
+              done
+          }
+          if [[ $KEEP_BASE != true ]]; then
+            delete_own '^bone-android-(source\\.|out-)'
+            exit 0
+          fi
+          delete_own '^bone-android-out-[0-9]+\\.'
+          scripts/ci/prune_bases.sh android-nightly.yml bone-android

@@ -35,8 +35,12 @@ See [docs/REBASE.md](docs/REBASE.md) and [docs/BRANDING.md](docs/BRANDING.md) fo
 
 ## Publishing an Obtainium-Compatible Release
 
+**Automatic via GitHub Actions (recommended):** push a SemVer tag (`git tag v0.2.0 && git push origin v0.2.0`) or create a release on GitHub—`.github/workflows/release.yml` automatically builds `bone-arm64-v8a.apk` on free runners (reusing the warm incremental base from `android-nightly.yml`) and attaches `bone-arm64-v8a.apk` + `SHA256SUMS.txt`.
+
+**Manual local release:**
+
 ```sh
-scripts/release.sh v0.1.0 out/bone-rel-arm64.apk
+scripts/release.sh v0.2.0 out/bone-rel-arm64.apk
 ```
 
 Every release uses a clean SemVer tag (`vX.Y.Z`), stays non-prerelease, and attaches `bone-arm64-v8a.apk` plus `SHA256SUMS.txt`.
