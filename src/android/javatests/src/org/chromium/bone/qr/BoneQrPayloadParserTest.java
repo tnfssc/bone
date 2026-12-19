@@ -2,7 +2,7 @@
 // Use of this source code is governed by the MIT license that can be found in
 // the LICENSE file.
 
-package org.chromium.bone.data;
+package org.chromium.bone.qr;
 
 import static org.chromium.bone.TestRunner.assertEquals;
 import static org.chromium.bone.TestRunner.assertFalse;

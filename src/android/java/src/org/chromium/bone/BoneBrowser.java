@@ -6,13 +6,27 @@ package org.chromium.bone;
 
 import android.app.Activity;
 import android.graphics.Color;
+import android.text.Editable;
+import android.text.TextWatcher;
 import android.view.View;
 import android.widget.TextView;
 
 import org.chromium.base.Callback;
-import org.chromium.bone.data.BoneSiteControls;
+import org.chromium.bone.qr.BoneQrScanner;
+import org.chromium.bone.qr.BoneQrSheet;
+import org.chromium.bone.shell.BoneChromeView;
+import org.chromium.bone.shell.BoneControlCenter;
+import org.chromium.bone.shell.BoneDockView;
+import org.chromium.bone.shell.BoneSearchController;
+import org.chromium.bone.shell.BoneSiteControls;
 import org.chromium.bone.shell.ShellStateReducer;
+import org.chromium.bone.switcher.BonePinStore;
+import org.chromium.bone.switcher.DeckGeometry;
+import org.chromium.bone.ui.BoneAccent;
 import org.chromium.bone.ui.BoneFormatters;
+import org.chromium.bone.ui.BoneHaptics;
+import org.chromium.bone.ui.BoneIconDrawable.Glyph;
+import org.chromium.bone.ui.BoneMenu;
 import org.chromium.bone.ui.BoneTheme;
 import org.chromium.build.annotations.NullMarked;
 import org.chromium.build.annotations.Nullable;
@@ -62,18 +76,14 @@ import java.util.List;
 import java.util.WeakHashMap;
 
 /**
- * Wires Bone's v2 bottom chrome ({@link BoneChromeView} / {@link BoneDockView}), 120Hz search
- * controller ({@link BoneSearchController}), proactive thumbnail cache ({@link BoneThumbnails}),
- * and empty-state lifecycle to one {@link ChromeActivity}.
- *
- * <p>Attached once from {@code ChromeActivity.initializeCompositorContent()}. Tablets never
- * register a {@code ToolbarPhone} in {@link BoneBar}, so {@link #attach} returns early there.
+ * Activity shell coordinator wiring Bone's floating chrome ({@link BoneChromeView}), 120Hz search
+ * ({@link BoneSearchController}), Control Center, QR flow, and empty-state lifecycle to one
+ * {@link ChromeActivity}.
  */
 @NullMarked
-public final class BoneBrowser {
+public final class BoneBrowser implements BoneChromeView.Host {
     private static final String EMPTY_STATE_URL = "chrome-native://newtab/";
     private static final long SETTLED_CAPTURE_DELAY_MS = 350;
-
     private static final WeakHashMap<Activity, BoneBrowser> sBrowsers = new WeakHashMap<>();
 
     private final ChromeActivity mActivity;
@@ -83,6 +93,7 @@ public final class BoneBrowser {
     private final RootUiCoordinator mRoot;
     private final List<Runnable> mOnDestroy = new ArrayList<>();
 
+    private @Nullable TextView mUrlText;
     private @Nullable BoneChromeView mChromeView;
     private @Nullable BoneSearchController mSearch;
     private @Nullable BoneQrSheet mQrSheet;
@@ -90,19 +101,12 @@ public final class BoneBrowser {
     private @Nullable BoneMenu mActiveMenu;
     private @Nullable GestureListenerManager mScrollManager;
     private boolean mSwitcherStatusDark;
-    private int mLastPreviewTabId = Tab.INVALID_TAB_ID;
-    private int mLastSlideIncomingId = Tab.INVALID_TAB_ID;
+    private int mLastPreviewTabId = Tab.INVALID_TAB_ID, mLastSlideIncomingId = Tab.INVALID_TAB_ID;
     private BoneDockView.@Nullable TabPreview mLastSlidePreview;
+
     private final Runnable mPinsListener = this::onPinsChanged;
     private final Runnable mAccentListener = this::onAccentChanged;
-
-    private void onAccentChanged() {
-        mToolbar.post(
-                () -> {
-                    if (mActivity.isActivityFinishingOrDestroyed()) return;
-                    if (mChromeView != null) mChromeView.refreshAccent();
-                });
-    }
+    private final Runnable mSettledCapture = this::runSettledCapture;
 
     private void onPinsChanged() {
         mToolbar.post(
@@ -113,52 +117,21 @@ public final class BoneBrowser {
                 });
     }
 
-    private final GestureStateListener mScrollListener =
-            new GestureStateListener() {
-                @Override
-                public void onScrollStarted(
-                        int scrollOffsetY, int scrollExtentY, boolean isDirectionUp) {
-                    if (mChromeView == null) return;
-                    if (!isDirectionUp && scrollOffsetY > 0) {
-                        mChromeView.setScrollCollapsed(true);
-                    } else if (isDirectionUp) {
-                        mChromeView.setScrollCollapsed(false);
+    private void onAccentChanged() {
+        mToolbar.post(
+                () -> {
+                    if (!mActivity.isActivityFinishingOrDestroyed() && mChromeView != null) {
+                        mChromeView.refreshAccent();
                     }
-                }
-
-                @Override
-                public void onVerticalScrollDirectionChanged(
-                        boolean directionUp, float currentScrollRatio) {
-                    if (mChromeView == null) return;
-                    mChromeView.setScrollCollapsed(!directionUp && currentScrollRatio > 0.01f);
-                }
-
-                @Override
-                public void onScrollEnded(int scrollOffsetY, int scrollExtentY) {
-                    if (mChromeView != null && scrollOffsetY <= 24) {
-                        mChromeView.setScrollCollapsed(false);
-                    }
-                }
-
-                @Override
-                public void onFlingEndGesture(int scrollOffsetY, int scrollExtentY) {
-                    if (mChromeView != null && scrollOffsetY <= 24) {
-                        mChromeView.setScrollCollapsed(false);
-                    }
-                }
-
-                @Override
-                public void onDestroyed() {
-                    mScrollManager = null;
-                }
-            };
-
-    private final Runnable mSettledCapture = this::runSettledCapture;
+                });
+    }
 
     private void runSettledCapture() {
-        if (mActivity.isActivityFinishingOrDestroyed()) return;
-        if (mSearch != null && mSearch.isOpen()) return;
-        if (mLayouts.getActiveLayoutType() != LayoutType.BROWSING) return;
+        if (mActivity.isActivityFinishingOrDestroyed()
+                || (mSearch != null && mSearch.isOpen())
+                || mLayouts.getActiveLayoutType() != LayoutType.BROWSING) {
+            return;
+        }
         Tab tab = currentTab();
         BoneThumbnails.capture(mActivity.getTabContentManager(), tab);
         if (mActivity.areTabModelsInitialized()) {
@@ -167,11 +140,38 @@ public final class BoneBrowser {
         }
     }
 
+    private final GestureStateListener mScrollListener =
+            new GestureStateListener() {
+                @Override
+                public void onScrollStarted(int y, int extentY, boolean up) {
+                    if (mChromeView == null) return;
+                    if (!up && y > 0) mChromeView.setScrollCollapsed(true);
+                    else if (up) mChromeView.setScrollCollapsed(false);
+                }
+
+                @Override
+                public void onVerticalScrollDirectionChanged(boolean up, float ratio) {
+                    if (mChromeView != null) mChromeView.setScrollCollapsed(!up && ratio > 0.01f);
+                }
+
+                @Override
+                public void onScrollEnded(int y, int extentY) {
+                    if (mChromeView != null && y <= 24) mChromeView.setScrollCollapsed(false);
+                }
+
+                @Override
+                public void onFlingEndGesture(int y, int extentY) {
+                    if (mChromeView != null && y <= 24) mChromeView.setScrollCollapsed(false);
+                }
+
+                @Override
+                public void onDestroyed() {
+                    mScrollManager = null;
+                }
+            };
+
     private BoneBrowser(
-            ChromeActivity activity,
-            LayoutManagerImpl layouts,
-            View toolbar,
-            RootUiCoordinator root) {
+            ChromeActivity activity, LayoutManagerImpl layouts, View toolbar, RootUiCoordinator root) {
         mActivity = activity;
         mLayouts = layouts;
         mToolbar = toolbar;
@@ -196,37 +196,31 @@ public final class BoneBrowser {
     }
 
     private void init(View controls, View urlBar, @Nullable SwipeHandler swipeHandler) {
+        mUrlText = urlBar instanceof TextView tv ? tv : null;
         mActivity
                 .getLifecycleDispatcher()
                 .register(
-                        new DestroyObserver() {
-                            @Override
-                            public void onDestroy() {
-                                mToolbar.removeCallbacks(mSettledCapture);
-                                detachScrollListener();
-                                if (mQrSheet != null) {
-                                    mQrSheet.dismiss();
-                                    mQrSheet = null;
-                                }
-                                if (mControlCenter != null) {
-                                    mControlCenter.dismiss();
-                                    mControlCenter = null;
-                                }
-                                BonePinStore.removeListener(mPinsListener);
-                                BoneAccent.removeListener(mAccentListener);
-                                dismissActiveMenu();
-                                BoneBar.setColorListener(mToolbar, null);
-                                BoneBar.unregisterToolbar(mToolbar);
-                                BoneSwitcherLayout.setProgressListener(mLayouts, null);
-                                if (mSearch != null) mSearch.destroy();
-                                for (Runnable undo : mOnDestroy) undo.run();
-                                mOnDestroy.clear();
-                                sBrowsers.remove(mActivity);
-                            }
-                        });
+                        (DestroyObserver)
+                                () -> {
+                                    mToolbar.removeCallbacks(mSettledCapture);
+                                    detachScrollListener();
+                                    if (mQrSheet != null) {
+                                        mQrSheet.dismiss();
+                                        mQrSheet = null;
+                                    }
+                                    dismissControlCenter();
+                                    BonePinStore.removeListener(mPinsListener);
+                                    BoneAccent.removeListener(mAccentListener);
+                                    dismissActiveMenu();
+                                    BoneBar.setColorListener(mToolbar, null);
+                                    BoneBar.unregisterToolbar(mToolbar);
+                                    BoneSwitcherLayout.setProgressListener(mLayouts, null);
+                                    if (mSearch != null) mSearch.destroy();
+                                    for (Runnable undo : mOnDestroy) undo.run();
+                                    mOnDestroy.clear();
+                                    sBrowsers.remove(mActivity);
+                                });
 
-        // Hide upstream's toolbar hairline and stock progress bar permanently on Bone phones
-        // (BoneDockView renders its own integrated loading line inside the floating pill).
         View hairline = controls.findViewById(R.id.toolbar_hairline);
         if (hairline != null) hairline.setVisibility(View.GONE);
         View stockProgress = mActivity.findViewById(R.id.toolbar_progress_bar);
@@ -234,121 +228,15 @@ public final class BoneBrowser {
             stockProgress.setAlpha(0f);
             stockProgress.setScaleY(0f);
             stockProgress.setVisibility(View.GONE);
-            if (stockProgress.getParent() instanceof View progressParent) {
-                progressParent.setAlpha(0f);
-                progressParent.setScaleY(0f);
+            if (stockProgress.getParent() instanceof View pp) {
+                pp.setAlpha(0f);
+                pp.setScaleY(0f);
             }
         }
 
-        TextView urlText = urlBar instanceof TextView tv ? tv : null;
         mChromeView =
                 BoneChromeView.attach(
-                        new BoneChromeView.Host() {
-                            @Override
-                            public String label() {
-                                Tab tab = displayTab();
-                                if (tab == null) return "";
-                                String direct = labelForTab(tab);
-                                if (!direct.isEmpty() || isEmptyState(tab)) {
-                                    return direct;
-                                }
-                                if (tab == mTabProvider.get()
-                                        && mLayouts.getActiveLayoutType() == LayoutType.BROWSING
-                                        && urlText != null) {
-                                    return urlText.getText().toString();
-                                }
-                                return "";
-                            }
-
-                            @Override
-                            public boolean hasPage() {
-                                return displayTab() != null;
-                            }
-
-                            @Override
-                            public int security() {
-                                return pillSecurity(displayTab());
-                            }
-
-                            @Override
-                            public boolean isAdShieldActive() {
-                                return BoneSiteControls.isAdShieldActive(displayTab());
-                            }
-
-                            @Override
-                            public boolean isCurrentTabPinned() {
-                                return BonePinStore.isTabPinned(displayTab());
-                            }
-
-                            @Override
-                            public BoneDockView.@Nullable TabPreview adjacentTab(int indexDelta) {
-                                if (!mActivity.areTabModelsInitialized()) return null;
-                                TabModel model =
-                                        mActivity.getTabModelSelector().getCurrentModel();
-                                if (model == null) return null;
-                                int from = model.index();
-                                if (from == TabModel.INVALID_TAB_INDEX) return null;
-                                int to = from + indexDelta;
-                                if (to < 0 || to >= model.getCount()) return null;
-                                return tabPreviewFor(model.getTabAt(to));
-                            }
-
-                            @Override
-                            public void onDomainTap() {
-                                openSearch(/* newTab= */ false, null);
-                            }
-
-                            @Override
-                            public boolean onDomainLongPress(View anchor) {
-                                if (mChromeView != null) showAddressMenu(mChromeView);
-                                return true;
-                            }
-
-                            @Override
-                            public void onNav() {
-                                navigate();
-                            }
-
-                            @Override
-                            public boolean onNavLongPress(View anchor) {
-                                return showNavMenu(anchor);
-                            }
-
-                            @Override
-                            public void onTabs() {
-                                toggleSwitcher();
-                            }
-
-                            @Override
-                            public boolean onTabsLongPress(View anchor) {
-                                return showTabsMenu(anchor);
-                            }
-
-                            @Override
-                            public void onPlus() {
-                                openSearch(/* newTab= */ true, null);
-                            }
-
-                            @Override
-                            public boolean onPlusLongPress(View anchor) {
-                                return showPlusMenu(anchor);
-                            }
-
-                            @Override
-                            public void onScan() {
-                                openQrScanner();
-                            }
-
-                            @Override
-                            public void onMenu(View anchor) {
-                                openControlCenter();
-                            }
-
-                            @Override
-                            public boolean onMenuLongPress(View anchor) {
-                                return showQuickMenu(anchor);
-                            }
-                        },
+                        this,
                         mToolbar,
                         controls,
                         mActivity.getBrowserControlsManager(),
@@ -358,58 +246,42 @@ public final class BoneBrowser {
                         swipeHandler);
         if (mChromeView == null) return;
 
-        mSearch =
-                new BoneSearchController(
-                        mActivity, mLayouts, mToolbar, controls, urlBar, mChromeView);
+        mSearch = new BoneSearchController(mActivity, mLayouts, mToolbar, controls, urlBar, mChromeView);
         mSearch.attach();
 
         BoneBar.setColorListener(mToolbar, this::syncDockTheme);
         syncDockTheme();
         BonePinStore.addListener(mPinsListener);
         BoneAccent.addListener(mAccentListener);
-
         BoneSwitcherLayout.setProgressListener(mLayouts, this::onSwitcherProgress);
 
-        if (urlText != null) {
-            android.text.TextWatcher watcher =
-                    new android.text.TextWatcher() {
-                        @Override
-                        public void beforeTextChanged(
-                                CharSequence s, int start, int count, int after) {}
-
-                        @Override
-                        public void onTextChanged(
-                                CharSequence s, int start, int before, int count) {}
-
-                        @Override
-                        public void afterTextChanged(android.text.Editable s) {
-                            updateChrome();
-                        }
+        if (mUrlText != null) {
+            TextView tv = mUrlText;
+            TextWatcher watcher =
+                    new TextWatcher() {
+                        @Override public void beforeTextChanged(CharSequence s, int st, int c, int a) {}
+                        @Override public void onTextChanged(CharSequence s, int st, int b, int c) {}
+                        @Override public void afterTextChanged(Editable s) { updateChrome(); }
                     };
-            urlText.addTextChangedListener(watcher);
-            mOnDestroy.add(() -> urlText.removeTextChangedListener(watcher));
+            tv.addTextChangedListener(watcher);
+            mOnDestroy.add(() -> tv.removeTextChangedListener(watcher));
         }
 
         ActivityTabProvider.ActivityTabTabObserver tabObserver =
-                new ActivityTabProvider.ActivityTabTabObserver(
-                        mTabProvider, /* shouldTrigger= */ true) {
+                new ActivityTabProvider.ActivityTabTabObserver(mTabProvider, true) {
                     @Override
                     protected void onObservingDifferentTab(@Nullable Tab tab) {
                         dismissControlCenter();
                         attachScrollListener(tab);
                         if (mChromeView != null) {
-                            if (tab != null
-                                    && mLayouts.getActiveLayoutType() != LayoutType.TOOLBAR_SWIPE) {
+                            if (tab != null && mLayouts.getActiveLayoutType() != LayoutType.TOOLBAR_SWIPE) {
                                 mChromeView.clearTabSwipe();
                             }
                             mChromeView.clearManualHide();
                             mChromeView.resetScrollCollapse();
                         }
                         syncLoadProgress(tab);
-                        updateNav();
-                        updateChrome();
-                        syncDockTheme();
-                        scheduleSettledCapture();
+                        refreshNavAndChrome(true, true);
                     }
 
                     @Override
@@ -422,78 +294,41 @@ public final class BoneBrowser {
 
                     @Override
                     public void onPageLoadStarted(Tab tab, GURL url) {
-                        if (mChromeView != null) {
-                            mChromeView.resetScrollCollapse();
-                            mChromeView.setLoadProgress(
-                                    true, Math.max(0.08f, safeLoadProgress(tab)));
-                        }
-                        updateNav();
-                        updateChrome();
+                        onLoadBegan(tab);
                     }
 
                     @Override
                     public void onLoadStarted(Tab tab, boolean toDifferentDocument) {
-                        if (mChromeView != null && toDifferentDocument) {
-                            mChromeView.resetScrollCollapse();
-                            mChromeView.setLoadProgress(
-                                    true, Math.max(0.08f, safeLoadProgress(tab)));
-                        }
-                        updateNav();
-                        updateChrome();
+                        if (toDifferentDocument) onLoadBegan(tab);
+                        else refreshNavAndChrome(false, false);
                     }
 
                     @Override
                     public void onLoadProgressChanged(Tab tab, float progress) {
-                        if (mChromeView != null) {
-                            mChromeView.setLoadProgress(tab.isLoading(), progress);
-                        }
+                        if (mChromeView != null) mChromeView.setLoadProgress(tab.isLoading(), progress);
                     }
 
                     @Override
                     public void onLoadStopped(Tab tab, boolean toDifferentDocument) {
-                        if (mChromeView != null) {
-                            mChromeView.setLoadProgress(false, 1f);
-                        }
-                        updateNav();
-                        updateChrome();
-                        scheduleSettledCapture();
+                        if (mChromeView != null) mChromeView.setLoadProgress(false, 1f);
+                        refreshNavAndChrome(false, true);
                     }
 
-                    @Override
-                    public void onUrlUpdated(Tab tab) {
-                        updateNav();
-                        updateChrome();
-                    }
+                    @Override public void onUrlUpdated(Tab tab) { refreshNavAndChrome(false, false); }
+                    @Override public void onNavigationEntriesDeleted(Tab tab) { updateNav(); }
+                    @Override public void onSSLStateUpdated(Tab tab) { updateChrome(); }
+                    @Override public void onTitleUpdated(Tab tab) { if (tab.isNativePage()) updateChrome(); }
 
                     @Override
-                    public void onNavigationEntriesDeleted(Tab tab) {
-                        updateNav();
-                    }
-
-                    @Override
-                    public void onSSLStateUpdated(Tab tab) {
-                        updateChrome();
-                    }
-
-                    @Override
-                    public void onTitleUpdated(Tab tab) {
-                        if (tab.isNativePage()) updateChrome();
-                    }
-
-                    @Override
-                    public void onDidFinishNavigationInPrimaryMainFrame(
-                            Tab tab, NavigationHandle navigation) {
-                        if (navigation.hasCommitted()) {
+                    public void onDidFinishNavigationInPrimaryMainFrame(Tab tab, NavigationHandle nav) {
+                        if (nav.hasCommitted()) {
                             dropEmptyStateEntry(tab);
                             if (mChromeView != null) mChromeView.resetScrollCollapse();
                         }
                         attachScrollListener(tab);
                         syncLoadProgress(tab);
-                        updateNav();
-                        updateChrome();
-                        syncDockTheme();
                         updateTabCount();
-                        scheduleSettledCapture();
+                        refreshNavAndChrome(true, true);
                     }
                 };
         mOnDestroy.add(tabObserver::destroy);
@@ -501,12 +336,12 @@ public final class BoneBrowser {
         LayoutStateObserver layoutObserver =
                 new LayoutStateObserver() {
                     @Override
-                    public void onStartedShowing(@LayoutType int layoutType) {
-                        if (layoutType != LayoutType.BROWSING) {
+                    public void onStartedShowing(@LayoutType int type) {
+                        if (type != LayoutType.BROWSING) {
                             dismissControlCenter();
                             if (mSearch != null) mSearch.cancelPendingSearch();
                         }
-                        if (layoutType == LayoutType.TOOLBAR_SWIPE) {
+                        if (type == LayoutType.TOOLBAR_SWIPE) {
                             BoneThumbnails.capture(mActivity.getTabContentManager(), currentTab());
                             if (mChromeView != null) mChromeView.resetScrollCollapse();
                         }
@@ -514,18 +349,16 @@ public final class BoneBrowser {
                     }
 
                     @Override
-                    public void onStartedHiding(@LayoutType int layoutType) {
-                        if (layoutType == LayoutType.BONE_SWITCHER) {
-                            setSwitcherStatusBar(false);
-                        }
+                    public void onStartedHiding(@LayoutType int type) {
+                        if (type == LayoutType.BONE_SWITCHER) setSwitcherStatusBar(false);
                     }
 
                     @Override
-                    public void onFinishedShowing(@LayoutType int layoutType) {
-                        if (layoutType == LayoutType.BROWSING) {
+                    public void onFinishedShowing(@LayoutType int type) {
+                        if (type == LayoutType.BROWSING) {
                             onSwitcherProgress(0f);
                             scheduleSettledCapture();
-                        } else if (layoutType == LayoutType.BONE_SWITCHER) {
+                        } else if (type == LayoutType.BONE_SWITCHER) {
                             setSwitcherStatusBar(true);
                         }
                         updateNav();
@@ -539,24 +372,18 @@ public final class BoneBrowser {
         for (TabModel model : selector.getModels()) {
             model.getTabCountSupplier().addSyncObserverAndPostIfNonNull(countChanged);
             mOnDestroy.add(() -> model.getTabCountSupplier().removeObserver(countChanged));
-
             TabModelObserver modelObserver =
                     new TabModelObserver() {
                         @Override
                         public void didAddTab(
-                                Tab tab,
-                                @TabLaunchType int type,
-                                @TabCreationState int creationState,
-                                boolean markedForSelection) {
+                                Tab tab, @TabLaunchType int type, @TabCreationState int state, boolean sel) {
                             if (type == TabLaunchType.FROM_RESTORE) return;
                             Tab previous = model.getTabAt(model.index());
                             mToolbar.post(
                                     () ->
                                             TabModelUtils.runOnTabStateInitialized(
                                                     selector,
-                                                    unused ->
-                                                            settleAddedTab(
-                                                                    model, tab, type, previous)));
+                                                    u -> settleAddedTab(model, tab, type, previous)));
                         }
 
                         @Override
@@ -585,6 +412,67 @@ public final class BoneBrowser {
                 selector, unused -> mToolbar.post(() -> settleStartup(selector)));
     }
 
+    // ---------------------------------------------------------------------------------------
+    // BoneChromeView.Host implementation.
+
+    @Override
+    public BoneDockView.TabPreview currentPreview() {
+        Tab tab = displayTab();
+        if (tab == null) return new BoneDockView.TabPreview("", false, BoneChromeView.SECURITY_OK, true, false);
+        String lbl = labelForTab(tab);
+        if (lbl.isEmpty()
+                && !isEmptyState(tab)
+                && tab == mTabProvider.get()
+                && mLayouts.getActiveLayoutType() == LayoutType.BROWSING
+                && mUrlText != null) {
+            lbl = mUrlText.getText().toString();
+        }
+        return new BoneDockView.TabPreview(
+                lbl,
+                true,
+                lbl.isEmpty() ? BoneChromeView.SECURITY_OK : pillSecurity(tab),
+                BoneSiteControls.isAdShieldActive(tab),
+                BonePinStore.isTabPinned(tab));
+    }
+
+    @Override
+    public BoneDockView.@Nullable TabPreview adjacentTab(int indexDelta) {
+        if (!mActivity.areTabModelsInitialized()) return null;
+        TabModel model = mActivity.getTabModelSelector().getCurrentModel();
+        if (model == null) return null;
+        int from = model.index();
+        int to = from + indexDelta;
+        if (from == TabModel.INVALID_TAB_INDEX || to < 0 || to >= model.getCount()) return null;
+        return tabPreviewFor(model.getTabAt(to));
+    }
+
+    @Override public void onDomainTap() { openSearch(false, null); }
+    @Override public boolean onDomainLongPress(View anchor) { if (mChromeView != null) showAddressMenu(mChromeView); return true; }
+    @Override public void onNav() { navigate(); }
+    @Override public boolean onNavLongPress(View anchor) { return showNavMenu(anchor); }
+    @Override public void onTabs() { toggleSwitcher(); }
+    @Override public boolean onTabsLongPress(View anchor) { return showTabsMenu(anchor); }
+    @Override public void onPlus() { openSearch(true, null); }
+    @Override public boolean onPlusLongPress(View anchor) { return showPlusMenu(anchor); }
+    @Override public void onScan() { openQrScanner(); }
+    @Override public void onMenu(View anchor) { openControlCenter(); }
+    @Override public boolean onMenuLongPress(View anchor) { return showQuickMenu(anchor); }
+
+    private void onLoadBegan(Tab tab) {
+        if (mChromeView != null) {
+            mChromeView.resetScrollCollapse();
+            mChromeView.setLoadProgress(true, Math.max(0.08f, safeLoadProgress(tab)));
+        }
+        refreshNavAndChrome(false, false);
+    }
+
+    private void refreshNavAndChrome(boolean theme, boolean capture) {
+        updateNav();
+        updateChrome();
+        if (theme) syncDockTheme();
+        if (capture) scheduleSettledCapture();
+    }
+
     private void updateChrome() {
         if (mChromeView != null) mChromeView.update();
     }
@@ -611,42 +499,36 @@ public final class BoneBrowser {
     private void syncDockTheme() {
         if (mChromeView == null) return;
         Tab tab = displayTab();
-        boolean incognito = tab != null && tab.isIncognitoBranded();
-        boolean nightMode = BoneTheme.isNightMode(mActivity);
-        if (incognito) {
+        if (tab != null && tab.isIncognitoBranded()) {
             mChromeView.setThemeColors(BoneDockView.PRIVATE_GLASS, true);
             return;
         }
         int upstream =
-                tab == mTabProvider.get()
-                                && mLayouts.getActiveLayoutType() == LayoutType.BROWSING
+                tab == mTabProvider.get() && mLayouts.getActiveLayoutType() == LayoutType.BROWSING
                         ? BoneBar.pillColor(mToolbar)
                         : Color.TRANSPARENT;
-        // Only adopt upstream's colour when it is substantially opaque (e.g. a real page
-        // theme-color); translucent tints like 0x1F000000 on empty states fall back to clean
-        // light/dark frosted glass so icon contrast is always crisp.
-        if (Color.alpha(upstream) >= 220 && (tab == null || !isEmptyState(tab))) {
-            mChromeView.setThemeColors(upstream, false);
-        } else {
-            mChromeView.setThemeColors(
-                    nightMode ? BoneDockView.DARK_GLASS : BoneDockView.LIGHT_GLASS, false);
-        }
+        int color =
+                Color.alpha(upstream) >= 220 && (tab == null || !isEmptyState(tab))
+                        ? upstream
+                        : (BoneTheme.isNightMode(mActivity)
+                                ? BoneDockView.DARK_GLASS
+                                : BoneDockView.LIGHT_GLASS);
+        mChromeView.setThemeColors(color, false);
     }
 
     private BoneDockView.@Nullable TabPreview tabPreviewFor(@Nullable Tab tab) {
         if (tab == null || tab.isDestroyed() || tab.isClosing()) return null;
         String lbl = labelForTab(tab);
-        int sec = lbl.isEmpty() ? BoneChromeView.SECURITY_OK : pillSecurity(tab);
         return new BoneDockView.TabPreview(
                 lbl,
                 true,
-                sec,
+                lbl.isEmpty() ? BoneChromeView.SECURITY_OK : pillSecurity(tab),
                 BoneSiteControls.isAdShieldActive(tab),
                 BonePinStore.isTabPinned(tab));
     }
 
     private void onSwitcherProgress(float sw) {
-        BoneSwitcherLayout.DomainSlide slide = BoneSwitcherLayout.domainSlide(mLayouts);
+        DeckGeometry.DomainSlideResult slide = BoneSwitcherLayout.domainSlide(mLayouts);
         int previewId = slide != null ? slide.baseTabId : Tab.INVALID_TAB_ID;
         if (previewId != mLastPreviewTabId) {
             mLastPreviewTabId = previewId;
@@ -656,15 +538,11 @@ public final class BoneBrowser {
         if (mChromeView != null) {
             if (slide != null) {
                 BoneDockView.TabPreview incoming = null;
-                if (slide.incomingTabId != Tab.INVALID_TAB_ID
-                        && mActivity.areTabModelsInitialized()) {
+                if (slide.incomingTabId != Tab.INVALID_TAB_ID && mActivity.areTabModelsInitialized()) {
                     if (slide.incomingTabId != mLastSlideIncomingId || mLastSlidePreview == null) {
                         mLastSlideIncomingId = slide.incomingTabId;
                         mLastSlidePreview =
-                                tabPreviewFor(
-                                        mActivity
-                                                .getTabModelSelector()
-                                                .getTabById(slide.incomingTabId));
+                                tabPreviewFor(mActivity.getTabModelSelector().getTabById(slide.incomingTabId));
                     }
                     incoming = mLastSlidePreview;
                 } else {
@@ -677,30 +555,19 @@ public final class BoneBrowser {
                 mLastSlidePreview = null;
                 mChromeView.clearSwitcherDomainSlide();
             }
-            BoneSwitcherLayout.DockMotion motion =
+            DeckGeometry.DockMotionResult m =
                     sw > 0.001f ? BoneSwitcherLayout.dockMotion(mLayouts) : null;
-            if (motion != null) {
-                mChromeView.setSwitcherMotion(
-                        motion.sw, motion.cardBottomDeltaY, motion.cardScale, motion.followX);
-            } else {
-                mChromeView.setSwitcherMotion(0f, 0f, 1f, 0f);
-            }
+            if (m != null) mChromeView.setSwitcherMotion(m.sw, m.cardBottomDeltaY, m.cardScale, m.followX);
+            else mChromeView.setSwitcherMotion(0f, 0f, 1f, 0f);
         }
         setSwitcherStatusBar(sw > ShellStateReducer.DARK_STATUS_BAR_SW);
     }
 
-    /**
-     * Resolves the tab whose metadata should be displayed in the bottom browsing dock: while the
-     * switcher is active or dragging a card into fullscreen, tracks the focused switcher card so
-     * the incoming tab's URL and theme appear on frame 0 instead of flashing the old tab's URL.
-     */
     private @Nullable Tab displayTab() {
         int previewId = BoneSwitcherLayout.previewTabId(mLayouts);
         if (previewId != Tab.INVALID_TAB_ID && mActivity.areTabModelsInitialized()) {
-            Tab preview = mActivity.getTabModelSelector().getTabById(previewId);
-            if (preview != null && !preview.isDestroyed() && !preview.isClosing()) {
-                return preview;
-            }
+            Tab p = mActivity.getTabModelSelector().getTabById(previewId);
+            if (p != null && !p.isDestroyed() && !p.isClosing()) return p;
         }
         return currentTab();
     }
@@ -708,13 +575,13 @@ public final class BoneBrowser {
     private void setSwitcherStatusBar(boolean dark) {
         if (dark == mSwitcherStatusDark) return;
         mSwitcherStatusDark = dark;
-        StatusBarColorController statusBar = mRoot.getStatusBarColorController();
+        StatusBarColorController sb = mRoot.getStatusBarColorController();
         if (dark) {
-            statusBar.onScrimColorChanged(BoneSwitcherLayout.BACKGROUND);
+            sb.onScrimColorChanged(BoneSwitcherLayout.BACKGROUND);
         } else {
             ScrimManager scrims = mRoot.getScrimManagerSupplier().get();
             Integer scrim = scrims != null ? scrims.getStatusBarColorSupplier().get() : null;
-            statusBar.onScrimColorChanged(scrim != null ? scrim : Color.TRANSPARENT);
+            sb.onScrimColorChanged(scrim != null ? scrim : Color.TRANSPARENT);
         }
     }
 
@@ -723,12 +590,8 @@ public final class BoneBrowser {
         mToolbar.postDelayed(mSettledCapture, SETTLED_CAPTURE_DELAY_MS);
     }
 
-    private void updateTabCount() {
-        if (mChromeView == null
-                || mActivity.isActivityFinishingOrDestroyed()
-                || !mActivity.areTabModelsInitialized()) {
-            return;
-        }
+    private int countRealTabs() {
+        if (!mActivity.areTabModelsInitialized()) return 0;
         int total = 0;
         for (TabModel model : mActivity.getTabModelSelector().getModels()) {
             for (int i = 0; i < model.getCount(); i++) {
@@ -736,16 +599,18 @@ public final class BoneBrowser {
                 if (tab != null && !tab.isClosing() && !isEmptyState(tab)) total++;
             }
         }
-        mChromeView.setTabCount(total);
+        return total;
+    }
+
+    private void updateTabCount() {
+        if (mChromeView == null || mActivity.isActivityFinishingOrDestroyed()) return;
+        mChromeView.setTabCount(countRealTabs());
     }
 
     private void syncLoadProgress(@Nullable Tab tab) {
         if (mChromeView == null) return;
         GURL pending = pendingOrVisibleUrl(tab);
-        if (tab != null
-                && !tab.isDestroyed()
-                && tab.isLoading()
-                && pending != null
+        if (tab != null && !tab.isDestroyed() && tab.isLoading() && pending != null
                 && !UrlUtilities.isNtpUrl(pending)) {
             mChromeView.setLoadProgress(true, Math.max(0.08f, safeLoadProgress(tab)));
         } else {
@@ -753,33 +618,26 @@ public final class BoneBrowser {
         }
     }
 
-    /** Guards against TabImpl.getProgress() NPE when mWebContents is null during relaunch. */
     private static float safeLoadProgress(@Nullable Tab tab) {
-        if (tab == null || tab.isDestroyed() || tab.getWebContents() == null) return 0f;
-        return tab.getProgress();
+        return (tab == null || tab.isDestroyed() || tab.getWebContents() == null) ? 0f : tab.getProgress();
     }
 
     private static @Nullable GURL pendingOrVisibleUrl(@Nullable Tab tab) {
         if (tab == null) return null;
-        WebContents contents = tab.getWebContents();
-        if (contents != null) {
-            NavigationEntry pending = contents.getNavigationController().getPendingEntry();
-            if (pending != null && pending.getUrl().isValid() && !pending.getUrl().isEmpty()) {
-                return pending.getUrl();
-            }
-            GURL visible = contents.getVisibleUrl();
-            if (visible != null && visible.isValid() && !visible.isEmpty()) {
-                return visible;
-            }
+        WebContents c = tab.getWebContents();
+        if (c != null) {
+            NavigationEntry p = c.getNavigationController().getPendingEntry();
+            if (p != null && p.getUrl().isValid() && !p.getUrl().isEmpty()) return p.getUrl();
+            GURL v = c.getVisibleUrl();
+            if (v != null && v.isValid() && !v.isEmpty()) return v;
         }
         return tab.getUrl();
     }
 
     private static String displayHost(@Nullable GURL url) {
-        if (url == null || !url.isValid() || url.isEmpty() || UrlUtilities.isNtpUrl(url)) {
-            return "";
-        }
-        return BoneFormatters.stripWww(url.getHost());
+        return (url == null || !url.isValid() || url.isEmpty() || UrlUtilities.isNtpUrl(url))
+                ? ""
+                : BoneFormatters.stripWww(url.getHost());
     }
 
     private void updateNav() {
@@ -788,55 +646,33 @@ public final class BoneBrowser {
         int layout = mLayouts.getActiveLayoutType();
         boolean onPage = layout == LayoutType.BROWSING || layout == LayoutType.TOOLBAR_SWIPE;
         GURL pending = pendingOrVisibleUrl(tab);
-        if (tab == null || !onPage) {
-            mChromeView.setNavState(BoneBar.NAV_RELOAD, /* enabled= */ false);
+        if (tab == null || !onPage || tab.isNativePage() || isEmptyState(tab)) {
+            mChromeView.setNavState(BoneBar.NAV_RELOAD, false);
         } else if (tab.isLoading() && pending != null && !UrlUtilities.isNtpUrl(pending)) {
             mChromeView.setNavState(BoneBar.NAV_STOP, true);
-        } else if (tab.isNativePage() || isEmptyState(tab)) {
-            mChromeView.setNavState(BoneBar.NAV_RELOAD, /* enabled= */ false);
-        } else if (tab.canGoForward()) {
-            mChromeView.setNavState(BoneBar.NAV_FORWARD, true);
         } else {
-            mChromeView.setNavState(BoneBar.NAV_RELOAD, true);
+            mChromeView.setNavState(tab.canGoForward() ? BoneBar.NAV_FORWARD : BoneBar.NAV_RELOAD, true);
         }
     }
 
     private void navigate() {
         Tab tab = mTabProvider.get();
         if (tab == null) return;
-        if (tab.isLoading()) {
-            tab.stopLoading();
-            updateNav();
-            return;
-        }
-        if (isEmptyState(tab)) return;
-        if (tab.canGoForward()) {
-            tab.goForward();
-        } else {
-            tab.reload();
-        }
+        if (tab.isLoading()) tab.stopLoading();
+        else if (isEmptyState(tab)) return;
+        else if (tab.canGoForward()) tab.goForward();
+        else tab.reload();
         updateNav();
-    }
-
-    private boolean hasRealTabs() {
-        if (!mActivity.areTabModelsInitialized()) return false;
-        for (TabModel model : mActivity.getTabModelSelector().getModels()) {
-            for (int i = 0; i < model.getCount(); i++) {
-                Tab tab = model.getTabAt(i);
-                if (tab != null && !tab.isClosing() && !isEmptyState(tab)) return true;
-            }
-        }
-        return false;
     }
 
     private void toggleSwitcher() {
         if (mLayouts.getActiveLayoutType() == LayoutType.BONE_SWITCHER) {
             BoneSwitcherLayout.closeToCenteredCard(mLayouts);
-        } else if (!hasRealTabs()) {
-            openSearch(/* newTab= */ true, null);
+        } else if (countRealTabs() == 0) {
+            openSearch(true, null);
         } else {
             BoneThumbnails.capture(mActivity.getTabContentManager(), currentTab());
-            mLayouts.showLayout(LayoutType.BONE_SWITCHER, /* animate= */ true);
+            mLayouts.showLayout(LayoutType.BONE_SWITCHER, true);
         }
     }
 
@@ -847,17 +683,12 @@ public final class BoneBrowser {
             if (!pending.isEmpty()) return pending;
         }
         if (isEmptyState(tab)) return "";
-        if (tab.isNativePage() && !tab.getTitle().isEmpty()) {
-            return tab.getTitle();
-        }
+        if (tab.isNativePage() && !tab.getTitle().isEmpty()) return tab.getTitle();
         return displayHost(tab.getUrl());
     }
 
     private void openQrScanner() {
-        BoneQrScanner.show(
-                mActivity,
-                mActivity.getWindowAndroid(),
-                BoneBrowser.this::openScanned);
+        BoneQrScanner.show(mActivity, mActivity.getWindowAndroid(), this::openScanned);
     }
 
     private void dismissActiveMenu() {
@@ -880,60 +711,22 @@ public final class BoneBrowser {
         if (mActivity.isActivityFinishingOrDestroyed()) return;
         dismissActiveMenu();
         dismissControlCenter();
-        BoneDockView sourceDock = mChromeView != null ? mChromeView.dock() : null;
         mControlCenter =
                 BoneControlCenter.show(
                         mActivity,
                         currentTab(),
-                        sourceDock,
+                        mChromeView != null ? mChromeView.dock() : null,
                         new BoneControlCenter.Host() {
-                            @Override
-                            public void onDockHandoff(boolean takenOver) {
-                                if (mChromeView != null) {
-                                    mChromeView.setControlCenterOpen(takenOver);
-                                }
-                            }
-
-                            @Override
-                            public void onPinsChanged() {
-                                updateChrome();
-                                updateTabCount();
-                            }
-
-                            @Override
-                            public void onTabs() {
-                                toggleSwitcher();
-                            }
-
-                            @Override
-                            public void onDomainTap() {
-                                openSearch(/* newTab= */ false, null);
-                            }
-
-                            @Override
-                            public void onNav() {
-                                navigate();
-                            }
-
-                            @Override
-                            public void onPlus() {
-                                openSearch(/* newTab= */ true, null);
-                            }
-
-                            @Override
-                            public void onScanQr() {
-                                openQrScanner();
-                            }
-
-                            @Override
-                            public void onDismissed() {
-                                mControlCenter = null;
-                                if (mChromeView != null) mChromeView.setControlCenterOpen(false);
-                            }
+                            @Override public void onDockHandoff(boolean t) { if (mChromeView != null) mChromeView.setControlCenterOpen(t); }
+                            @Override public void onPinsChanged() { updateChrome(); updateTabCount(); }
+                            @Override public void onTabs() { toggleSwitcher(); }
+                            @Override public void onDomainTap() { openSearch(false, null); }
+                            @Override public void onNav() { navigate(); }
+                            @Override public void onPlus() { openSearch(true, null); }
+                            @Override public void onScanQr() { openQrScanner(); }
+                            @Override public void onDismissed() { mControlCenter = null; if (mChromeView != null) mChromeView.setControlCenterOpen(false); }
                         });
-        if (mControlCenter == null && mChromeView != null) {
-            mChromeView.setControlCenterOpen(false);
-        }
+        if (mControlCenter == null && mChromeView != null) mChromeView.setControlCenterOpen(false);
     }
 
     private void openSearch(boolean newTab, @Nullable String text) {
@@ -941,44 +734,48 @@ public final class BoneBrowser {
     }
 
     private @Nullable Tab currentTab() {
-        if (!mActivity.areTabModelsInitialized()) return null;
-        return mActivity.getTabModelSelector().getCurrentTab();
+        return mActivity.areTabModelsInitialized() ? mActivity.getTabModelSelector().getCurrentTab() : null;
     }
 
     // ---------------------------------------------------------------------------------------
-    // Static entry points from upstream hooks.
+    // Static entry points from upstream hooks & BoneSwitcherLayout.
 
     private static @Nullable BoneBrowser findBrowser(TabModelSelector selector) {
-        for (BoneBrowser browser : sBrowsers.values()) {
-            if (browser.mActivity.areTabModelsInitialized()
-                    && browser.mActivity.getTabModelSelector() == selector) {
-                return browser;
+        for (BoneBrowser b : sBrowsers.values()) {
+            if (b.mActivity.areTabModelsInitialized() && b.mActivity.getTabModelSelector() == selector) {
+                return b;
             }
         }
         return null;
     }
 
-    private static boolean isIncognitoEnabled(TabModelSelector selector) {
-        Profile regular = selector.getModel(/* incognito= */ false).getProfile();
+    static boolean isIncognitoEnabled(TabModelSelector selector) {
+        Profile regular = selector.getModel(false).getProfile();
         return regular != null && IncognitoUtils.isIncognitoModeEnabled(regular);
+    }
+
+    static BoneMenu.Builder populatePlusMenu(
+            BoneMenu.Builder menu, TabModelSelector selector, Runnable onScan) {
+        menu.add("New Tab", Glyph.PLUS, () -> openSearchFrom(selector, false));
+        if (isIncognitoEnabled(selector)) {
+            menu.add("New Private Tab", Glyph.PRIVATE, () -> openSearchFrom(selector, true));
+        }
+        return menu.add("Scan QR Code", Glyph.QR, onScan);
     }
 
     public static void openSearchFrom(TabModelSelector selector) {
         BoneBrowser browser = findBrowser(selector);
-        if (browser != null) browser.openSearch(/* newTab= */ true, null);
+        if (browser != null) browser.openSearch(true, null);
     }
 
     public static void openSearchFrom(TabModelSelector selector, boolean incognito) {
         if (selector.isTabStateInitialized()) {
             if (incognito) {
                 if (!isIncognitoEnabled(selector)) return;
-                if (selector.getModel(/* incognito= */ true).getCount() == 0) {
-                    // Create the first Private tab directly via TabCreator instead of
-                    // R.id.new_incognito_tab_menu_id (which asserts non-null profile on an empty
-                    // incognito model), then focus Search on it.
-                    selector.selectModel(/* incognito= */ true);
+                if (selector.getModel(true).getCount() == 0) {
+                    selector.selectModel(true);
                     selector.getTabCreatorManager()
-                            .getTabCreator(/* incognito= */ true)
+                            .getTabCreator(true)
                             .launchUrl(EMPTY_STATE_URL, TabLaunchType.FROM_CHROME_UI);
                     openSearchFrom(selector);
                     return;
@@ -1001,15 +798,12 @@ public final class BoneBrowser {
         if (browser == null || browser.mActivity.isActivityFinishingOrDestroyed()) return;
         ShareDelegate share = browser.mActivity.getShareDelegateSupplier().get();
         if (share != null && !tab.isDestroyed()) {
-            share.share(tab, /* shareDirectly= */ false, ShareDelegate.ShareOrigin.TOP_TOOLBAR);
+            share.share(tab, false, ShareDelegate.ShareOrigin.TOP_TOOLBAR);
         }
     }
 
     public static void showSnackbarFrom(
-            TabModelSelector selector,
-            String message,
-            @Nullable String actionText,
-            @Nullable Runnable onAction) {
+            TabModelSelector selector, String message, @Nullable String actionText, @Nullable Runnable onAction) {
         BoneBrowser browser = findBrowser(selector);
         if (browser == null || browser.mActivity.isActivityFinishingOrDestroyed()) return;
         Snackbar sb =
@@ -1017,7 +811,7 @@ public final class BoneBrowser {
                                 message,
                                 new SnackbarController() {
                                     @Override
-                                    public void onAction(@Nullable Object actionData) {
+                                    public void onAction(@Nullable Object data) {
                                         if (onAction != null) onAction.run();
                                     }
                                 },
@@ -1040,7 +834,7 @@ public final class BoneBrowser {
         }
         if (selector.getCurrentModel().isIncognito() != incognito) selector.selectModel(incognito);
         if (selector.getCurrentTab() == null) return false;
-        browser.openSearch(/* newTab= */ true, null);
+        browser.openSearch(true, null);
         return true;
     }
 
@@ -1049,16 +843,14 @@ public final class BoneBrowser {
                 new TabModelObserver() {
                     @Override
                     public void didAddTab(
-                            Tab tab,
-                            @TabLaunchType int type,
-                            @TabCreationState int creationState,
-                            boolean markedForSelection) {
+                            Tab tab, @TabLaunchType int type, @TabCreationState int state, boolean sel) {
                         model.removeObserver(this);
                         mToolbar.post(
                                 () -> {
-                                    if (mActivity.isActivityFinishingOrDestroyed()) return;
-                                    if (currentTab() == tab && isEmptyState(tab)) {
-                                        openSearch(/* newTab= */ true, null);
+                                    if (!mActivity.isActivityFinishingOrDestroyed()
+                                            && currentTab() == tab
+                                            && isEmptyState(tab)) {
+                                        openSearch(true, null);
                                     }
                                 });
                     }
@@ -1068,7 +860,7 @@ public final class BoneBrowser {
     }
 
     // ---------------------------------------------------------------------------------------
-    // QR scanner result, address long-press menu, and tab-count long-press menu.
+    // QR results & long-press menus.
 
     private void openScanned(String text) {
         if (mActivity.isActivityFinishingOrDestroyed()) return;
@@ -1078,99 +870,50 @@ public final class BoneBrowser {
         }
         String trimmed = text.trim();
         if (trimmed.isEmpty()) {
-            Snackbar empty =
-                    Snackbar.make(
-                                    "Empty QR code",
-                                    new SnackbarController() {},
-                                    Snackbar.TYPE_NOTIFICATION,
-                                    Snackbar.UMA_UNKNOWN)
-                            .setDuration(2_500);
-            mActivity.getSnackbarManager().showSnackbar(empty);
+            showSnackbarFrom(mActivity.getTabModelSelector(), "Empty QR code", null, null);
             return;
         }
         Tab current = currentTab();
         TabModel model =
-                mActivity.areTabModelsInitialized()
-                        ? mActivity.getTabModelSelector().getCurrentModel()
-                        : null;
-        boolean emptyState = current != null && isEmptyState(current);
+                mActivity.areTabModelsInitialized() ? mActivity.getTabModelSelector().getCurrentModel() : null;
         mQrSheet =
                 BoneQrSheet.show(
                         mActivity,
                         trimmed,
                         current,
                         model,
-                        emptyState,
+                        current != null && isEmptyState(current),
                         new BoneQrSheet.Host() {
-                            @Override
-                            public void openInNewTab(String url) {
-                                openScannedLink(url);
-                            }
-
-                            @Override
-                            public void openInCurrentTab(String url) {
-                                openScannedInCurrentTab(url);
-                            }
-
-                            @Override
-                            public void switchToTab(Tab tab) {
-                                switchToScannedTab(tab);
-                            }
-
-                            @Override
-                            public void openSearch(String query) {
-                                mToolbar.post(() -> BoneBrowser.this.openSearch(true, query));
-                            }
-
-                            @Override
-                            public void copyUrl(GURL url) {
-                                Clipboard.getInstance().copyUrlToClipboard(url);
-                            }
+                            @Override public void openInNewTab(String url) { openScannedLink(url); }
+                            @Override public void openInCurrentTab(String url) { openScannedInCurrentTab(url); }
+                            @Override public void switchToTab(Tab tab) { switchToScannedTab(tab); }
+                            @Override public void openSearch(String q) { mToolbar.post(() -> BoneBrowser.this.openSearch(true, q)); }
+                            @Override public void copyUrl(GURL url) { Clipboard.getInstance().copyUrlToClipboard(url); }
+                            @Override public void rescan() { mToolbar.post(BoneBrowser.this::openQrScanner); }
 
                             @Override
                             public void copyText(String label, String value, boolean sensitive) {
-                                if (sensitive) {
-                                    Clipboard.getInstance().setPassword(value);
-                                } else {
-                                    Clipboard.getInstance()
-                                            .setText(label, value, /* notifyOnSuccess= */ false);
-                                }
-                            }
-
-                            @Override
-                            public void rescan() {
-                                mToolbar.post(
-                                        () ->
-                                                BoneQrScanner.show(
-                                                        mActivity,
-                                                        mActivity.getWindowAndroid(),
-                                                        BoneBrowser.this::openScanned));
+                                if (sensitive) Clipboard.getInstance().setPassword(value);
+                                else Clipboard.getInstance().setText(label, value, false);
                             }
                         });
     }
 
     private void leaveSwitcherIfShowing() {
         if (mLayouts.getActiveLayoutType() == LayoutType.BONE_SWITCHER) {
-            mLayouts.showLayout(LayoutType.BROWSING, /* animate= */ true);
+            mLayouts.showLayout(LayoutType.BROWSING, true);
         }
     }
 
     private void openScannedLink(String link) {
         Tab tab = currentTab();
+        LoadUrlParams params = new LoadUrlParams(link, PageTransition.LINK);
+        leaveSwitcherIfShowing();
         if (tab == null) {
             if (!mActivity.areTabModelsInitialized()) return;
-            leaveSwitcherIfShowing();
             mActivity.getTabModelSelector()
-                    .openNewTab(
-                            new LoadUrlParams(link, PageTransition.LINK),
-                            TabLaunchType.FROM_CHROME_UI,
-                            null,
-                            mActivity.getTabModelSelector().isIncognitoSelected());
-            return;
-        }
-        leaveSwitcherIfShowing();
-        LoadUrlParams params = new LoadUrlParams(link, PageTransition.LINK);
-        if (isEmptyState(tab)) {
+                    .openNewTab(params, TabLaunchType.FROM_CHROME_UI, null, mActivity.getTabModelSelector().isIncognitoSelected());
+        } else if (isEmptyState(tab)) {
             tab.loadUrl(params);
         } else {
             BoneThumbnails.capture(mActivity.getTabContentManager(), tab);
@@ -1186,89 +929,61 @@ public final class BoneBrowser {
             return;
         }
         leaveSwitcherIfShowing();
-        if (!isEmptyState(tab) && link.equals(tab.getUrl().getSpec())) {
-            tab.reload();
-        } else {
-            tab.loadUrl(new LoadUrlParams(link, PageTransition.LINK));
-        }
+        if (!isEmptyState(tab) && link.equals(tab.getUrl().getSpec())) tab.reload();
+        else tab.loadUrl(new LoadUrlParams(link, PageTransition.LINK));
     }
 
     private void switchToScannedTab(Tab tab) {
         if (!mActivity.areTabModelsInitialized() || tab.isClosing() || tab.isDestroyed()) return;
-        TabModelUtils.selectTabById(
-                mActivity.getTabModelSelector(), tab.getId(), TabSelectionType.FROM_USER);
+        TabModelUtils.selectTabById(mActivity.getTabModelSelector(), tab.getId(), TabSelectionType.FROM_USER);
         leaveSwitcherIfShowing();
     }
 
     private static int pillSecurity(@Nullable Tab tab) {
-        if (tab == null || tab.isNativePage()) return BoneChromeView.SECURITY_OK;
-        WebContents contents = tab.getWebContents();
-        if (contents == null) return BoneChromeView.SECURITY_OK;
-        int level = SecurityStateModel.getSecurityLevelForWebContents(contents);
-        if (level == ConnectionSecurityLevel.DANGEROUS) return BoneChromeView.SECURITY_DANGEROUS;
-        if (level == ConnectionSecurityLevel.WARNING) return BoneChromeView.SECURITY_WARNING;
-        return BoneChromeView.SECURITY_OK;
+        if (tab == null || tab.isNativePage() || tab.getWebContents() == null) return BoneChromeView.SECURITY_OK;
+        int level = SecurityStateModel.getSecurityLevelForWebContents(tab.getWebContents());
+        return level == ConnectionSecurityLevel.DANGEROUS
+                ? BoneChromeView.SECURITY_DANGEROUS
+                : (level == ConnectionSecurityLevel.WARNING
+                        ? BoneChromeView.SECURITY_WARNING
+                        : BoneChromeView.SECURITY_OK);
     }
 
-    private void showAddressMenu(View chrome) {
+    private void showAddressMenu(BoneChromeView view) {
         if (mActivity.isActivityFinishingOrDestroyed()) return;
-        if (mChromeView != null) mChromeView.onDockLongPressTriggered();
+        view.onDockLongPressTriggered();
         Tab tab = currentTab();
-        if (tab == null || tab.isDestroyed() || isEmptyState(tab) || !(chrome instanceof BoneChromeView view)) {
-            return;
-        }
+        if (tab == null || tab.isDestroyed() || isEmptyState(tab)) return;
         GURL url = tab.getUrl();
         BoneMenu.Builder menu =
                 new BoneMenu.Builder(mActivity)
                         .forceDark(tab.isIncognitoBranded())
-                        .header(
-                                displayHost(url),
-                                () -> mToolbar.post(() -> openSearch(/* newTab= */ false, null)));
-        menu.add("Copy Link", BoneMenu.ICON_COPY, () -> copyLinkWithSnackbar(url));
-        menu.add(
-                "Share",
-                BoneMenu.ICON_SHARE,
-                () -> {
-                    ShareDelegate share = mActivity.getShareDelegateSupplier().get();
-                    Tab current = currentTab();
-                    if (share != null && current != null && !current.isDestroyed()) {
-                        share.share(
-                                current,
-                                /* shareDirectly= */ false,
-                                ShareDelegate.ShareOrigin.TOP_TOOLBAR);
-                    }
-                });
+                        .header(displayHost(url), () -> mToolbar.post(() -> openSearch(false, null)))
+                        .add("Copy Link", Glyph.COPY, () -> copyLinkWithSnackbar(url))
+                        .add("Share", Glyph.SHARE, () -> shareTabFrom(mActivity.getTabModelSelector(), tab));
         if (!tab.isIncognitoBranded() && !tab.isNativePage()) {
             boolean pinned = BonePinStore.isTabPinned(tab);
             menu.add(
                     pinned ? "Unpin Tab" : "Pin Tab",
-                    BoneMenu.ICON_PIN,
+                    Glyph.PIN,
                     () -> {
-                        if (tab.isDestroyed()) return;
-                        if (pinned) {
-                            BonePinStore.Pin existing = BonePinStore.findByTabId(tab.getId());
-                            if (existing != null) BonePinStore.unpin(existing);
-                        } else {
-                            BonePinStore.pinTab(tab);
-                        }
+                        BonePinStore.togglePin(tab);
                         updateChrome();
                     });
         }
-        // Check canPaste() without reading the clipboard until the user actually taps Paste
-        // (avoids triggering Android 15's "Bone pasted from your clipboard" toast on long-press).
         if (Clipboard.getInstance().canPaste()) {
             menu.add(
                     "Paste & Go",
-                    BoneMenu.ICON_PASTE,
+                    Glyph.PASTE,
                     () -> {
                         String clip = Clipboard.getInstance().getCoercedText();
                         if (clip != null && !clip.trim().isEmpty()) {
-                            String query = clip.trim();
-                            mToolbar.post(() -> openSearch(false, query));
+                            String q = clip.trim();
+                            mToolbar.post(() -> openSearch(false, q));
                         }
                     });
         }
-        BoneHaptics.armed(chrome);
+        BoneHaptics.armed(view);
         dismissActiveMenu();
         mActiveMenu = menu.showAboveRect(view.pillRectOnScreen());
     }
@@ -1278,51 +993,40 @@ public final class BoneBrowser {
         if (mChromeView != null) mChromeView.onDockLongPressTriggered();
         Tab tab = currentTab();
         if (tab == null || tab.isDestroyed() || isEmptyState(tab)) return false;
-        BoneMenu.Builder menu =
-                new BoneMenu.Builder(mActivity).forceDark(tab.isIncognitoBranded());
+        BoneMenu.Builder menu = new BoneMenu.Builder(mActivity).forceDark(tab.isIncognitoBranded());
         WebContents wc = tab.getWebContents();
         if (wc != null && !wc.isDestroyed()) {
-            NavigationController nav = wc.getNavigationController();
-            var history = nav.getNavigationHistory();
+            var history = wc.getNavigationController().getNavigationHistory();
             if (history != null) {
-                int cur = history.getCurrentEntryIndex();
-                int count = history.getEntryCount();
+                int cur = history.getCurrentEntryIndex(), count = history.getEntryCount();
                 List<Integer> indices = new ArrayList<>();
                 for (int i = Math.min(count - 1, cur + 2); i > cur; i--) indices.add(i);
                 for (int i = cur - 1; i >= Math.max(0, cur - 4); i--) indices.add(i);
-                for (int targetIdx : indices) {
-                    NavigationEntry entry = history.getEntryAtIndex(targetIdx);
-                    if (entry == null) continue;
-                    String title = entry.getTitle();
-                    if (title == null || title.isEmpty()) title = displayHost(entry.getUrl());
+                for (int idx : indices) {
+                    NavigationEntry e = history.getEntryAtIndex(idx);
+                    if (e == null) continue;
+                    String title = e.getTitle();
+                    if (title == null || title.isEmpty()) title = displayHost(e.getUrl());
                     if (title.isEmpty()) continue;
                     menu.add(
                             title,
-                            targetIdx < cur ? BoneMenu.ICON_BACK : BoneMenu.ICON_FORWARD,
+                            idx < cur ? Glyph.BACK_ARROW : Glyph.FORWARD,
                             () -> {
-                                if (tab.isDestroyed()) return;
-                                WebContents liveWc = tab.getWebContents();
-                                if (liveWc == null || liveWc.isDestroyed()) return;
-                                NavigationController liveNav = liveWc.getNavigationController();
-                                var fresh = liveNav.getNavigationHistory();
-                                if (fresh != null
-                                        && targetIdx >= 0
-                                        && targetIdx < fresh.getEntryCount()) {
-                                    liveNav.goToNavigationIndex(targetIdx);
+                                WebContents live = tab.isDestroyed() ? null : tab.getWebContents();
+                                if (live == null || live.isDestroyed()) return;
+                                NavigationController nc = live.getNavigationController();
+                                var fresh = nc.getNavigationHistory();
+                                if (fresh != null && idx >= 0 && idx < fresh.getEntryCount()) {
+                                    nc.goToNavigationIndex(idx);
                                 }
                             });
                 }
             }
         }
-        menu.add(
-                "Hard Reload",
-                BoneMenu.ICON_RELOAD,
-                () -> {
-                    if (!tab.isDestroyed()) tab.reloadIgnoringCache();
-                });
+        menu.add("Hard Reload", Glyph.RELOAD, () -> { if (!tab.isDestroyed()) tab.reloadIgnoringCache(); });
         if (tab.getUrl().isValid()) {
             GURL copyUrl = tab.getUrl();
-            menu.add("Copy Link", BoneMenu.ICON_COPY, () -> copyLinkWithSnackbar(copyUrl));
+            menu.add("Copy Link", Glyph.COPY, () -> copyLinkWithSnackbar(copyUrl));
         }
         return showBoneMenu(anchor, menu);
     }
@@ -1336,36 +1040,27 @@ public final class BoneBrowser {
         if (mActivity.isActivityFinishingOrDestroyed()) return false;
         if (mChromeView != null) mChromeView.onDockLongPressTriggered();
         Tab tab = currentTab();
-        Tab liveTab = tab != null && !tab.isDestroyed() ? tab : null;
-        Profile profile =
-                liveTab != null
-                        ? liveTab.getProfile()
-                        : (mActivity.areTabModelsInitialized()
-                                ? mActivity.getTabModelSelector().getCurrentModel().getProfile()
-                                : null);
+        Tab live = tab != null && !tab.isDestroyed() ? tab : null;
+        Profile profile = BoneSiteControls.resolveProfile(mActivity, live);
         BoneMenu.Builder menu =
-                new BoneMenu.Builder(mActivity)
-                        .forceDark(liveTab != null && liveTab.isIncognitoBranded());
-        if (liveTab != null && !isEmptyState(liveTab) && !liveTab.isNativePage()) {
-            menu.add(
-                    "Find in Page",
-                    BoneMenu.ICON_FIND,
-                    () -> mActivity.onOptionsItemSelected(R.id.find_in_page_id, null));
+                new BoneMenu.Builder(mActivity).forceDark(live != null && live.isIncognitoBranded());
+        if (live != null && !isEmptyState(live) && !live.isNativePage()) {
+            menu.add("Find in Page", Glyph.FIND, () -> mActivity.onOptionsItemSelected(R.id.find_in_page_id, null));
         }
-        menu.add(
-                "History",
-                BoneMenu.ICON_HISTORY,
-                () -> BoneHistorySheet.show(mActivity, profile));
-        menu.add(
-                "Downloads",
-                BoneMenu.ICON_DOWNLOADS,
-                () -> BoneDownloadsSheet.show(mActivity, profile));
-        menu.add(
-                "Settings",
-                BoneMenu.ICON_SETTINGS,
-                () ->
-                        SettingsNavigationFactory.createSettingsNavigation()
-                                .startSettings(mActivity));
+        menu.add("History", Glyph.HISTORY, () -> BoneHistorySheet.tryShow(mActivity, profile))
+                .add(
+                        "Downloads",
+                        Glyph.DOWNLOADS,
+                        () ->
+                                BoneDownloadsSheet.tryShow(
+                                        mActivity,
+                                        profile != null && profile.isOffTheRecord()
+                                                ? profile.getOtrProfileId()
+                                                : null))
+                .add(
+                        "Settings",
+                        Glyph.SETTINGS,
+                        () -> SettingsNavigationFactory.createSettingsNavigation().startSettings(mActivity));
         return showBoneMenu(anchor, menu);
     }
 
@@ -1374,16 +1069,13 @@ public final class BoneBrowser {
             return false;
         }
         if (mChromeView != null) mChromeView.onDockLongPressTriggered();
-        TabModelSelector selector = mActivity.getTabModelSelector();
-        boolean incognitoEnabled = isIncognitoEnabled(selector);
-        BoneMenu.Builder menu =
-                new BoneMenu.Builder(mActivity).forceDark(selector.isIncognitoSelected());
-        menu.add("New Tab", BoneMenu.ICON_PLUS, () -> openSearchFrom(selector, false));
-        if (incognitoEnabled) {
-            menu.add("New Private Tab", BoneMenu.ICON_PRIVATE, () -> openSearchFrom(selector, true));
-        }
-        menu.add("Scan QR Code", BoneMenu.ICON_QR, this::openQrScanner);
-        return showBoneMenu(anchor, menu);
+        TabModelSelector sel = mActivity.getTabModelSelector();
+        return showBoneMenu(
+                anchor,
+                populatePlusMenu(
+                        new BoneMenu.Builder(mActivity).forceDark(sel.isIncognitoSelected()),
+                        sel,
+                        this::openQrScanner));
     }
 
     private boolean showTabsMenu(View anchor) {
@@ -1391,26 +1083,23 @@ public final class BoneBrowser {
             return false;
         }
         if (mChromeView != null) mChromeView.onDockLongPressTriggered();
-        TabModelSelector selector = mActivity.getTabModelSelector();
-        boolean incognitoEnabled = isIncognitoEnabled(selector);
-        Tab current = selector.getCurrentTab();
-        boolean canCloseCurrent =
-                current != null
-                        && !current.isDestroyed()
-                        && !isEmptyState(current)
-                        && !BonePinStore.isTabPinned(current);
+        TabModelSelector sel = mActivity.getTabModelSelector();
+        Tab cur = sel.getCurrentTab();
+        boolean canClose =
+                cur != null && !cur.isDestroyed() && !isEmptyState(cur) && !BonePinStore.isTabPinned(cur);
         BoneMenu.Builder menu =
-                new BoneMenu.Builder(mActivity).forceDark(selector.isIncognitoSelected());
-        menu.addDestructive(
-                "Close Tab",
-                BoneMenu.ICON_CLOSE,
-                canCloseCurrent,
-                () -> mActivity.onOptionsItemSelected(R.id.close_tab, null));
-        menu.add(
-                "New Private Tab",
-                BoneMenu.ICON_PRIVATE,
-                incognitoEnabled,
-                () -> openSearchFrom(selector, true));
+                new BoneMenu.Builder(mActivity)
+                        .forceDark(sel.isIncognitoSelected())
+                        .addDestructive(
+                                "Close Tab",
+                                Glyph.CLOSE,
+                                canClose,
+                                () -> mActivity.onOptionsItemSelected(R.id.close_tab, null))
+                        .add(
+                                "New Private Tab",
+                                Glyph.PRIVATE,
+                                isIncognitoEnabled(sel),
+                                () -> openSearchFrom(sel, true));
         return showBoneMenu(anchor, menu);
     }
 
@@ -1439,21 +1128,17 @@ public final class BoneBrowser {
     }
 
     private static void dropEmptyStateEntry(Tab tab) {
-        WebContents contents = tab.getWebContents();
-        if (contents == null) return;
-        NavigationController controller = contents.getNavigationController();
-        int current = controller.getLastCommittedEntryIndex();
-        if (current < 1) return;
-        NavigationEntry first = controller.getEntryAtIndex(0);
-        if (first == null || !UrlUtilities.isNtpUrl(first.getUrl())) return;
-        controller.removeEntryAtIndex(0);
+        WebContents c = tab.getWebContents();
+        if (c == null) return;
+        NavigationController nc = c.getNavigationController();
+        if (nc.getLastCommittedEntryIndex() < 1) return;
+        NavigationEntry first = nc.getEntryAtIndex(0);
+        if (first != null && UrlUtilities.isNtpUrl(first.getUrl())) nc.removeEntryAtIndex(0);
     }
 
     private void settleAddedTab(
             TabModel model, Tab tab, @TabLaunchType int type, @Nullable Tab previous) {
-        if (mActivity.isActivityFinishingOrDestroyed() || tab.isClosing() || tab.isDestroyed()) {
-            return;
-        }
+        if (mActivity.isActivityFinishingOrDestroyed() || tab.isClosing() || tab.isDestroyed()) return;
         if (!isEmptyState(tab)) {
             closeEmptyStates(model, tab);
             updateTabCount();
@@ -1465,21 +1150,16 @@ public final class BoneBrowser {
             if (other != null && other != tab && !other.isClosing()) others = true;
         }
         if (others) {
-            Tab next =
-                    previous != null && previous != tab && !previous.isClosing() ? previous : null;
+            Tab next = previous != null && previous != tab && !previous.isClosing() ? previous : null;
             model.getTabRemover()
                     .closeTabs(
-                            TabClosureParams.closeTab(tab)
-                                    .allowUndo(false)
-                                    .recommendedNextTab(next)
-                                    .build(),
-                            /* allowDialog= */ false);
-            openSearch(/* newTab= */ true, null);
-        } else if ((type == TabLaunchType.FROM_LAUNCHER_SHORTCUT
-                        || type == TabLaunchType.FROM_CHROME_UI)
+                            TabClosureParams.closeTab(tab).allowUndo(false).recommendedNextTab(next).build(),
+                            false);
+            openSearch(true, null);
+        } else if ((type == TabLaunchType.FROM_LAUNCHER_SHORTCUT || type == TabLaunchType.FROM_CHROME_UI)
                 && currentTab() == tab
                 && mLayouts.getActiveLayoutType() != LayoutType.BONE_SWITCHER) {
-            openSearch(/* newTab= */ true, null);
+            openSearch(true, null);
         }
         updateTabCount();
     }
@@ -1488,24 +1168,21 @@ public final class BoneBrowser {
         if (mActivity.isActivityFinishingOrDestroyed()) return;
         BonePinStore.reconcileWithModels(selector);
         BonePinStore.pruneInactiveTabs(mActivity, selector);
-        TabModel model = selector.getModel(/* incognito= */ false);
+        TabModel model = selector.getModel(false);
         Tab current = currentTab();
         boolean showingEmpty = current != null && !current.isIncognito() && isEmptyState(current);
         Tab real = null;
         for (int i = 0; i < model.getCount() && real == null; i++) {
-            Tab tab = model.getTabAt(i);
-            if (tab != null && !tab.isClosing() && !isEmptyState(tab)) real = tab;
+            Tab t = model.getTabAt(i);
+            if (t != null && !t.isClosing() && !isEmptyState(t)) real = t;
         }
         if (real == null) {
-            // Cold start with zero real tabs: go straight into search (120Hz IME lockstep).
-            if (showingEmpty && (mSearch == null || !mSearch.isOpen())) {
-                openSearch(/* newTab= */ true, null);
-            }
+            if (showingEmpty && (mSearch == null || !mSearch.isOpen())) openSearch(true, null);
             updateTabCount();
             return;
         }
         closeEmptyStates(model, real);
-        if (showingEmpty) openSearch(/* newTab= */ true, null);
+        if (showingEmpty) openSearch(true, null);
         updateTabCount();
     }
 
@@ -1515,10 +1192,9 @@ public final class BoneBrowser {
             Tab tab = model.getTabAt(i);
             if (tab != null && tab != restored && isEmptyState(tab)) empty.add(tab);
         }
-        if (empty.isEmpty()) return;
-        model.getTabRemover()
-                .closeTabs(
-                        TabClosureParams.closeTabs(empty).allowUndo(false).build(),
-                        /* allowDialog= */ false);
+        if (!empty.isEmpty()) {
+            model.getTabRemover()
+                    .closeTabs(TabClosureParams.closeTabs(empty).allowUndo(false).build(), false);
+        }
     }
 }

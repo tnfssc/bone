@@ -6,6 +6,7 @@ package org.chromium.bone;
 
 import android.app.Activity;
 import android.content.Context;
+import android.graphics.Insets;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowInsets;
@@ -14,52 +15,46 @@ import org.chromium.base.ContextUtils;
 import org.chromium.build.annotations.NullMarked;
 import org.chromium.build.annotations.Nullable;
 
-import java.lang.ref.WeakReference;
 import java.util.WeakHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 
 /**
- * Minimal host contract between Chromium's toolbar module ({@code ToolbarPhone},
- * {@code ToolbarPositionController}, {@code ToolbarControlContainer},
- * {@code TopToolbarOverlayCoordinator}) and Bone's standalone floating bottom chrome
- * ({@code BoneChromeView} / {@code BoneDockView}).
- *
- * <p>On phones, Bone draws its own five-button translucent floating dock and domain pill directly
- * over full-bleed edge-to-edge web content ({@code mBottomToolbarLayer.getHeight() == 0}).
- * {@code ToolbarPhone} stays {@link View#INVISIBLE} at rest with its natural upstream height
- * (no compositor texture capture, no hairline, no layout jumps), then becomes {@link View#VISIBLE}
- * when search opens to ride the keyboard at 120Hz via {@link BoneImeSync}.
- *
- * <p>Tablets never inflate {@code ToolbarPhone} (they use {@code ToolbarTablet}), so
- * {@link #isInstalledIn}, {@link #floatingBottomBar}, and {@link #suppressesCompositorToolbar}
- * return false there and leave tablets untouched.
+ * Minimal host contract between Chromium's toolbar module and Bone's floating bottom chrome, plus
+ * canonical edge-to-edge dock inset helpers.
  */
 @NullMarked
 public final class BoneBar {
     private BoneBar() {}
 
-    /** Floating dock geometry in dp (shared with BoneDockView and BoneChromeView). */
     public static final float PILL_DP = 54;
     public static final float ROW_TOP_DP = 4;
     public static final float GESTURE_MARGIN_DP = 16;
 
-    /** What reload/forward shows. */
     public static final int NAV_RELOAD = 0;
     public static final int NAV_STOP = 1;
     public static final int NAV_FORWARD = 2;
 
+    /** Resolved bottom/side safe insets shared by floating dock, switcher, and toasts. */
+    public static final class DockInsets {
+        public final int navBottom, gestureLift, sideLeft, sideRight;
+
+        DockInsets(int navBottom, int gestureLift, int sideLeft, int sideRight) {
+            this.navBottom = navBottom;
+            this.gestureLift = gestureLift;
+            this.sideLeft = sideLeft;
+            this.sideRight = sideRight;
+        }
+
+        public int totalBottom() {
+            return navBottom + gestureLift;
+        }
+    }
+
     private static final class Host {
-        // Weak reference so sHosts (WeakHashMap<View, Host>) never pins an Activity via a
-        // value -> key cycle across dark/light theme recreation.
-        final WeakReference<ViewGroup> toolbar;
         @Nullable Runnable onColorChanged;
         int pillColor;
         int toastClearancePx;
         boolean searchVisible;
-
-        Host(ViewGroup toolbar) {
-            this.toolbar = new WeakReference<>(toolbar);
-        }
     }
 
     private static final WeakHashMap<View, Host> sHosts = new WeakHashMap<>();
@@ -80,126 +75,83 @@ public final class BoneBar {
         return null;
     }
 
-    /** Whether Bone's dock owns the phone toolbar in {@code context}'s activity. */
     public static boolean isInstalledIn(Context context) {
         return hostFor(context) != null;
     }
 
-    /**
-     * Whether Bone renders a floating translucent dock over full-bleed edge-to-edge web content
-     * (so {@code ToolbarPositionController}'s bottom layer reserves 0 px of solid page margin).
-     */
     public static boolean floatingBottomBar(Context context) {
         return isInstalledIn(context);
     }
 
-    /**
-     * Suppresses Chromium's compositor toolbar scene layer and software bitmap captures whenever
-     * Bone owns the phone dock: BoneChromeView renders the dock directly as a live Android view.
-     */
     public static boolean suppressesCompositorToolbar(Context context) {
         return isInstalledIn(context);
     }
 
-    /** Bar stays anchored at the bottom on the empty state and while searching. */
     public static boolean keepsBarAtBottom() {
         return true;
     }
 
-    /** Account circle stays hidden (sign-in is off by default). */
     public static boolean showsAccountButton() {
         return false;
     }
 
-    /** Tab group bottom strip is disabled (Bone's switcher shows tabs flat). */
     public static boolean showsTabGroupStrip() {
         return false;
     }
 
     // ---------------------------------------------------------------------------------------
-    // Hooks from ToolbarPhone.
+    // Hooks from ToolbarPhone / ToolbarControlContainer.
 
-    /**
-     * Called once from {@code ToolbarPhone.onFinishInflate()}. Registers this phone toolbar so
-     * Bone controls its resting invisibility and forwards upstream theme colours.
-     */
     public static void registerToolbar(ViewGroup toolbar) {
         if (sHosts.containsKey(toolbar)) return;
-        sHosts.put(toolbar, new Host(toolbar));
+        sHosts.put(toolbar, new Host());
         toolbar.setVisibility(View.INVISIBLE);
     }
 
-    /** Releases the toolbar entry on activity destroy so nothing retains the view hierarchy. */
     public static void unregisterToolbar(View toolbar) {
         Host host = sHosts.remove(toolbar);
         if (host != null) host.onColorChanged = null;
     }
 
-    /**
-     * Maps upstream's visibility requests on {@code ToolbarPhone}: while search is closed,
-     * {@code ToolbarPhone} stays {@link View#INVISIBLE} so it never draws over or behind
-     * {@code BoneChromeView} and never exposes unfocused {@code url_bar} pixels. While search is
-     * active, refuses any upstream race trying to hide {@code ToolbarPhone}.
-     */
     public static int toolbarVisibility(View toolbar, int requested) {
         Host host = sHosts.get(toolbar);
         if (host == null) return requested;
         if (host.searchVisible) return View.VISIBLE;
-        if (requested == View.VISIBLE) return View.INVISIBLE;
-        return requested;
+        return requested == View.VISIBLE ? View.INVISIBLE : requested;
     }
 
-    /**
-     * Prevents {@code BrowserControlsManager} (e.g. after scrolling a page down) or toolbar
-     * transitions from keeping {@code ToolbarControlContainer} invisible while search is open.
-     */
     public static int controlsVisibility(View controls, int requested) {
-        if (requested != View.VISIBLE && isSearchVisibleIn(controls.getContext())) {
-            return View.VISIBLE;
-        }
-        return requested;
+        return (requested != View.VISIBLE && isSearchVisible(controls.getContext()))
+                ? View.VISIBLE
+                : requested;
     }
 
-    /**
-     * Whether {@code ToolbarControlContainer} should pass touches through to views behind it
-     * because Bone owns the phone toolbar and no upstream control child is currently visible.
-     */
     public static boolean passesThroughControlsTouch(
             ViewGroup controls, @Nullable ViewGroup toolbarContainer) {
         Host host = hostFor(controls.getContext());
         if (host == null || host.searchVisible) return false;
-        if (toolbarContainer != null) {
-            for (int i = 0; i < toolbarContainer.getChildCount(); i++) {
-                View child = toolbarContainer.getChildAt(i);
-                if (child != null && child.getVisibility() == View.VISIBLE) return false;
-            }
-        }
-        for (int i = 0; i < controls.getChildCount(); i++) {
-            View child = controls.getChildAt(i);
-            if (child != null
-                    && child != toolbarContainer
-                    && child.getVisibility() == View.VISIBLE) {
-                return false;
-            }
-        }
-        return true;
+        if (toolbarContainer != null && hasVisibleChild(toolbarContainer, null)) return false;
+        return !hasVisibleChild(controls, toolbarContainer);
     }
 
-    /** Whether Bone's search bar is currently visible above the soft keyboard in {@code context}. */
+    private static boolean hasVisibleChild(ViewGroup group, @Nullable View ignore) {
+        for (int i = 0; i < group.getChildCount(); i++) {
+            View child = group.getChildAt(i);
+            if (child != null && child != ignore && child.getVisibility() == View.VISIBLE) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     public static boolean isSearchVisible(Context context) {
         Host host = hostFor(context);
         return host != null && host.searchVisible;
     }
 
-    private static boolean isSearchVisibleIn(Context context) {
-        return isSearchVisible(context);
-    }
-
-    /** Upstream's address-field colour, forwarded to BoneChromeView for theme/incognito sync. */
     public static void onLocationBarColor(ViewGroup toolbar, int color) {
         Host host = sHosts.get(toolbar);
-        if (host == null) return;
-        if (host.pillColor == color) return;
+        if (host == null || host.pillColor == color) return;
         host.pillColor = color;
         if (host.onColorChanged != null) host.onColorChanged.run();
     }
@@ -207,20 +159,15 @@ public final class BoneBar {
     // ---------------------------------------------------------------------------------------
     // Called from BoneChromeView / BoneSearchController / BoneBrowser.
 
-    /** Shows or hides upstream's ToolbarPhone (visible ONLY while search is active). */
     public static void setSearchVisible(View toolbar, boolean visible) {
         Host host = sHosts.get(toolbar);
         if (host == null) return;
         boolean searchChanged = host.searchVisible != visible;
         host.searchVisible = visible;
         if (visible) {
-            // Ensure ToolbarControlContainer and toolbar_container ancestors are visible even if
-            // BrowserControlsManager hid them while the page was scrolled.
             var parent = toolbar.getParent();
             for (int depth = 0; depth < 2 && parent instanceof View ancestor; depth++) {
-                if (ancestor.getVisibility() != View.VISIBLE) {
-                    ancestor.setVisibility(View.VISIBLE);
-                }
+                if (ancestor.getVisibility() != View.VISIBLE) ancestor.setVisibility(View.VISIBLE);
                 if (ancestor.getAlpha() < 1f) ancestor.setAlpha(1f);
                 parent = ancestor.getParent();
             }
@@ -236,13 +183,11 @@ public final class BoneBar {
         if (host != null) host.onColorChanged = listener;
     }
 
-    /** Last colour reported by upstream's ToolbarPhone (0 if none reported yet). */
     public static int pillColor(View toolbar) {
         Host host = sHosts.get(toolbar);
         return host == null ? 0 : host.pillColor;
     }
 
-    /** Reports BoneChromeView's live bottom clearance so BoneToast never overlaps the dock/pill. */
     public static void setToastClearance(View toolbar, int clearancePx) {
         Host host = sHosts.get(toolbar);
         if (host == null) return;
@@ -265,24 +210,47 @@ public final class BoneBar {
         for (Runnable listener : sToastClearanceListeners) listener.run();
     }
 
-    /** Returns the live bottom clearance (px) for BoneToast in {@code context}'s activity. */
     public static int toastClearance(Context context) {
         Host host = hostFor(context);
         return host == null ? 0 : host.toastClearancePx;
     }
 
-    /**
-     * Gesture-nav lift (in px) below the floating dock pill so swipes starting on the dock never
-     * collide with Android 15+'s home/app-switch gesture strip. Zero with 3-button navigation.
-     */
+    /** Computes nav-bar bottom overlap inside {@code view}'s window coordinates, plus gesture lift and cutout sides. */
+    public static DockInsets dockInsets(View view) {
+        WindowInsets insets = view.getRootWindowInsets();
+        if (insets == null) return new DockInsets(0, 0, 0, 0);
+        int navBottom = navBarOverlapPx(view, insets);
+        Insets bars = insets.getInsets(WindowInsets.Type.systemBars());
+        Insets cut = insets.getInsets(WindowInsets.Type.displayCutout());
+        return new DockInsets(
+                navBottom,
+                gestureLiftFor(view, insets),
+                Math.max(bars.left, cut.left),
+                Math.max(bars.right, cut.right));
+    }
+
+    public static int navBarOverlapPx(View view, WindowInsets insets) {
+        int nav = insets.getInsets(WindowInsets.Type.navigationBars()).bottom;
+        if (nav <= 0) return 0;
+        int rootH = view.getRootView().getHeight();
+        if (rootH <= 0 || view.getHeight() <= 0) return nav;
+        int[] loc = new int[2];
+        view.getLocationInWindow(loc);
+        int alreadyAboveBottom = Math.max(0, rootH - (loc[1] + view.getHeight()));
+        return Math.max(0, nav - alreadyAboveBottom);
+    }
+
+    /** Gesture-nav lift (px) below the floating dock so swipes never collide with Android's home strip. */
     public static int gestureLiftFor(View view) {
         WindowInsets insets = view.getRootWindowInsets();
-        if (insets == null) return 0;
+        return insets == null ? 0 : gestureLiftFor(view, insets);
+    }
+
+    private static int gestureLiftFor(View view, WindowInsets insets) {
         int gestures = insets.getInsets(WindowInsets.Type.mandatorySystemGestures()).bottom;
         int nav = insets.getInsets(WindowInsets.Type.navigationBars()).bottom;
-        var sys = insets.getInsets(WindowInsets.Type.systemGestures());
-        boolean gestureNav = gestures > nav || sys.left > 0 || sys.right > 0;
-        if (!gestureNav) return 0;
+        Insets sys = insets.getInsets(WindowInsets.Type.systemGestures());
+        if (!(gestures > nav || sys.left > 0 || sys.right > 0)) return 0;
         float density = view.getResources().getDisplayMetrics().density;
         return Math.max(0, gestures - nav) + Math.round(GESTURE_MARGIN_DP * density);
     }

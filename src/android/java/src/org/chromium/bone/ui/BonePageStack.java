@@ -17,12 +17,8 @@ import org.chromium.build.annotations.NullMarked;
 import org.chromium.build.annotations.Nullable;
 
 /**
- * Zero-overlap full-width side-by-side navigation viewport inside a bottom sheet.
- *
- * <p>Measures child 0 (Home) naturally and locks any pushed {@link SheetPage} (History, Downloads)
- * to Home's exact measured height so sheet size never jumps on push, pop, or IME resize. Both
- * outgoing and incoming views stay at {@code alpha = 1f} while translating {@code 0 -> -w} and
- * {@code +w -> 0}.
+ * Zero-overlap full-width side-by-side navigation viewport inside a bottom sheet. Locks pushed
+ * {@link BoneSheetHost.Page}s to Home's exact measured height so sheet size never jumps.
  */
 @NullMarked
 public final class BonePageStack extends FrameLayout {
@@ -34,13 +30,11 @@ public final class BonePageStack extends FrameLayout {
 
     private final View mHomeView;
     private final Listener mListener;
-    private @Nullable SheetPage mActiveSubPage;
+    private BoneSheetHost.@Nullable Page mActiveSubPage;
     private @Nullable ValueAnimator mSlideAnim;
     private boolean mClosingSubPage;
     private float mProgress;
-    private int mSidePadL;
-    private int mSidePadR;
-    private int mBottomPadPx;
+    private int mSidePadL, mSidePadR, mBottomPadPx;
 
     public BonePageStack(Context context, View homeView, Listener listener) {
         super(context);
@@ -55,10 +49,6 @@ public final class BonePageStack extends FrameLayout {
         return mActiveSubPage != null;
     }
 
-    public boolean isClosingSubPage() {
-        return mClosingSubPage;
-    }
-
     public boolean isAtHome() {
         return mActiveSubPage == null && mProgress < 0.01f;
     }
@@ -67,15 +57,10 @@ public final class BonePageStack extends FrameLayout {
         return mProgress;
     }
 
-    public @Nullable SheetPage activeSubPage() {
-        return mActiveSubPage;
-    }
-
     public @Nullable ScrollView activeScrollView(@Nullable ScrollView homeScroll) {
-        if (mActiveSubPage != null && !mClosingSubPage) {
-            return mActiveSubPage.scrollView();
-        }
-        return homeScroll;
+        return (mActiveSubPage != null && !mClosingSubPage)
+                ? mActiveSubPage.scrollView()
+                : homeScroll;
     }
 
     public void setPaddingMetrics(int sidePadL, int sidePadR, int bottomPadPx) {
@@ -88,13 +73,17 @@ public final class BonePageStack extends FrameLayout {
         }
     }
 
-    public void push(SheetPage page) {
-        if (mActiveSubPage != null) {
-            cancelAnim();
-            removeView(mActiveSubPage.view());
-            mActiveSubPage.destroy();
-            mActiveSubPage = null;
-        }
+    public void setActiveBottomPadding(int bottomPadPx) {
+        mBottomPadPx = bottomPadPx;
+        if (mActiveSubPage != null) mActiveSubPage.setBottomPadding(bottomPadPx);
+    }
+
+    public void hideActiveKeyboard() {
+        if (mActiveSubPage != null) mActiveSubPage.hideKeyboard();
+    }
+
+    public void push(BoneSheetHost.Page page) {
+        clearSubPage();
         mClosingSubPage = false;
         mActiveSubPage = page;
         View subView = page.view();
@@ -111,88 +100,62 @@ public final class BonePageStack extends FrameLayout {
                 () -> {
                     if (mActiveSubPage != page || mClosingSubPage) return;
                     applySlide(0f);
-                    ValueAnimator anim = ValueAnimator.ofFloat(0f, 1f);
-                    anim.setDuration(240L);
-                    anim.setInterpolator(SLIDE_EASE);
-                    anim.addUpdateListener(a -> applySlide((float) a.getAnimatedValue()));
-                    anim.addListener(
-                            new AnimatorListenerAdapter() {
-                                private boolean mCancelled;
-
-                                @Override
-                                public void onAnimationCancel(Animator animation) {
-                                    mCancelled = true;
-                                }
-
-                                @Override
-                                public void onAnimationEnd(Animator animation) {
-                                    if (mSlideAnim == animation) mSlideAnim = null;
-                                    if (!mCancelled && mActiveSubPage == page && !mClosingSubPage) {
-                                        applySlide(1f);
-                                        mHomeView.setVisibility(View.INVISIBLE);
-                                    }
+                    animateSlide(
+                            0f,
+                            1f,
+                            240L,
+                            cancelled -> {
+                                if (!cancelled && mActiveSubPage == page && !mClosingSubPage) {
+                                    applySlide(1f);
+                                    mHomeView.setVisibility(View.INVISIBLE);
                                 }
                             });
-                    mSlideAnim = anim;
-                    anim.start();
                 });
     }
 
     public boolean pop() {
-        SheetPage outgoing = mActiveSubPage;
+        BoneSheetHost.Page outgoing = mActiveSubPage;
         if (outgoing == null || mClosingSubPage) return false;
         mClosingSubPage = true;
         outgoing.hideKeyboard();
         cancelAnim();
 
         mHomeView.setVisibility(View.VISIBLE);
-        if (mHomeView instanceof ScrollView sv) {
-            sv.scrollTo(0, 0);
-        }
+        if (mHomeView instanceof ScrollView sv) sv.scrollTo(0, 0);
         float startP = mProgress;
-        ValueAnimator anim = ValueAnimator.ofFloat(startP, 0f);
-        anim.setDuration(Math.max(120L, Math.round(220f * startP)));
-        anim.setInterpolator(SLIDE_EASE);
-        anim.addUpdateListener(a -> applySlide((float) a.getAnimatedValue()));
-        anim.addListener(
-                new AnimatorListenerAdapter() {
-                    private boolean mCancelled;
-
-                    @Override
-                    public void onAnimationCancel(Animator animation) {
-                        mCancelled = true;
+        animateSlide(
+                startP,
+                0f,
+                Math.max(120L, Math.round(220f * startP)),
+                cancelled -> {
+                    if (mActiveSubPage == outgoing) {
+                        removeView(outgoing.view());
+                        outgoing.destroy();
+                        mActiveSubPage = null;
                     }
-
-                    @Override
-                    public void onAnimationEnd(Animator animation) {
-                        if (mSlideAnim == animation) mSlideAnim = null;
-                        if (mActiveSubPage == outgoing) {
-                            removeView(outgoing.view());
-                            outgoing.destroy();
-                            mActiveSubPage = null;
-                        }
-                        mClosingSubPage = false;
-                        mProgress = 0f;
-                        mHomeView.setTranslationX(0f);
-                        mHomeView.setAlpha(1f);
-                        mHomeView.setVisibility(View.VISIBLE);
-                        mListener.onStackChanged(false, 0f);
-                    }
+                    mClosingSubPage = false;
+                    mProgress = 0f;
+                    mHomeView.setTranslationX(0f);
+                    mHomeView.setAlpha(1f);
+                    mHomeView.setVisibility(View.VISIBLE);
+                    mListener.onStackChanged(false, 0f);
                 });
-        mSlideAnim = anim;
-        anim.start();
         return true;
     }
 
     public void destroy() {
+        clearSubPage();
+        mClosingSubPage = false;
+        mProgress = 0f;
+    }
+
+    private void clearSubPage() {
         cancelAnim();
         if (mActiveSubPage != null) {
             removeView(mActiveSubPage.view());
             mActiveSubPage.destroy();
             mActiveSubPage = null;
         }
-        mClosingSubPage = false;
-        mProgress = 0f;
     }
 
     private void cancelAnim() {
@@ -202,10 +165,34 @@ public final class BonePageStack extends FrameLayout {
         }
     }
 
+    private void animateSlide(
+            float from, float to, long durationMs, java.util.function.Consumer<Boolean> onEnd) {
+        ValueAnimator anim = ValueAnimator.ofFloat(from, to);
+        anim.setDuration(durationMs);
+        anim.setInterpolator(SLIDE_EASE);
+        anim.addUpdateListener(a -> applySlide((float) a.getAnimatedValue()));
+        anim.addListener(
+                new AnimatorListenerAdapter() {
+                    private boolean mCancelled;
+
+                    @Override
+                    public void onAnimationCancel(Animator a) {
+                        mCancelled = true;
+                    }
+
+                    @Override
+                    public void onAnimationEnd(Animator a) {
+                        if (mSlideAnim == a) mSlideAnim = null;
+                        onEnd.accept(mCancelled);
+                    }
+                });
+        mSlideAnim = anim;
+        anim.start();
+    }
+
     private void applySlide(float progress) {
         mProgress = Math.max(0f, Math.min(1f, progress));
-        float w = getWidth();
-        if (w <= 0f) w = getResources().getDisplayMetrics().widthPixels;
+        float w = getWidth() > 0 ? getWidth() : getResources().getDisplayMetrics().widthPixels;
         mHomeView.setTranslationX(-mProgress * w);
         mHomeView.setAlpha(1f);
         if (mActiveSubPage != null) {
@@ -218,8 +205,7 @@ public final class BonePageStack extends FrameLayout {
 
     @Override
     protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
-        int count = getChildCount();
-        if (count == 0) {
+        if (getChildCount() == 0) {
             super.onMeasure(widthMeasureSpec, heightMeasureSpec);
             return;
         }
@@ -230,16 +216,12 @@ public final class BonePageStack extends FrameLayout {
                         ? MeasureSpec.getSize(widthMeasureSpec)
                         : home.getMeasuredWidth();
         int height = home.getMeasuredHeight();
-        if (MeasureSpec.getMode(heightMeasureSpec) == MeasureSpec.AT_MOST) {
-            height = Math.min(height, MeasureSpec.getSize(heightMeasureSpec));
-        } else if (MeasureSpec.getMode(heightMeasureSpec) == MeasureSpec.EXACTLY) {
-            height = MeasureSpec.getSize(heightMeasureSpec);
-        }
+        int hMode = MeasureSpec.getMode(heightMeasureSpec);
+        if (hMode == MeasureSpec.AT_MOST) height = Math.min(height, MeasureSpec.getSize(heightMeasureSpec));
+        else if (hMode == MeasureSpec.EXACTLY) height = MeasureSpec.getSize(heightMeasureSpec);
         int exactW = MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY);
         int exactH = MeasureSpec.makeMeasureSpec(height, MeasureSpec.EXACTLY);
-        for (int i = 1; i < count; i++) {
-            getChildAt(i).measure(exactW, exactH);
-        }
+        for (int i = 1; i < getChildCount(); i++) getChildAt(i).measure(exactW, exactH);
         setMeasuredDimension(width, height);
     }
 }

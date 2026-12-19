@@ -22,7 +22,7 @@ CORE_FILES=(
   "$ANNOT_DIR/NullUnmarked.java"
 )
 
-# Collect pure-Java core sources (all files under motion/, ui/BoneFormatters.java, shell/, switcher/, data/ that have no android.* deps)
+# Collect pure-Java core sources (all files under motion/, ui/BoneFormatters.java, shell/, switcher/, qr/ that have no android.* deps)
 while IFS= read -r f; do
   if ! grep -qE '^import (android\.|androidx\.|org\.chromium\.(base|chrome|components|content|ui|url)\.)' "$f"; then
     CORE_FILES+=("$f")
@@ -31,7 +31,7 @@ done < <(find "$CORE_SRC" -type f -name '*.java' \( \
   -path '*/motion/*' -o \
   -path '*/shell/*' -o \
   -path '*/switcher/*' -o \
-  -path '*/data/*' -o \
+  -path '*/qr/*' -o \
   -name 'BoneFormatters.java' \
 \) | sort)
 

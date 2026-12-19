@@ -8,14 +8,9 @@ import android.view.View;
 
 import org.chromium.build.annotations.NullMarked;
 
-/**
- * Single {@link View#postOnAnimation(Runnable)} frame driver with clamped {@code System.nanoTime()}
- * delta seconds. Replaces the duplicated choreographer/nanoTime loops previously copy-pasted across
- * {@code BoneChromeView}, {@code BoneControlCenter}, and sheet controllers.
- */
+/** Single {@link View#postOnAnimation} VSYNC loop with clamped {@code nanoTime()} delta seconds. */
 @NullMarked
 public final class SpringDriver {
-    /** Frame tick callback; return {@code true} to keep running on the next VSYNC. */
     public interface Callback {
         boolean onFrame(float dtSec);
     }
@@ -31,7 +26,6 @@ public final class SpringDriver {
         mCallback = callback;
     }
 
-    /** Schedules the next VSYNC tick if not already queued. */
     public void start() {
         if (mQueued) return;
         mQueued = true;
@@ -39,30 +33,24 @@ public final class SpringDriver {
         mHost.postOnAnimation(mTick);
     }
 
-    /** Stops any pending VSYNC tick immediately. */
     public void stop() {
         mQueued = false;
         mLastNanos = 0L;
         mHost.removeCallbacks(mTick);
     }
 
-    public boolean isRunning() {
-        return mQueued;
-    }
-
     private void step() {
         mQueued = false;
         long now = System.nanoTime();
         float dt =
-                mLastNanos == 0L
-                        ? 1f / 60f
-                        : Spring1D.clampDt((now - mLastNanos) / 1_000_000_000f);
+                mLastNanos == 0L ? 1f / 60f : Spring1D.clampDt((now - mLastNanos) / 1_000_000_000f);
         mLastNanos = now;
-        boolean keepGoing = mCallback.onFrame(dt);
-        if (keepGoing && !mQueued) {
-            mQueued = true;
-            mHost.postOnAnimation(mTick);
-        } else if (!keepGoing) {
+        if (mCallback.onFrame(dt)) {
+            if (!mQueued) {
+                mQueued = true;
+                mHost.postOnAnimation(mTick);
+            }
+        } else {
             mLastNanos = 0L;
         }
     }

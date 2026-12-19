@@ -6,12 +6,9 @@ package org.chromium.bone;
 
 import android.animation.ValueAnimator;
 import android.app.Activity;
-import android.content.ClipData;
-import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
 import android.graphics.Canvas;
-import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.RectF;
 import android.net.Uri;
@@ -21,7 +18,6 @@ import android.os.SystemClock;
 import android.text.TextUtils;
 import android.text.format.DateFormat;
 import android.text.format.Formatter;
-import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.FrameLayout;
@@ -29,13 +25,15 @@ import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
+import org.chromium.bone.ui.BoneAccent;
 import org.chromium.bone.ui.BoneFormatters;
-import org.chromium.bone.ui.BoneIconDrawable;
+import org.chromium.bone.ui.BoneHaptics;
+import org.chromium.bone.ui.BoneIconDrawable.Glyph;
+import org.chromium.bone.ui.BoneMenu;
 import org.chromium.bone.ui.BoneSheetHost;
 import org.chromium.bone.ui.BoneSurfaces;
 import org.chromium.bone.ui.BoneTheme;
 import org.chromium.bone.ui.BoneUiKit;
-import org.chromium.bone.ui.SheetPage;
 import org.chromium.build.annotations.NullMarked;
 import org.chromium.build.annotations.Nullable;
 import org.chromium.chrome.browser.app.ChromeActivity;
@@ -62,40 +60,25 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.function.Consumer;
 
-/**
- * Bone's native Downloads manager — built as a pure {@link SheetPage} backed by Chromium's {@link
- * OfflineContentProvider} for live resumable download controls (Pause, Resume, Retry, Cancel, Open,
- * Share, Delete). Mounted in-place inside {@link BoneControlCenter}'s {@link
- * org.chromium.bone.ui.BonePageStack} or standalone inside {@link BoneSheetHost} via {@link
- * #tryShow} (upgrading standalone Downloads to full-body spring drag-to-dismiss & predictive Back).
- */
+/** Native Downloads manager page (mounted inside Control Center or standalone via {@link #tryShow}). */
 @NullMarked
-public final class BoneDownloadsSheet implements SheetPage {
-    private static final int FILTER_ALL = 0;
-    private static final int FILTER_ACTIVE = 1;
-    private static final int FILTER_COMPLETED = 2;
+public final class BoneDownloadsSheet implements BoneSheetHost.Page {
+    private static final int FILTER_ALL = 0, FILTER_ACTIVE = 1, FILTER_COMPLETED = 2;
     private static final long RENDER_COALESCE_MS = 160L;
-
     private static @Nullable BoneSheetHost sStandaloneHost;
 
     private final ChromeActivity mActivity;
     private final BoneTheme mTheme;
-    private final Runnable mOnBack;
-
-    private final LinearLayout mRoot;
+    private final LinearLayout mRoot, mFilterRow, mContent;
     private final TextView mSubtitle;
-    private final LinearLayout mFilterRow;
     private final ScrollView mScroll;
-    private final LinearLayout mContent;
 
     private final Handler mHandler = new Handler(Looper.getMainLooper());
     private final Map<String, OfflineItem> mItems = new LinkedHashMap<>();
     private @Nullable OfflineContentProvider mProvider;
     private int mFilter = FILTER_ALL;
-    private boolean mDestroyed;
-    private boolean mRenderPending;
+    private boolean mDestroyed, mRenderPending;
     private long mLastRenderMs;
     private @Nullable BoneMenu mActiveMenu;
 
@@ -113,7 +96,7 @@ public final class BoneDownloadsSheet implements SheetPage {
                     boolean changed = false;
                     for (OfflineItem item : items) {
                         if (acceptItem(item)) {
-                            mItems.put(keyFor(item), item);
+                            mItems.put(keyFor(item.id), item);
                             changed = true;
                         }
                     }
@@ -126,8 +109,8 @@ public final class BoneDownloadsSheet implements SheetPage {
                 }
 
                 @Override
-                public void onItemUpdated(OfflineItem item, UpdateDelta updateDelta) {
-                    String key = keyFor(item);
+                public void onItemUpdated(OfflineItem item, UpdateDelta delta) {
+                    String key = keyFor(item.id);
                     if (acceptItem(item)) {
                         OfflineItem prev = mItems.put(key, item);
                         scheduleRender(prev == null || prev.state != item.state);
@@ -137,181 +120,88 @@ public final class BoneDownloadsSheet implements SheetPage {
                 }
             };
 
-    /** Upstream hook called from {@code DownloadUtils.showDownloadManager}. */
     public static boolean tryShow(
             @Nullable Activity activity, @Nullable OtrProfileId otrProfileId) {
-        if (!(activity instanceof ChromeActivity chromeActivity)
-                || chromeActivity.isActivityFinishingOrDestroyed()) {
+        if (!(activity instanceof ChromeActivity ca) || ca.isActivityFinishingOrDestroyed()) {
             return false;
         }
         Profile profile = null;
         try {
             Profile regular = ProfileManager.getLastUsedRegularProfile();
-            if (OtrProfileId.isOffTheRecord(otrProfileId) && otrProfileId != null) {
-                profile = regular.getOffTheRecordProfile(otrProfileId, false);
-            } else {
-                profile = regular;
-            }
+            profile =
+                    (OtrProfileId.isOffTheRecord(otrProfileId) && otrProfileId != null)
+                            ? regular.getOffTheRecordProfile(otrProfileId, false)
+                            : regular;
         } catch (Throwable ignored) {
         }
-        show(chromeActivity, profile);
+        if (sStandaloneHost != null) sStandaloneHost.dismissImmediate();
+        BoneTheme theme = BoneTheme.resolve(ca, profile != null && profile.isOffTheRecord());
+        sStandaloneHost =
+                BoneSheetHost.showStandalonePage(
+                        ca,
+                        theme,
+                        host ->
+                                new BoneDownloadsSheet(
+                                        ca, theme, false, () -> host.dismissAnimated(null)));
         return true;
     }
 
-    static void show(ChromeActivity activity, @Nullable Profile profile) {
-        if (activity.isActivityFinishingOrDestroyed()) return;
-        if (sStandaloneHost != null) {
-            sStandaloneHost.dismissImmediate();
-            sStandaloneHost = null;
-        }
-        boolean incognito = profile != null && profile.isOffTheRecord();
-        BoneTheme theme = BoneTheme.resolve(activity, incognito);
-        BoneSheetHost[] holder = new BoneSheetHost[1];
-        BoneDownloadsSheet[] pageHolder = new BoneDownloadsSheet[1];
-
-        BoneSheetHost host =
-                new BoneSheetHost(
-                        activity,
-                        theme,
-                        BoneSheetHost.Mode.BOTTOM_DOCKED,
-                        /* showDragHandle= */ true,
-                        /* customCardFill= */ null,
-                        new BoneSheetHost.Delegate() {
-                            @Override
-                            public @Nullable ScrollView activeScrollView() {
-                                return pageHolder[0] != null ? pageHolder[0].scrollView() : null;
-                            }
-
-                            @Override
-                            public void onInsetsChanged(
-                                    int sideL,
-                                    int sideR,
-                                    int navBottomPx,
-                                    int imeBottomPx,
-                                    boolean fullW) {
-                                if (pageHolder[0] != null) {
-                                    pageHolder[0].setHorizontalPadding(sideL, sideR);
-                                    pageHolder[0].setBottomPadding(
-                                            theme.dp(24) + (imeBottomPx > 0 ? 0 : navBottomPx));
-                                }
-                            }
-
-                            @Override
-                            public void onDismissed() {
-                                if (pageHolder[0] != null) pageHolder[0].destroy();
-                                if (sStandaloneHost == holder[0]) sStandaloneHost = null;
-                            }
-                        });
-        holder[0] = host;
-        BoneDownloadsSheet page =
-                new BoneDownloadsSheet(
-                        activity,
-                        theme,
-                        /* showBackButton= */ false,
-                        () -> host.dismissAnimated(null));
-        pageHolder[0] = page;
-        int maxH = Math.round(activity.getResources().getDisplayMetrics().heightPixels * 0.84f);
-        host.sheetContainer().addView(page.view(), new LinearLayout.LayoutParams(-1, maxH));
-        sStandaloneHost = host;
-        host.show();
-    }
-
-    static SheetPage createPage(
-            ChromeActivity activity,
-            @Nullable Profile profile,
-            Runnable onBack,
-            Consumer<Runnable> unusedDismissAndRun) {
-        boolean incognito = profile != null && profile.isOffTheRecord();
-        BoneTheme theme = BoneTheme.resolve(activity, incognito);
-        return new BoneDownloadsSheet(activity, theme, /* showBackButton= */ true, onBack);
+    public static BoneSheetHost.Page createPage(
+            ChromeActivity activity, @Nullable Profile profile, Runnable onBack) {
+        BoneTheme theme = BoneTheme.resolve(activity, profile != null && profile.isOffTheRecord());
+        return new BoneDownloadsSheet(activity, theme, true, onBack);
     }
 
     private BoneDownloadsSheet(
             ChromeActivity activity, BoneTheme theme, boolean showBackButton, Runnable onBack) {
         mActivity = activity;
         mTheme = theme;
-        mOnBack = onBack;
 
-        mRoot = new LinearLayout(activity);
-        mRoot.setOrientation(LinearLayout.VERTICAL);
+        mRoot = BoneUiKit.col(activity);
         mRoot.setPadding(mTheme.dp(16), mTheme.dp(4), mTheme.dp(16), 0);
 
-        // Header row.
-        LinearLayout header = new LinearLayout(activity);
-        header.setOrientation(LinearLayout.HORIZONTAL);
-        header.setGravity(Gravity.CENTER_VERTICAL);
-        header.setPadding(0, mTheme.dp(4), 0, mTheme.dp(10));
-
-        if (showBackButton) {
-            View backBtn =
-                    BoneUiKit.iconCircleButton(
-                            activity,
-                            mTheme,
-                            BoneIconDrawable.Glyph.BACK_CHEVRON,
-                            mTheme.ink,
-                            mTheme.surfaceBg,
-                            36,
-                            18,
-                            "Back",
-                            mOnBack);
-            LinearLayout.LayoutParams bLp =
-                    new LinearLayout.LayoutParams(mTheme.dp(36), mTheme.dp(36));
-            bLp.setMarginEnd(mTheme.dp(12));
-            header.addView(backBtn, bLp);
-        }
-
-        LinearLayout titleCol = new LinearLayout(activity);
-        titleCol.setOrientation(LinearLayout.VERTICAL);
-        TextView title = new TextView(activity);
-        title.setText("Downloads");
-        title.setTextColor(mTheme.ink);
-        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f);
-        title.setTypeface(BoneTheme.TYPE_MEDIUM_BOLD);
-        titleCol.addView(title);
-
-        mSubtitle = new TextView(activity);
-        mSubtitle.setText("Interrupted downloads resume automatically");
-        mSubtitle.setTextColor(mTheme.subInk);
-        mSubtitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
-        mSubtitle.setTypeface(BoneTheme.TYPE_REGULAR);
-        LinearLayout.LayoutParams subLp = new LinearLayout.LayoutParams(-2, -2);
+        mSubtitle =
+                BoneUiKit.text(
+                        activity,
+                        "Interrupted downloads resume automatically",
+                        12.5f,
+                        mTheme.subInk,
+                        BoneTheme.TYPE_REGULAR);
+        LinearLayout.LayoutParams subLp = BoneUiKit.lp(-2, -2);
         subLp.topMargin = mTheme.dp(2);
-        titleCol.addView(mSubtitle, subLp);
-        header.addView(titleCol, new LinearLayout.LayoutParams(0, -2, 1f));
+        mSubtitle.setLayoutParams(subLp);
 
-        if (!showBackButton) {
-            View closeBtn =
-                    BoneUiKit.iconCircleButton(
-                            activity,
-                            mTheme,
-                            BoneIconDrawable.Glyph.CLOSE,
-                            mTheme.ink,
-                            mTheme.surfaceBg,
-                            36,
-                            16,
-                            "Close",
-                            mOnBack);
-            header.addView(closeBtn, new LinearLayout.LayoutParams(mTheme.dp(36), mTheme.dp(36)));
-        }
-        mRoot.addView(header, new LinearLayout.LayoutParams(-1, -2));
+        View closeBtn =
+                showBackButton
+                        ? null
+                        : BoneUiKit.iconCircleButton(
+                                activity, mTheme, Glyph.CLOSE, mTheme.ink, mTheme.surfaceBg,
+                                36, 16, "Close", onBack);
+        LinearLayout header =
+                BoneUiKit.sheetHeader(
+                        activity,
+                        mTheme,
+                        "Downloads",
+                        mSubtitle,
+                        showBackButton ? Glyph.BACK_CHEVRON : null,
+                        "Back",
+                        onBack,
+                        closeBtn);
+        header.setPadding(0, mTheme.dp(4), 0, mTheme.dp(10));
+        mRoot.addView(header, BoneUiKit.lp(-1, -2));
 
-        // Filter chips: All | Active | Completed.
-        mFilterRow = new LinearLayout(activity);
-        mFilterRow.setOrientation(LinearLayout.HORIZONTAL);
-        mFilterRow.setGravity(Gravity.CENTER_VERTICAL);
-        LinearLayout.LayoutParams frLp = new LinearLayout.LayoutParams(-1, -2);
+        mFilterRow = BoneUiKit.row(activity, Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams frLp = BoneUiKit.lp(-1, -2);
         frLp.bottomMargin = mTheme.dp(10);
         mRoot.addView(mFilterRow, frLp);
 
-        // Scrollable list.
         mScroll = new ScrollView(activity);
         mScroll.setVerticalScrollBarEnabled(false);
         mScroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
-        mContent = new LinearLayout(activity);
-        mContent.setOrientation(LinearLayout.VERTICAL);
+        mContent = BoneUiKit.col(activity);
         mContent.setPadding(0, mTheme.dp(4), 0, mTheme.dp(24));
         mScroll.addView(mContent, new FrameLayout.LayoutParams(-1, -2));
-        mRoot.addView(mScroll, new LinearLayout.LayoutParams(-1, 0, 1f));
+        mRoot.addView(mScroll, BoneUiKit.lpWeight(-1, 0, 1f));
 
         rebuildFilterChips(0);
         connectProvider();
@@ -364,7 +254,7 @@ public final class BoneDownloadsSheet implements SheetPage {
                         mItems.clear();
                         if (items != null) {
                             for (OfflineItem item : items) {
-                                if (acceptItem(item)) mItems.put(keyFor(item), item);
+                                if (acceptItem(item)) mItems.put(keyFor(item.id), item);
                             }
                         }
                         renderList();
@@ -375,9 +265,10 @@ public final class BoneDownloadsSheet implements SheetPage {
     }
 
     private boolean acceptItem(@Nullable OfflineItem item) {
-        if (item == null || item.id == null) return false;
-        if (item.isTransient || item.isSuggested || item.externallyRemoved) return false;
-        if (item.isOffTheRecord && !mTheme.incognito) return false;
+        if (item == null || item.id == null || item.isTransient || item.isSuggested
+                || item.externallyRemoved || (item.isOffTheRecord && !mTheme.incognito)) {
+            return false;
+        }
         String ns = item.id.namespace != null ? item.id.namespace : "";
         return ns.startsWith("LEGACY_DOWNLOAD")
                 || ns.contains("DOWNLOAD")
@@ -401,69 +292,63 @@ public final class BoneDownloadsSheet implements SheetPage {
     private void rebuildFilterChips(int activeCount) {
         mFilterRow.removeAllViews();
         addFilterChip("All", FILTER_ALL);
-        addFilterChip(activeCount > 0 ? ("Active · " + activeCount) : "Active", FILTER_ACTIVE);
+        addFilterChip(activeCount > 0 ? "Active · " + activeCount : "Active", FILTER_ACTIVE);
         addFilterChip("Completed", FILTER_COMPLETED);
     }
 
     private void addFilterChip(String label, int filter) {
-        boolean selected = mFilter == filter;
-        TextView chip = new TextView(mActivity);
-        chip.setText(label);
-        chip.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
-        chip.setTypeface(selected ? BoneTheme.TYPE_MEDIUM_BOLD : BoneTheme.TYPE_REGULAR);
+        boolean sel = mFilter == filter;
         int bg =
-                selected
+                sel
                         ? BoneAccent.activeChipFill(mActivity, mTheme.dark, mTheme.incognito)
                         : mTheme.surfaceBg;
         int fg =
-                selected
+                sel
                         ? BoneAccent.activeChipInk(mActivity, mTheme.dark, mTheme.incognito)
                         : mTheme.ink;
-        chip.setTextColor(fg);
+        TextView chip =
+                BoneUiKit.text(
+                        mActivity,
+                        label,
+                        13f,
+                        fg,
+                        sel ? BoneTheme.TYPE_MEDIUM_BOLD : BoneTheme.TYPE_REGULAR);
         chip.setPadding(mTheme.dp(14), mTheme.dp(7), mTheme.dp(14), mTheme.dp(7));
         chip.setBackground(BoneSurfaces.rippleRounded(bg, mTheme.ripple, mTheme.dp(100)));
-        chip.setOnClickListener(
-                v -> {
+        BoneUiKit.onClickHaptic(
+                chip,
+                () -> {
                     if (mFilter == filter) return;
                     mFilter = filter;
-                    BoneHaptics.tick(v);
                     renderList();
                 });
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
+        LinearLayout.LayoutParams lp = BoneUiKit.lp(-2, -2);
         lp.setMarginEnd(mTheme.dp(8));
         mFilterRow.addView(chip, lp);
     }
 
     private void renderList() {
         if (mDestroyed) return;
-        List<OfflineItem> active = new ArrayList<>();
-        List<OfflineItem> completed = new ArrayList<>();
-        long totalCompletedBytes = 0L;
-
+        List<OfflineItem> active = new ArrayList<>(), completed = new ArrayList<>();
+        long totalBytes = 0L;
         for (OfflineItem item : mItems.values()) {
             if (item.state == OfflineItemState.COMPLETE) {
                 completed.add(item);
-                if (item.totalSizeBytes > 0) totalCompletedBytes += item.totalSizeBytes;
+                if (item.totalSizeBytes > 0) totalBytes += item.totalSizeBytes;
             } else {
                 active.add(item);
             }
         }
         Collections.sort(active, (a, b) -> Long.compare(b.creationTimeMs, a.creationTimeMs));
-        Collections.sort(
-                completed,
-                (a, b) ->
-                        Long.compare(
-                                b.completionTimeMs > 0 ? b.completionTimeMs : b.creationTimeMs,
-                                a.completionTimeMs > 0 ? a.completionTimeMs : a.creationTimeMs));
+        Collections.sort(completed, (a, b) -> Long.compare(itemTime(b), itemTime(a)));
 
         rebuildFilterChips(active.size());
-        updateSubtitle(active.size(), completed.size(), totalCompletedBytes);
+        updateSubtitle(active.size(), completed.size(), totalBytes);
 
         mContent.removeAllViews();
         boolean showActive = (mFilter == FILTER_ALL || mFilter == FILTER_ACTIVE) && !active.isEmpty();
         boolean showCompleted =
                 (mFilter == FILTER_ALL || mFilter == FILTER_COMPLETED) && !completed.isEmpty();
-
         if (!showActive && !showCompleted) {
             String title =
                     mFilter == FILTER_ACTIVE
@@ -475,10 +360,10 @@ public final class BoneDownloadsSheet implements SheetPage {
                     BoneUiKit.emptyState(
                             mActivity,
                             mTheme,
-                            BoneIconDrawable.Glyph.DOWNLOAD_TRAY,
+                            Glyph.DOWNLOADS,
                             title,
                             "Files you download appear here. Paused or interrupted downloads resume right where they left off."),
-                    new LinearLayout.LayoutParams(-1, -2));
+                    BoneUiKit.lp(-1, -2));
             return;
         }
 
@@ -489,9 +374,9 @@ public final class BoneDownloadsSheet implements SheetPage {
                             mTheme,
                             active.size() == 1 ? "Active Download" : "Active Downloads"));
             for (OfflineItem item : active) {
-                LinearLayout.LayoutParams cardLp = new LinearLayout.LayoutParams(-1, -2);
-                cardLp.bottomMargin = mTheme.dp(10);
-                mContent.addView(buildActiveCard(item), cardLp);
+                LinearLayout.LayoutParams lp = BoneUiKit.lp(-1, -2);
+                lp.bottomMargin = mTheme.dp(10);
+                mContent.addView(buildActiveCard(item), lp);
             }
         }
 
@@ -499,17 +384,19 @@ public final class BoneDownloadsSheet implements SheetPage {
             long now = System.currentTimeMillis();
             Map<String, List<OfflineItem>> groups = new LinkedHashMap<>();
             for (OfflineItem item : completed) {
-                long ts = item.completionTimeMs > 0 ? item.completionTimeMs : item.creationTimeMs;
-                String bucket =
-                        ts > 0
-                                ? BoneFormatters.dateBucket(ts, now, /* includeThisWeek= */ false)
-                                : "Earlier";
+                long ts = itemTime(item);
+                String bucket = ts > 0 ? BoneFormatters.dateBucket(ts, now, false) : "Earlier";
                 groups.computeIfAbsent(bucket, k -> new ArrayList<>()).add(item);
             }
-            for (Map.Entry<String, List<OfflineItem>> entry : groups.entrySet()) {
+            for (var entry : groups.entrySet()) {
                 mContent.addView(BoneUiKit.sectionHeader(mActivity, mTheme, entry.getKey()));
-                LinearLayout card = buildCompletedGroupCard(entry.getValue());
-                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+                LinearLayout card = BoneUiKit.groupedCard(mActivity, mTheme);
+                List<OfflineItem> list = entry.getValue();
+                for (int i = 0; i < list.size(); i++) {
+                    if (i > 0) card.addView(BoneUiKit.hairlineDivider(mActivity, mTheme, 66));
+                    card.addView(buildCompletedRow(list.get(i)), BoneUiKit.lp(-1, -2));
+                }
+                LinearLayout.LayoutParams lp = BoneUiKit.lp(-1, -2);
                 lp.bottomMargin = mTheme.dp(12);
                 mContent.addView(card, lp);
             }
@@ -527,9 +414,7 @@ public final class BoneDownloadsSheet implements SheetPage {
             if (sb.length() > 0) sb.append(" · ");
             sb.append(completedCount).append(completedCount == 1 ? " file" : " files");
             if (totalBytes > 0) {
-                sb.append(" (")
-                        .append(Formatter.formatShortFileSize(mActivity, totalBytes))
-                        .append(")");
+                sb.append(" (").append(Formatter.formatShortFileSize(mActivity, totalBytes)).append(")");
             }
         }
         mSubtitle.setText(sb.toString());
@@ -539,136 +424,94 @@ public final class BoneDownloadsSheet implements SheetPage {
         LinearLayout card = BoneUiKit.groupedCard(mActivity, mTheme);
         card.setPadding(mTheme.dp(16), mTheme.dp(14), mTheme.dp(16), mTheme.dp(14));
 
-        LinearLayout top = new LinearLayout(mActivity);
-        top.setOrientation(LinearLayout.HORIZONTAL);
-        top.setGravity(Gravity.CENTER_VERTICAL);
-        top.addView(makeFileBadge(item, true), new LinearLayout.LayoutParams(mTheme.dp(42), mTheme.dp(42)));
+        LinearLayout top = BoneUiKit.row(mActivity, Gravity.CENTER_VERTICAL);
+        top.addView(makeFileBadge(item, true), BoneUiKit.lp(mTheme.dp(42), mTheme.dp(42)));
 
-        LinearLayout info = new LinearLayout(mActivity);
-        info.setOrientation(LinearLayout.VERTICAL);
-        LinearLayout.LayoutParams infoLp = new LinearLayout.LayoutParams(0, -2, 1f);
+        LinearLayout info = BoneUiKit.col(mActivity);
+        LinearLayout.LayoutParams infoLp = BoneUiKit.lpWeight(0, -2, 1f);
         infoLp.setMarginStart(mTheme.dp(12));
 
-        TextView name = new TextView(mActivity);
-        name.setText(displayName(item));
-        name.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f);
-        name.setTypeface(BoneTheme.TYPE_MEDIUM_BOLD);
-        name.setTextColor(mTheme.ink);
+        TextView name =
+                BoneUiKit.text(mActivity, displayName(item), 15f, mTheme.ink, BoneTheme.TYPE_MEDIUM_BOLD);
         name.setMaxLines(2);
         name.setEllipsize(TextUtils.TruncateAt.MIDDLE);
         info.addView(name);
 
-        TextView status = new TextView(mActivity);
-        status.setText(activeStatusLine(item));
-        status.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
-        status.setTextColor(statusColor(item));
-        status.setSingleLine(true);
-        status.setEllipsize(TextUtils.TruncateAt.END);
-        LinearLayout.LayoutParams stLp = new LinearLayout.LayoutParams(-1, -2);
+        TextView status =
+                BoneUiKit.singleLineText(
+                        mActivity, activeStatusLine(item), 12.5f, statusColor(item), BoneTheme.TYPE_REGULAR);
+        LinearLayout.LayoutParams stLp = BoneUiKit.lp(-1, -2);
         stLp.topMargin = mTheme.dp(3);
         info.addView(status, stLp);
         top.addView(info, infoLp);
-        card.addView(top, new LinearLayout.LayoutParams(-1, -2));
+        card.addView(top, BoneUiKit.lp(-1, -2));
 
         if (item.state != OfflineItemState.CANCELLED) {
             DownloadProgressBar bar = new DownloadProgressBar(mActivity);
             float frac = progressFraction(item);
-            boolean activeFlow = item.state == OfflineItemState.IN_PROGRESS;
-            int barAccent =
-                    (item.state == OfflineItemState.FAILED
-                                    || item.state == OfflineItemState.INTERRUPTED)
+            int accent =
+                    (item.state == OfflineItemState.FAILED || item.state == OfflineItemState.INTERRUPTED)
                             ? mTheme.destructive
                             : BoneAccent.highlight(mActivity, mTheme.dark, mTheme.incognito);
-            bar.configure(frac, activeFlow && frac < 0f, mTheme.hairline, barAccent);
-            LinearLayout.LayoutParams barLp = new LinearLayout.LayoutParams(-1, mTheme.dp(6));
+            bar.configure(frac, item.state == OfflineItemState.IN_PROGRESS && frac < 0f, mTheme.hairline, accent);
+            LinearLayout.LayoutParams barLp = BoneUiKit.lp(-1, mTheme.dp(6));
             barLp.topMargin = mTheme.dp(12);
             card.addView(bar, barLp);
         }
 
-        LinearLayout actions = new LinearLayout(mActivity);
-        actions.setOrientation(LinearLayout.HORIZONTAL);
-        actions.setGravity(Gravity.CENTER_VERTICAL);
-        LinearLayout.LayoutParams actLp = new LinearLayout.LayoutParams(-1, -2);
+        LinearLayout actions = BoneUiKit.row(mActivity, Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams actLp = BoneUiKit.lp(-1, -2);
         actLp.topMargin = mTheme.dp(12);
-
         if (item.state == OfflineItemState.IN_PROGRESS) {
-            actions.addView(
-                    makePillButton("Pause", false, false, () -> pauseItem(item)),
-                    new LinearLayout.LayoutParams(0, mTheme.dp(38), 1f));
-            actions.addView(new View(mActivity), new LinearLayout.LayoutParams(mTheme.dp(8), 1));
-            actions.addView(
-                    makePillButton("Cancel", false, true, () -> cancelItem(item)),
-                    new LinearLayout.LayoutParams(-2, mTheme.dp(38)));
+            addActionPair(actions, "Pause", false, () -> {
+                if (mProvider != null && item.id != null) mProvider.pauseDownload(item.id);
+            }, "Cancel", () -> {
+                if (mProvider != null && item.id != null) mProvider.cancelDownload(item.id);
+            });
         } else if (item.state == OfflineItemState.PAUSED
                 || item.state == OfflineItemState.PENDING
                 || (item.state == OfflineItemState.INTERRUPTED && item.isResumable)) {
-            actions.addView(
-                    makePillButton("Resume", true, false, () -> resumeOrRetry(item)),
-                    new LinearLayout.LayoutParams(0, mTheme.dp(38), 1f));
-            actions.addView(new View(mActivity), new LinearLayout.LayoutParams(mTheme.dp(8), 1));
-            actions.addView(
-                    makePillButton("Cancel", false, true, () -> cancelItem(item)),
-                    new LinearLayout.LayoutParams(-2, mTheme.dp(38)));
+            addActionPair(actions, "Resume", true, () -> resumeOrRetry(item), "Cancel", () -> {
+                if (mProvider != null && item.id != null) mProvider.cancelDownload(item.id);
+            });
         } else {
-            actions.addView(
-                    makePillButton("Retry Download", true, false, () -> resumeOrRetry(item)),
-                    new LinearLayout.LayoutParams(0, mTheme.dp(38), 1f));
-            actions.addView(new View(mActivity), new LinearLayout.LayoutParams(mTheme.dp(8), 1));
-            actions.addView(
-                    makePillButton("Remove", false, true, () -> removeItem(item)),
-                    new LinearLayout.LayoutParams(-2, mTheme.dp(38)));
+            addActionPair(actions, "Retry Download", true, () -> resumeOrRetry(item), "Remove", () -> removeItem(item));
         }
         card.addView(actions, actLp);
         return card;
     }
 
+    private void addActionPair(
+            LinearLayout row, String primaryLbl, boolean accent, Runnable primaryAct,
+            String secondaryLbl, Runnable secondaryAct) {
+        row.addView(makePillButton(primaryLbl, accent, false, primaryAct), BoneUiKit.lpWeight(0, mTheme.dp(38), 1f));
+        row.addView(new View(mActivity), BoneUiKit.lp(mTheme.dp(8), 1));
+        row.addView(makePillButton(secondaryLbl, false, true, secondaryAct), BoneUiKit.lp(-2, mTheme.dp(38)));
+    }
+
     private TextView makePillButton(
             String label, boolean primary, boolean destructive, Runnable action) {
-        TextView btn = new TextView(mActivity);
-        btn.setText(label);
+        int bg =
+                primary
+                        ? BoneAccent.activeChipFill(mActivity, mTheme.dark, mTheme.incognito)
+                        : mTheme.surfaceBg;
+        int fg =
+                primary
+                        ? BoneAccent.activeChipInk(mActivity, mTheme.dark, mTheme.incognito)
+                        : (destructive ? mTheme.destructive : mTheme.ink);
+        TextView btn = BoneUiKit.text(mActivity, label, 13.5f, fg, BoneTheme.TYPE_MEDIUM);
         btn.setGravity(Gravity.CENTER);
-        btn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
-        btn.setTypeface(BoneTheme.TYPE_MEDIUM);
         btn.setPadding(mTheme.dp(16), 0, mTheme.dp(16), 0);
-        int bg;
-        int fg;
-        if (primary) {
-            bg = BoneAccent.activeChipFill(mActivity, mTheme.dark, mTheme.incognito);
-            fg = BoneAccent.activeChipInk(mActivity, mTheme.dark, mTheme.incognito);
-        } else {
-            bg = mTheme.surfaceBg;
-            fg = destructive ? mTheme.destructive : mTheme.ink;
-        }
-        btn.setTextColor(fg);
         btn.setBackground(BoneSurfaces.rippleRounded(bg, mTheme.ripple, mTheme.dp(12)));
-        btn.setOnClickListener(
-                v -> {
-                    BoneHaptics.tick(v);
-                    action.run();
-                });
+        BoneUiKit.onClickHaptic(btn, action);
         return btn;
     }
 
-    private LinearLayout buildCompletedGroupCard(List<OfflineItem> items) {
-        LinearLayout card = BoneUiKit.groupedCard(mActivity, mTheme);
-        for (int i = 0; i < items.size(); i++) {
-            if (i > 0) card.addView(BoneUiKit.hairlineDivider(mActivity, mTheme, 66));
-            card.addView(buildCompletedRow(items.get(i)), new LinearLayout.LayoutParams(-1, -2));
-        }
-        return card;
-    }
-
     private View buildCompletedRow(OfflineItem item) {
-        LinearLayout row = new LinearLayout(mActivity);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        row.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout row = BoneUiKit.row(mActivity, Gravity.CENTER_VERTICAL);
         row.setPadding(mTheme.dp(14), mTheme.dp(12), mTheme.dp(8), mTheme.dp(12));
         row.setBackground(BoneSurfaces.rippleRow(mTheme.ripple));
-        row.setOnClickListener(
-                v -> {
-                    BoneHaptics.tick(v);
-                    openItem(item);
-                });
+        BoneUiKit.onClickHaptic(row, () -> openItem(item));
         row.setOnLongClickListener(
                 v -> {
                     BoneHaptics.tick(v);
@@ -676,56 +519,33 @@ public final class BoneDownloadsSheet implements SheetPage {
                     return true;
                 });
 
-        row.addView(makeFileBadge(item, false), new LinearLayout.LayoutParams(mTheme.dp(40), mTheme.dp(40)));
+        row.addView(makeFileBadge(item, false), BoneUiKit.lp(mTheme.dp(40), mTheme.dp(40)));
 
-        LinearLayout info = new LinearLayout(mActivity);
-        info.setOrientation(LinearLayout.VERTICAL);
-        LinearLayout.LayoutParams infoLp = new LinearLayout.LayoutParams(0, -2, 1f);
+        LinearLayout info = BoneUiKit.col(mActivity);
+        LinearLayout.LayoutParams infoLp = BoneUiKit.lpWeight(0, -2, 1f);
         infoLp.setMarginStart(mTheme.dp(12));
         infoLp.setMarginEnd(mTheme.dp(4));
 
-        TextView name = new TextView(mActivity);
-        name.setText(displayName(item));
-        name.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f);
-        name.setTypeface(BoneTheme.TYPE_MEDIUM);
-        name.setTextColor(mTheme.ink);
+        TextView name =
+                BoneUiKit.text(mActivity, displayName(item), 14.5f, mTheme.ink, BoneTheme.TYPE_MEDIUM);
         name.setMaxLines(1);
         name.setEllipsize(TextUtils.TruncateAt.MIDDLE);
         info.addView(name);
 
-        TextView meta = new TextView(mActivity);
-        meta.setText(completedMetaLine(item));
-        meta.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
-        meta.setTextColor(mTheme.subInk);
-        meta.setSingleLine(true);
-        meta.setEllipsize(TextUtils.TruncateAt.END);
-        LinearLayout.LayoutParams mLp = new LinearLayout.LayoutParams(-1, -2);
+        TextView meta =
+                BoneUiKit.singleLineText(
+                        mActivity, completedMetaLine(item), 12f, mTheme.subInk, BoneTheme.TYPE_REGULAR);
+        LinearLayout.LayoutParams mLp = BoneUiKit.lp(-1, -2);
         mLp.topMargin = mTheme.dp(2);
         info.addView(meta, mLp);
         row.addView(info, infoLp);
-
-        View moreBtn =
-                BoneUiKit.iconCircleButton(
-                        mActivity,
-                        mTheme,
-                        BoneIconDrawable.Glyph.DOTS_VERTICAL,
-                        mTheme.subInk,
-                        Color.TRANSPARENT,
-                        36,
-                        18,
-                        "More options",
-                        () -> showItemMenu(row, item));
-        row.addView(moreBtn, new LinearLayout.LayoutParams(mTheme.dp(36), mTheme.dp(36)));
+        row.addView(
+                BoneUiKit.moreButton(mActivity, mTheme, "More options", () -> showItemMenu(row, item)),
+                BoneUiKit.lp(mTheme.dp(36), mTheme.dp(36)));
         return row;
     }
 
     private TextView makeFileBadge(OfflineItem item, boolean active) {
-        TextView badge = new TextView(mActivity);
-        badge.setText(fileTag(item));
-        badge.setGravity(Gravity.CENTER);
-        badge.setSingleLine(true);
-        badge.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
-        badge.setTypeface(BoneTheme.TYPE_MEDIUM_BOLD);
         int bg =
                 active
                         ? BoneAccent.activeTileFill(mActivity, mTheme.dark, mTheme.incognito)
@@ -734,17 +554,10 @@ public final class BoneDownloadsSheet implements SheetPage {
                 active
                         ? BoneAccent.highlight(mActivity, mTheme.dark, mTheme.incognito)
                         : mTheme.subInk;
-        badge.setTextColor(fg);
+        TextView badge = BoneUiKit.singleLineText(mActivity, fileTag(item), 10.5f, fg, BoneTheme.TYPE_MEDIUM_BOLD);
+        badge.setGravity(Gravity.CENTER);
         badge.setBackground(BoneSurfaces.roundedRect(bg, mTheme.dp(12)));
         return badge;
-    }
-
-    private void pauseItem(OfflineItem item) {
-        if (mProvider != null && item.id != null) mProvider.pauseDownload(item.id);
-    }
-
-    private void cancelItem(OfflineItem item) {
-        if (mProvider != null && item.id != null) mProvider.cancelDownload(item.id);
     }
 
     private void removeItem(OfflineItem item) {
@@ -776,67 +589,57 @@ public final class BoneDownloadsSheet implements SheetPage {
     }
 
     private void showItemMenu(View anchor, OfflineItem item) {
-        if (mActiveMenu != null) {
-            mActiveMenu.dismiss();
-            mActiveMenu = null;
-        }
+        if (mActiveMenu != null) mActiveMenu.dismiss();
         String url = downloadUrl(item);
-        BoneMenu.Builder menu = new BoneMenu.Builder(mActivity).forceDark(mTheme.dark);
-        menu.header(displayName(item), null);
-        menu.add("Open", BoneMenu.ICON_DOWNLOADS, () -> openItem(item));
-        menu.add("Share", BoneMenu.ICON_SHARE, () -> shareItem(item));
+        BoneMenu.Builder menu =
+                new BoneMenu.Builder(mActivity)
+                        .forceDark(mTheme.dark)
+                        .header(displayName(item), null)
+                        .add("Open", Glyph.DOWNLOADS, () -> openItem(item))
+                        .add("Share", Glyph.SHARE, () -> shareItem(item));
         if (!TextUtils.isEmpty(url)) {
             menu.add(
-                    "Copy download link",
-                    BoneMenu.ICON_COPY,
-                    () -> {
-                        ClipboardManager cm =
-                                (ClipboardManager) mActivity.getSystemService(Context.CLIPBOARD_SERVICE);
-                        if (cm != null) {
-                            cm.setPrimaryClip(ClipData.newPlainText("Download URL", url));
-                            showNotice("Download link copied");
-                        }
-                    });
-            menu.add("Download again", BoneMenu.ICON_RELOAD, () -> redownloadUrl(url, displayName(item)));
+                            "Copy download link",
+                            Glyph.COPY,
+                            () -> {
+                                BoneUiKit.copyToClipboard(mActivity, "Download URL", url);
+                                showNotice("Download link copied");
+                            })
+                    .add("Download again", Glyph.RELOAD, () -> redownloadUrl(url, displayName(item)));
         }
-        menu.addDestructive("Delete", BoneMenu.ICON_CLOSE, true, () -> removeItem(item));
-        mActiveMenu = menu.show(anchor);
+        mActiveMenu = menu.addDestructive("Delete", Glyph.CLOSE, true, () -> removeItem(item)).show(anchor);
     }
 
     private void shareItem(OfflineItem item) {
         if (mProvider == null || item.id == null) return;
         mProvider.getShareInfoForItem(
                 item.id,
-                (id, shareInfo) -> {
-                    Uri uri = shareInfo != null ? shareInfo.uri : null;
+                (id, info) -> {
+                    Uri uri = info != null ? info.uri : null;
                     if (uri == null) {
                         String url = downloadUrl(item);
                         if (!TextUtils.isEmpty(url)) {
-                            Intent textIntent = new Intent(Intent.ACTION_SEND);
-                            textIntent.setType("text/plain");
-                            textIntent.putExtra(Intent.EXTRA_TEXT, url);
-                            mActivity.startActivity(Intent.createChooser(textIntent, "Share"));
+                            Intent i = new Intent(Intent.ACTION_SEND).setType("text/plain")
+                                    .putExtra(Intent.EXTRA_TEXT, url);
+                            mActivity.startActivity(Intent.createChooser(i, "Share"));
                         }
                         return;
                     }
-                    Intent intent = new Intent(Intent.ACTION_SEND);
-                    intent.setType(!TextUtils.isEmpty(item.mimeType) ? item.mimeType : "*/*");
-                    intent.putExtra(Intent.EXTRA_STREAM, uri);
-                    intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-                    mActivity.startActivity(Intent.createChooser(intent, displayName(item)));
+                    Intent i =
+                            new Intent(Intent.ACTION_SEND)
+                                    .setType(!TextUtils.isEmpty(item.mimeType) ? item.mimeType : "*/*")
+                                    .putExtra(Intent.EXTRA_STREAM, uri)
+                                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                    mActivity.startActivity(Intent.createChooser(i, displayName(item)));
                 });
     }
 
     private void redownloadUrl(String url, String label) {
         if (!mActivity.areTabModelsInitialized()) return;
         Tab tab = mActivity.getTabModelSelector().getCurrentTab();
-        if (tab != null && !tab.isDestroyed()) {
-            tab.loadUrl(new LoadUrlParams(url));
-        } else {
-            mActivity
-                    .getTabCreator(mTheme.incognito)
-                    .createNewTab(new LoadUrlParams(url), TabLaunchType.FROM_CHROME_UI, null);
-        }
+        if (tab != null && !tab.isDestroyed()) tab.loadUrl(new LoadUrlParams(url));
+        else mActivity.getTabCreator(mTheme.incognito)
+                .createNewTab(new LoadUrlParams(url), TabLaunchType.FROM_CHROME_UI, null);
         showNotice("Restarting " + label);
     }
 
@@ -850,23 +653,21 @@ public final class BoneDownloadsSheet implements SheetPage {
         String bytes = bytesLabel(item);
         return switch (item.state) {
             case OfflineItemState.IN_PROGRESS -> {
-                int pct = progressPercent(item);
+                float frac = progressFraction(item);
                 StringBuilder sb = new StringBuilder(bytes);
-                if (pct >= 0) sb.append(" · ").append(pct).append("%");
+                if (frac >= 0f) sb.append(" · ").append(Math.round(frac * 100f)).append("%");
                 if (item.timeRemainingMs > 0 && item.timeRemainingMs < 86_400_000L) {
                     sb.append(" · ").append(BoneFormatters.formatRemaining(item.timeRemainingMs));
                 }
                 yield sb.toString();
             }
-            case OfflineItemState.PAUSED -> bytes.isEmpty() ? "Paused" : (bytes + " · Paused");
+            case OfflineItemState.PAUSED -> bytes.isEmpty() ? "Paused" : bytes + " · Paused";
             case OfflineItemState.PENDING ->
-                    bytes.isEmpty()
-                            ? "Waiting for network to auto-resume"
-                            : (bytes + " · Waiting for network");
+                    bytes.isEmpty() ? "Waiting for network to auto-resume" : bytes + " · Waiting for network";
             case OfflineItemState.INTERRUPTED ->
-                    bytes.isEmpty() ? "Interrupted · Tap Resume" : (bytes + " · Interrupted");
+                    bytes.isEmpty() ? "Interrupted · Tap Resume" : bytes + " · Interrupted";
             case OfflineItemState.FAILED ->
-                    bytes.isEmpty() ? "Download failed · Tap Retry" : (bytes + " · Failed");
+                    bytes.isEmpty() ? "Download failed · Tap Retry" : bytes + " · Failed";
             case OfflineItemState.CANCELLED -> "Cancelled";
             default -> bytes;
         };
@@ -883,37 +684,28 @@ public final class BoneDownloadsSheet implements SheetPage {
 
     private String completedMetaLine(OfflineItem item) {
         StringBuilder sb = new StringBuilder();
-        if (item.totalSizeBytes > 0) {
-            sb.append(Formatter.formatShortFileSize(mActivity, item.totalSizeBytes));
-        }
+        if (item.totalSizeBytes > 0) sb.append(Formatter.formatShortFileSize(mActivity, item.totalSizeBytes));
         String host = hostOf(item);
-        if (!host.isEmpty()) {
-            if (sb.length() > 0) sb.append(" · ");
-            sb.append(host);
-        }
-        long ts = item.completionTimeMs > 0 ? item.completionTimeMs : item.creationTimeMs;
-        if (ts > 0) {
-            if (sb.length() > 0) sb.append(" · ");
-            sb.append(DateFormat.getTimeFormat(mActivity).format(ts));
-        }
+        if (!host.isEmpty()) sb.append(sb.length() > 0 ? " · " : "").append(host);
+        long ts = itemTime(item);
+        if (ts > 0) sb.append(sb.length() > 0 ? " · " : "").append(DateFormat.getTimeFormat(mActivity).format(ts));
         return sb.toString();
     }
 
     private String bytesLabel(OfflineItem item) {
         long rec = Math.max(0L, item.receivedBytes);
-        long tot = item.totalSizeBytes;
-        if (tot > 0) {
+        if (item.totalSizeBytes > 0) {
             return Formatter.formatShortFileSize(mActivity, rec)
                     + " / "
-                    + Formatter.formatShortFileSize(mActivity, tot);
+                    + Formatter.formatShortFileSize(mActivity, item.totalSizeBytes);
         }
         return rec > 0 ? Formatter.formatShortFileSize(mActivity, rec) : "";
     }
 
     private static float progressFraction(OfflineItem item) {
-        if (item.progress != null && !item.progress.isIndeterminate() && item.progress.max != null) {
-            long max = item.progress.max;
-            if (max > 0) return Math.max(0f, Math.min(1f, item.progress.value / (float) max));
+        if (item.progress != null && !item.progress.isIndeterminate() && item.progress.max != null
+                && item.progress.max > 0) {
+            return Math.max(0f, Math.min(1f, item.progress.value / (float) item.progress.max));
         }
         if (item.totalSizeBytes > 0 && item.receivedBytes >= 0) {
             return Math.max(0f, Math.min(1f, item.receivedBytes / (float) item.totalSizeBytes));
@@ -921,18 +713,15 @@ public final class BoneDownloadsSheet implements SheetPage {
         return -1f;
     }
 
-    private static int progressPercent(OfflineItem item) {
-        float frac = progressFraction(item);
-        return frac < 0f ? -1 : Math.round(frac * 100f);
+    private static long itemTime(OfflineItem item) {
+        return item.completionTimeMs > 0 ? item.completionTimeMs : item.creationTimeMs;
     }
 
     private static String displayName(OfflineItem item) {
         if (!TextUtils.isEmpty(item.title)) return item.title;
         if (!TextUtils.isEmpty(item.filePath)) {
             int slash = item.filePath.lastIndexOf('/');
-            if (slash >= 0 && slash + 1 < item.filePath.length()) {
-                return item.filePath.substring(slash + 1);
-            }
+            if (slash >= 0 && slash + 1 < item.filePath.length()) return item.filePath.substring(slash + 1);
         }
         String host = hostOf(item);
         return host.isEmpty() ? "Download" : host;
@@ -940,8 +729,7 @@ public final class BoneDownloadsSheet implements SheetPage {
 
     private static String downloadUrl(OfflineItem item) {
         if (item.originalUrl != null && item.originalUrl.isValid()) return item.originalUrl.getSpec();
-        if (item.url != null && item.url.isValid()) return item.url.getSpec();
-        return "";
+        return (item.url != null && item.url.isValid()) ? item.url.getSpec() : "";
     }
 
     private static String hostOf(OfflineItem item) {
@@ -965,23 +753,18 @@ public final class BoneDownloadsSheet implements SheetPage {
         };
     }
 
-    private static String keyFor(OfflineItem item) {
-        return keyFor(item.id);
-    }
-
     private static String keyFor(@Nullable ContentId id) {
-        if (id == null) return "";
-        return (id.namespace != null ? id.namespace : "") + ":" + (id.id != null ? id.id : "");
+        return id == null
+                ? ""
+                : (id.namespace != null ? id.namespace : "") + ":" + (id.id != null ? id.id : "");
     }
 
-    /** Clean rounded progress bar supporting determinate and smooth indeterminate motion. */
     private static final class DownloadProgressBar extends View {
-        private final Paint mTrackPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint mFillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint mTrack = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint mFill = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final RectF mRect = new RectF();
-        private float mFraction = -1f;
+        private float mFraction = -1f, mPhase;
         private boolean mIndeterminate;
-        private float mPhase;
         private @Nullable ValueAnimator mPulse;
 
         DownloadProgressBar(Context context) {
@@ -991,21 +774,19 @@ public final class BoneDownloadsSheet implements SheetPage {
         void configure(float fraction, boolean indeterminate, int trackColor, int fillColor) {
             mFraction = fraction;
             mIndeterminate = indeterminate;
-            mTrackPaint.setColor(trackColor);
-            mFillPaint.setColor(fillColor);
-            if (indeterminate) {
-                if (mPulse == null) {
-                    mPulse = ValueAnimator.ofFloat(0f, 1f);
-                    mPulse.setDuration(1200);
-                    mPulse.setRepeatCount(ValueAnimator.INFINITE);
-                    mPulse.addUpdateListener(
-                            a -> {
-                                mPhase = (float) a.getAnimatedValue();
-                                invalidate();
-                            });
-                    mPulse.start();
-                }
-            } else if (mPulse != null) {
+            mTrack.setColor(trackColor);
+            mFill.setColor(fillColor);
+            if (indeterminate && mPulse == null) {
+                mPulse = ValueAnimator.ofFloat(0f, 1f);
+                mPulse.setDuration(1200);
+                mPulse.setRepeatCount(ValueAnimator.INFINITE);
+                mPulse.addUpdateListener(
+                        a -> {
+                            mPhase = (float) a.getAnimatedValue();
+                            invalidate();
+                        });
+                mPulse.start();
+            } else if (!indeterminate && mPulse != null) {
                 mPulse.cancel();
                 mPulse = null;
             }
@@ -1023,20 +804,16 @@ public final class BoneDownloadsSheet implements SheetPage {
 
         @Override
         protected void onDraw(Canvas canvas) {
-            float w = getWidth();
-            float h = getHeight();
-            float r = h * 0.5f;
+            float w = getWidth(), h = getHeight(), r = h * 0.5f;
             mRect.set(0f, 0f, w, h);
-            canvas.drawRoundRect(mRect, r, r, mTrackPaint);
+            canvas.drawRoundRect(mRect, r, r, mTrack);
             if (mIndeterminate) {
-                float segW = w * 0.34f;
-                float start = -segW + (w + segW) * mPhase;
+                float segW = w * 0.34f, start = -segW + (w + segW) * mPhase;
                 mRect.set(Math.max(0f, start), 0f, Math.min(w, start + segW), h);
-                if (mRect.width() > 1f) canvas.drawRoundRect(mRect, r, r, mFillPaint);
+                if (mRect.width() > 1f) canvas.drawRoundRect(mRect, r, r, mFill);
             } else if (mFraction > 0f) {
-                float fillW = Math.max(h, w * mFraction);
-                mRect.set(0f, 0f, Math.min(w, fillW), h);
-                canvas.drawRoundRect(mRect, r, r, mFillPaint);
+                mRect.set(0f, 0f, Math.min(w, Math.max(h, w * mFraction)), h);
+                canvas.drawRoundRect(mRect, r, r, mFill);
             }
         }
     }

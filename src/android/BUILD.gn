@@ -37,7 +37,7 @@ android_library("base_module_java") {
 # that uses chrome_java's types is compiled into chrome_java itself
 # (chrome_java_sources.gni).
 android_library("chrome_java") {
-  sources = [ "java/src/org/chromium/bone/BoneQrScanner.java" ]
+  sources = [ "java/src/org/chromium/bone/qr/BoneQrScanner.java" ]
   deps = [
     "$google_play_services_package:google_play_services_vision_common_java",
     "$google_play_services_package:google_play_services_vision_java",
@@ -56,11 +56,11 @@ android_library("chrome_java") {
 java_library("core_java") {
   supports_android = true
   sources = [
-    "java/src/org/chromium/bone/data/BoneQrPayloadParser.java",
     "java/src/org/chromium/bone/motion/DragSheetReducer.java",
     "java/src/org/chromium/bone/motion/MathCurves.java",
     "java/src/org/chromium/bone/motion/Spring1D.java",
     "java/src/org/chromium/bone/motion/VelocityEstimator.java",
+    "java/src/org/chromium/bone/qr/BoneQrPayloadParser.java",
     "java/src/org/chromium/bone/shell/ShellStateReducer.java",
     "java/src/org/chromium/bone/switcher/DeckGeometry.java",
     "java/src/org/chromium/bone/ui/BoneFormatters.java",
@@ -74,22 +74,20 @@ java_library("core_java") {
 # chrome_java, so this target must not depend on either.
 android_library("ui_java") {
   sources = [
-    "java/src/org/chromium/bone/BoneAccent.java",
     "java/src/org/chromium/bone/BoneBar.java",
-    "java/src/org/chromium/bone/BoneHaptics.java",
     "java/src/org/chromium/bone/BoneImeSync.java",
-    "java/src/org/chromium/bone/BoneMenu.java",
     "java/src/org/chromium/bone/BoneToast.java",
     "java/src/org/chromium/bone/motion/SpringDriver.java",
+    "java/src/org/chromium/bone/ui/BoneAccent.java",
     "java/src/org/chromium/bone/ui/BoneBitmapContrast.java",
-    "java/src/org/chromium/bone/ui/BoneDialogWindow.java",
+    "java/src/org/chromium/bone/ui/BoneHaptics.java",
     "java/src/org/chromium/bone/ui/BoneIconDrawable.java",
+    "java/src/org/chromium/bone/ui/BoneMenu.java",
     "java/src/org/chromium/bone/ui/BonePageStack.java",
     "java/src/org/chromium/bone/ui/BoneSheetHost.java",
     "java/src/org/chromium/bone/ui/BoneSurfaces.java",
     "java/src/org/chromium/bone/ui/BoneTheme.java",
     "java/src/org/chromium/bone/ui/BoneUiKit.java",
-    "java/src/org/chromium/bone/ui/SheetPage.java",
   ]
   public_deps = [ ":core_java" ]
   deps = [

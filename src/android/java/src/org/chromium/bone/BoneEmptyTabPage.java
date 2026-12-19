@@ -22,12 +22,7 @@ import org.chromium.chrome.browser.ui.native_page.NativePageHost;
 import org.chromium.components.browser_ui.styles.ChromeColors;
 import org.chromium.components.embedder_support.util.UrlConstants;
 
-/**
- * Bone's empty state ("No open tabs"), returned straight from NativePageFactory.buildNewTabPage()
- * on phones instead of inflating Chrome's heavy NewTabPage (Discover Feed, Google logo, shortcuts,
- * fakebox). Implements {@link NativePage} directly with a full-bleed themed background so there is
- * never a dark un-painted band behind Bone's floating bottom dock.
- */
+/** Minimal full-bleed empty-tab native page on phones (replaces Chrome's heavy NewTabPage). */
 @NullMarked
 public final class BoneEmptyTabPage implements NativePage, InvalidationAwareThumbnailProvider {
     private final FrameLayout mRoot;
@@ -35,10 +30,8 @@ public final class BoneEmptyTabPage implements NativePage, InvalidationAwareThum
     private String mUrl = UrlConstants.NTP_URL;
     private boolean mCaptured;
 
-    /** Returns Bone's empty page on phones, or null on tablets so upstream builds NewTabPage. */
     public static @Nullable NativePage maybeCreate(NativePageHost host, boolean isTablet) {
-        if (isTablet || !BoneBar.keepsBarAtBottom()) return null;
-        return new BoneEmptyTabPage(host);
+        return (isTablet || !BoneBar.keepsBarAtBottom()) ? null : new BoneEmptyTabPage(host);
     }
 
     private BoneEmptyTabPage(NativePageHost host) {
@@ -47,27 +40,18 @@ public final class BoneEmptyTabPage implements NativePage, InvalidationAwareThum
         mRoot = new FrameLayout(context);
         mRoot.setBackgroundColor(mBackgroundColor);
         mRoot.setDefaultFocusHighlightEnabled(false);
-        mRoot.setLayoutParams(
-                new FrameLayout.LayoutParams(
-                        FrameLayout.LayoutParams.MATCH_PARENT,
-                        FrameLayout.LayoutParams.MATCH_PARENT));
+        mRoot.setLayoutParams(new FrameLayout.LayoutParams(-1, -1));
 
         TextView label = new TextView(context);
         label.setText("No open tabs");
         label.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17);
         label.setGravity(Gravity.CENTER);
-        TypedArray array =
-                context.obtainStyledAttributes(new int[] {android.R.attr.textColorSecondary});
-        ColorStateList color = array.getColorStateList(0);
-        array.recycle();
+        TypedArray a = context.obtainStyledAttributes(new int[] {android.R.attr.textColorSecondary});
+        ColorStateList color = a.getColorStateList(0);
+        a.recycle();
         if (color != null) label.setTextColor(color);
-        FrameLayout.LayoutParams lp =
-                new FrameLayout.LayoutParams(
-                        FrameLayout.LayoutParams.WRAP_CONTENT,
-                        FrameLayout.LayoutParams.WRAP_CONTENT,
-                        Gravity.CENTER);
-        // Slightly above geometric center so it balances visually above the floating bottom dock.
         float dp = context.getResources().getDisplayMetrics().density;
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER);
         lp.bottomMargin = Math.round(48 * dp);
         label.setAlpha(0f);
         label.setTranslationY(10f * dp);
@@ -75,48 +59,15 @@ public final class BoneEmptyTabPage implements NativePage, InvalidationAwareThum
         mRoot.addView(label, lp);
     }
 
-    @Override
-    public View getView() {
-        return mRoot;
-    }
-
-    @Override
-    public String getTitle() {
-        return "New tab";
-    }
-
-    @Override
-    public String getUrl() {
-        return mUrl;
-    }
-
-    @Override
-    public String getHost() {
-        return UrlConstants.NTP_HOST;
-    }
-
-    @Override
-    public int getBackgroundColor() {
-        return mBackgroundColor;
-    }
-
-    @Override
-    public boolean needsToolbarShadow() {
-        return false;
-    }
-
-    @Override
-    public void updateForUrl(String url) {
-        mUrl = url;
-    }
-
-    @Override
-    public void destroy() {}
-
-    @Override
-    public boolean shouldCaptureThumbnail() {
-        return !mCaptured;
-    }
+    @Override public View getView() { return mRoot; }
+    @Override public String getTitle() { return "New tab"; }
+    @Override public String getUrl() { return mUrl; }
+    @Override public String getHost() { return UrlConstants.NTP_HOST; }
+    @Override public int getBackgroundColor() { return mBackgroundColor; }
+    @Override public boolean needsToolbarShadow() { return false; }
+    @Override public void updateForUrl(String url) { mUrl = url; }
+    @Override public void destroy() {}
+    @Override public boolean shouldCaptureThumbnail() { return !mCaptured; }
 
     @Override
     public void captureThumbnail(Canvas canvas) {

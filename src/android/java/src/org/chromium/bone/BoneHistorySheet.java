@@ -5,16 +5,12 @@
 package org.chromium.bone;
 
 import android.app.Activity;
-import android.content.ClipData;
-import android.content.ClipboardManager;
 import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.os.Handler;
 import android.os.Looper;
-import android.text.Editable;
 import android.text.TextUtils;
-import android.text.TextWatcher;
 import android.text.format.DateFormat;
 import android.util.TypedValue;
 import android.view.Gravity;
@@ -28,14 +24,16 @@ import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
+import org.chromium.bone.ui.BoneAccent;
 import org.chromium.bone.ui.BoneBitmapContrast;
 import org.chromium.bone.ui.BoneFormatters;
-import org.chromium.bone.ui.BoneIconDrawable;
+import org.chromium.bone.ui.BoneHaptics;
+import org.chromium.bone.ui.BoneIconDrawable.Glyph;
+import org.chromium.bone.ui.BoneMenu;
 import org.chromium.bone.ui.BoneSheetHost;
 import org.chromium.bone.ui.BoneSurfaces;
 import org.chromium.bone.ui.BoneTheme;
 import org.chromium.bone.ui.BoneUiKit;
-import org.chromium.bone.ui.SheetPage;
 import org.chromium.build.annotations.NullMarked;
 import org.chromium.build.annotations.Nullable;
 import org.chromium.chrome.browser.app.ChromeActivity;
@@ -58,29 +56,21 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.function.Consumer;
 
-/**
- * Bone's native History manager — built as a pure {@link SheetPage} backed by {@link
- * BrowsingHistoryBridge} and {@link LargeIconBridge}. Mounted in-place inside {@link
- * BoneControlCenter}'s {@link org.chromium.bone.ui.BonePageStack} or standalone inside {@link
- * BoneSheetHost} via {@link #tryShow}.
- */
+/** Native History manager page (mounted inside Control Center or standalone via {@link #tryShow}). */
 @NullMarked
-public final class BoneHistorySheet implements SheetPage {
+public final class BoneHistorySheet implements BoneSheetHost.Page {
     private static final long SEARCH_DEBOUNCE_MS = 180L;
-
     private static @Nullable BoneSheetHost sStandaloneHost;
 
     private final ChromeActivity mActivity;
     private final BoneTheme mTheme;
-    private final Runnable mOnBack;
     private final Consumer<Runnable> mDismissAndRun;
 
-    private final LinearLayout mRoot;
+    private final LinearLayout mRoot, mContent;
     private final TextView mSubtitle;
     private final EditText mSearchInput;
     private final View mSearchClear;
     private final ScrollView mScroll;
-    private final LinearLayout mContent;
 
     private final Handler mHandler = new Handler(Looper.getMainLooper());
     private final BrowsingHistoryBridge mBridge;
@@ -89,24 +79,18 @@ public final class BoneHistorySheet implements SheetPage {
     private final Map<String, Bitmap> mFaviconCache = new HashMap<>();
 
     private String mQuery = "";
-    private boolean mHasMore;
-    private boolean mLoading = true;
-    private boolean mLoadingMore;
-    private boolean mDestroyed;
+    private boolean mHasMore, mLoading = true, mLoadingMore, mDestroyed;
     private @Nullable BoneMenu mActiveMenu;
-
     private final Runnable mDebouncedQuery = this::runDebouncedQuery;
 
     private final HistoryProvider.BrowsingHistoryObserver mObserver =
             new HistoryProvider.BrowsingHistoryObserver() {
                 @Override
-                public void onQueryHistoryComplete(
-                        List<HistoryItem> items, boolean hasMorePotentialMatches) {
+                public void onQueryHistoryComplete(List<HistoryItem> items, boolean more) {
                     if (mDestroyed) return;
                     if (!mLoadingMore) mItems.clear();
-                    mLoading = false;
-                    mLoadingMore = false;
-                    mHasMore = hasMorePotentialMatches;
+                    mLoading = mLoadingMore = false;
+                    mHasMore = more;
                     if (items != null) mItems.addAll(items);
                     renderList();
                 }
@@ -127,82 +111,30 @@ public final class BoneHistorySheet implements SheetPage {
                 public void onQueryAppsComplete(List<String> items) {}
             };
 
-    /** Upstream hook called from {@code HistoryManagerUtils.showHistoryManager}. */
     public static boolean tryShow(@Nullable Activity activity, @Nullable Profile profile) {
-        if (!(activity instanceof ChromeActivity chromeActivity)) return false;
-        if (chromeActivity.isFinishing() || chromeActivity.isDestroyed()) return false;
-        show(chromeActivity, profile);
+        if (!(activity instanceof ChromeActivity ca) || ca.isFinishing() || ca.isDestroyed()) {
+            return false;
+        }
+        Profile original = resolveOriginalProfile(ca, profile);
+        if (original == null) return false;
+        if (sStandaloneHost != null) sStandaloneHost.dismissImmediate();
+        BoneTheme theme = BoneTheme.resolve(ca, isIncognito(ca, profile));
+        sStandaloneHost =
+                BoneSheetHost.showStandalonePage(
+                        ca,
+                        theme,
+                        host ->
+                                new BoneHistorySheet(
+                                        ca,
+                                        original,
+                                        theme,
+                                        false,
+                                        () -> host.dismissAnimated(null),
+                                        host::dismissAnimated));
         return true;
     }
 
-    static void show(ChromeActivity activity, @Nullable Profile profile) {
-        if (activity.isFinishing() || activity.isDestroyed()) return;
-        Profile original = resolveOriginalProfile(activity, profile);
-        if (original == null) return;
-        if (sStandaloneHost != null) {
-            sStandaloneHost.dismissImmediate();
-            sStandaloneHost = null;
-        }
-        boolean incognito = isIncognito(activity, profile);
-        BoneTheme theme = BoneTheme.resolve(activity, incognito);
-        BoneSheetHost[] holder = new BoneSheetHost[1];
-        BoneHistorySheet[] pageHolder = new BoneHistorySheet[1];
-
-        BoneSheetHost host =
-                new BoneSheetHost(
-                        activity,
-                        theme,
-                        BoneSheetHost.Mode.BOTTOM_DOCKED,
-                        /* showDragHandle= */ true,
-                        /* customCardFill= */ null,
-                        new BoneSheetHost.Delegate() {
-                            @Override
-                            public @Nullable ScrollView activeScrollView() {
-                                return pageHolder[0] != null ? pageHolder[0].scrollView() : null;
-                            }
-
-                            @Override
-                            public void onInsetsChanged(
-                                    int sideL,
-                                    int sideR,
-                                    int navBottomPx,
-                                    int imeBottomPx,
-                                    boolean fullW) {
-                                if (pageHolder[0] != null) {
-                                    pageHolder[0].setHorizontalPadding(sideL, sideR);
-                                    pageHolder[0].setBottomPadding(
-                                            theme.dp(24) + (imeBottomPx > 0 ? 0 : navBottomPx));
-                                }
-                            }
-
-                            @Override
-                            public void onBeforeDismiss() {
-                                if (pageHolder[0] != null) pageHolder[0].hideKeyboard();
-                            }
-
-                            @Override
-                            public void onDismissed() {
-                                if (pageHolder[0] != null) pageHolder[0].destroy();
-                                if (sStandaloneHost == holder[0]) sStandaloneHost = null;
-                            }
-                        });
-        holder[0] = host;
-        BoneHistorySheet page =
-                new BoneHistorySheet(
-                        activity,
-                        original,
-                        theme,
-                        /* showBackButton= */ false,
-                        () -> host.dismissAnimated(null),
-                        host::dismissAnimated);
-        pageHolder[0] = page;
-        int maxH = Math.round(activity.getResources().getDisplayMetrics().heightPixels * 0.84f);
-        host.sheetContainer().addView(page.view(), new LinearLayout.LayoutParams(-1, maxH));
-        sStandaloneHost = host;
-        host.show();
-    }
-
-    static @Nullable SheetPage createPage(
+    public static BoneSheetHost.@Nullable Page createPage(
             ChromeActivity activity,
             @Nullable Profile profile,
             Runnable onBack,
@@ -210,9 +142,13 @@ public final class BoneHistorySheet implements SheetPage {
         if (activity.isFinishing() || activity.isDestroyed()) return null;
         Profile original = resolveOriginalProfile(activity, profile);
         if (original == null) return null;
-        BoneTheme theme = BoneTheme.resolve(activity, isIncognito(activity, profile));
         return new BoneHistorySheet(
-                activity, original, theme, /* showBackButton= */ true, onBack, dismissAndRun);
+                activity,
+                original,
+                BoneTheme.resolve(activity, isIncognito(activity, profile)),
+                true,
+                onBack,
+                dismissAndRun);
     }
 
     private BoneHistorySheet(
@@ -224,92 +160,43 @@ public final class BoneHistorySheet implements SheetPage {
             Consumer<Runnable> dismissAndRun) {
         mActivity = activity;
         mTheme = theme;
-        mOnBack = onBack;
         mDismissAndRun = dismissAndRun;
 
-        mRoot = new LinearLayout(activity);
-        mRoot.setOrientation(LinearLayout.VERTICAL);
+        mRoot = BoneUiKit.col(activity);
         mRoot.setPadding(mTheme.dp(16), mTheme.dp(4), mTheme.dp(16), 0);
 
-        // Header row: leading Back (when embedded) or trailing Close (when standalone).
-        LinearLayout header = new LinearLayout(activity);
-        header.setOrientation(LinearLayout.HORIZONTAL);
-        header.setGravity(Gravity.CENTER_VERTICAL);
+        mSubtitle = BoneUiKit.text(activity, "Loading…", 12.5f, mTheme.subInk, BoneTheme.TYPE_REGULAR);
+        ((LinearLayout.LayoutParams) setTopMargin(mSubtitle, mTheme.dp(2))).width = -2;
+        View closeBtn =
+                showBackButton
+                        ? null
+                        : BoneUiKit.iconCircleButton(
+                                activity, mTheme, Glyph.CLOSE, mTheme.ink, mTheme.surfaceBg,
+                                36, 16, "Close", onBack);
+        LinearLayout header =
+                BoneUiKit.sheetHeader(
+                        activity,
+                        mTheme,
+                        "History",
+                        mSubtitle,
+                        showBackButton ? Glyph.BACK_CHEVRON : null,
+                        "Back",
+                        onBack,
+                        closeBtn);
         header.setPadding(0, mTheme.dp(4), 0, mTheme.dp(10));
+        mRoot.addView(header, BoneUiKit.lp(-1, -2));
 
-        if (showBackButton) {
-            View backBtn =
-                    BoneUiKit.iconCircleButton(
-                            activity,
-                            mTheme,
-                            BoneIconDrawable.Glyph.BACK_CHEVRON,
-                            mTheme.ink,
-                            mTheme.surfaceBg,
-                            36,
-                            18,
-                            "Back",
-                            mOnBack);
-            LinearLayout.LayoutParams bLp =
-                    new LinearLayout.LayoutParams(mTheme.dp(36), mTheme.dp(36));
-            bLp.setMarginEnd(mTheme.dp(12));
-            header.addView(backBtn, bLp);
-        }
-
-        LinearLayout titleCol = new LinearLayout(activity);
-        titleCol.setOrientation(LinearLayout.VERTICAL);
-        TextView title = new TextView(activity);
-        title.setText("History");
-        title.setTextColor(mTheme.ink);
-        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f);
-        title.setTypeface(BoneTheme.TYPE_MEDIUM_BOLD);
-        titleCol.addView(title);
-
-        mSubtitle = new TextView(activity);
-        mSubtitle.setText("Loading…");
-        mSubtitle.setTextColor(mTheme.subInk);
-        mSubtitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
-        mSubtitle.setTypeface(BoneTheme.TYPE_REGULAR);
-        LinearLayout.LayoutParams subLp = new LinearLayout.LayoutParams(-2, -2);
-        subLp.topMargin = mTheme.dp(2);
-        titleCol.addView(mSubtitle, subLp);
-        header.addView(titleCol, new LinearLayout.LayoutParams(0, -2, 1f));
-
-        if (!showBackButton) {
-            View closeBtn =
-                    BoneUiKit.iconCircleButton(
-                            activity,
-                            mTheme,
-                            BoneIconDrawable.Glyph.CLOSE,
-                            mTheme.ink,
-                            mTheme.surfaceBg,
-                            36,
-                            16,
-                            "Close",
-                            mOnBack);
-            header.addView(closeBtn, new LinearLayout.LayoutParams(mTheme.dp(36), mTheme.dp(36)));
-        }
-        mRoot.addView(header, new LinearLayout.LayoutParams(-1, -2));
-
-        // Search input pill.
-        LinearLayout searchBox = new LinearLayout(activity);
-        searchBox.setOrientation(LinearLayout.HORIZONTAL);
-        searchBox.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout searchBox = BoneUiKit.row(activity, Gravity.CENTER_VERTICAL);
         searchBox.setPadding(mTheme.dp(12), 0, mTheme.dp(8), 0);
         searchBox.setBackground(
                 BoneSurfaces.roundedRect(
-                        mTheme.cardBg,
-                        mTheme.surfaceBorder,
-                        mTheme.hairlinePx(),
+                        mTheme.cardBg, mTheme.surfaceBorder, mTheme.hairlinePx(),
                         mTheme.dp(BoneTheme.CONTROL_RADIUS_DP)));
 
-        ImageView searchIcon = new ImageView(activity);
-        searchIcon.setImageDrawable(
-                new BoneIconDrawable(mTheme.dp, BoneIconDrawable.Glyph.FIND, 18f, 1.7f)
-                        .setColor(mTheme.subInk));
-        LinearLayout.LayoutParams siLp =
-                new LinearLayout.LayoutParams(mTheme.dp(18), mTheme.dp(18));
+        LinearLayout.LayoutParams siLp = BoneUiKit.lp(mTheme.dp(18), mTheme.dp(18));
         siLp.setMarginEnd(mTheme.dp(10));
-        searchBox.addView(searchIcon, siLp);
+        searchBox.addView(
+                BoneUiKit.iconView(activity, mTheme.dp, Glyph.FIND, 18f, 1.7f, mTheme.subInk), siLp);
 
         mSearchInput = new EditText(activity);
         mSearchInput.setHint("Search history");
@@ -321,54 +208,36 @@ public final class BoneHistorySheet implements SheetPage {
         mSearchInput.setImeOptions(EditorInfo.IME_ACTION_SEARCH);
         mSearchInput.setBackground(null);
         mSearchInput.setPadding(0, mTheme.dp(10), 0, mTheme.dp(10));
-        mSearchInput.addTextChangedListener(
-                new TextWatcher() {
-                    @Override
-                    public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
-
-                    @Override
-                    public void onTextChanged(CharSequence s, int a, int b, int c) {}
-
-                    @Override
-                    public void afterTextChanged(Editable s) {
-                        String next = s != null ? s.toString().trim() : "";
-                        mSearchClear.setVisibility(next.isEmpty() ? View.GONE : View.VISIBLE);
-                        if (!next.equals(mQuery)) {
-                            mQuery = next;
-                            mHandler.removeCallbacks(mDebouncedQuery);
-                            mHandler.postDelayed(mDebouncedQuery, SEARCH_DEBOUNCE_MS);
-                        }
-                    }
-                });
-        searchBox.addView(mSearchInput, new LinearLayout.LayoutParams(0, -2, 1f));
-
         mSearchClear =
                 BoneUiKit.iconCircleButton(
-                        activity,
-                        mTheme,
-                        BoneIconDrawable.Glyph.CLOSE,
-                        mTheme.subInk,
-                        Color.TRANSPARENT,
-                        32,
-                        14,
-                        "Clear search",
-                        () -> mSearchInput.setText(""));
+                        activity, mTheme, Glyph.CLOSE, mTheme.subInk, Color.TRANSPARENT,
+                        32, 14, "Clear search", () -> mSearchInput.setText(""));
         mSearchClear.setVisibility(View.GONE);
-        searchBox.addView(mSearchClear, new LinearLayout.LayoutParams(mTheme.dp(32), mTheme.dp(32)));
+        BoneUiKit.onTextChanged(
+                mSearchInput,
+                raw -> {
+                    String next = raw.trim();
+                    mSearchClear.setVisibility(next.isEmpty() ? View.GONE : View.VISIBLE);
+                    if (!next.equals(mQuery)) {
+                        mQuery = next;
+                        mHandler.removeCallbacks(mDebouncedQuery);
+                        mHandler.postDelayed(mDebouncedQuery, SEARCH_DEBOUNCE_MS);
+                    }
+                });
+        searchBox.addView(mSearchInput, BoneUiKit.lpWeight(0, -2, 1f));
+        searchBox.addView(mSearchClear, BoneUiKit.lp(mTheme.dp(32), mTheme.dp(32)));
 
-        LinearLayout.LayoutParams sbLp = new LinearLayout.LayoutParams(-1, mTheme.dp(44));
+        LinearLayout.LayoutParams sbLp = BoneUiKit.lp(-1, mTheme.dp(44));
         sbLp.bottomMargin = mTheme.dp(10);
         mRoot.addView(searchBox, sbLp);
 
-        // Scrollable history list.
         mScroll = new ScrollView(activity);
         mScroll.setVerticalScrollBarEnabled(false);
         mScroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
-        mContent = new LinearLayout(activity);
-        mContent.setOrientation(LinearLayout.VERTICAL);
+        mContent = BoneUiKit.col(activity);
         mContent.setPadding(0, mTheme.dp(2), 0, mTheme.dp(24));
         mScroll.addView(mContent, new FrameLayout.LayoutParams(-1, -2));
-        mRoot.addView(mScroll, new LinearLayout.LayoutParams(-1, 0, 1f));
+        mRoot.addView(mScroll, BoneUiKit.lpWeight(-1, 0, 1f));
 
         mBridge = new BrowsingHistoryBridge(originalProfile);
         mBridge.setObserver(mObserver);
@@ -401,9 +270,7 @@ public final class BoneHistorySheet implements SheetPage {
     public void hideKeyboard() {
         InputMethodManager imm =
                 (InputMethodManager) mActivity.getSystemService(Context.INPUT_METHOD_SERVICE);
-        if (imm != null) {
-            imm.hideSoftInputFromWindow(mSearchInput.getWindowToken(), 0);
-        }
+        if (imm != null) imm.hideSoftInputFromWindow(mSearchInput.getWindowToken(), 0);
         mSearchInput.clearFocus();
     }
 
@@ -431,8 +298,7 @@ public final class BoneHistorySheet implements SheetPage {
         if (mDestroyed) return;
         mItems.clear();
         mLoading = true;
-        mLoadingMore = false;
-        mHasMore = false;
+        mLoadingMore = mHasMore = false;
         renderList();
         mBridge.queryHistory(mQuery);
     }
@@ -450,56 +316,56 @@ public final class BoneHistorySheet implements SheetPage {
                     BoneUiKit.emptyState(
                             mActivity,
                             mTheme,
-                            BoneIconDrawable.Glyph.HISTORY,
+                            Glyph.HISTORY,
                             mQuery.isEmpty() ? "No history yet" : "No results for \"" + mQuery + "\"",
                             mQuery.isEmpty()
                                     ? "Pages you visit appear here."
                                     : "Try a different keyword or domain."),
-                    new LinearLayout.LayoutParams(-1, -2));
+                    BoneUiKit.lp(-1, -2));
             return;
         }
 
-        String countText =
-                mItems.size() + (mHasMore ? "+" : "") + (mItems.size() == 1 ? " visit" : " visits");
-        mSubtitle.setText(mQuery.isEmpty() ? countText : countText + " · \"" + mQuery + "\"");
+        String count = mItems.size() + (mHasMore ? "+" : "") + (mItems.size() == 1 ? " visit" : " visits");
+        mSubtitle.setText(mQuery.isEmpty() ? count : count + " · \"" + mQuery + "\"");
 
         Map<String, List<HistoryItem>> grouped = new LinkedHashMap<>();
         long now = System.currentTimeMillis();
         for (HistoryItem item : mItems) {
-            String bucket =
-                    BoneFormatters.dateBucket(item.getTimestamp(), now, /* includeThisWeek= */ true);
+            String bucket = BoneFormatters.dateBucket(item.getTimestamp(), now, true);
             grouped.computeIfAbsent(bucket, k -> new ArrayList<>()).add(item);
         }
 
         boolean first = true;
-        for (Map.Entry<String, List<HistoryItem>> entry : grouped.entrySet()) {
+        for (var entry : grouped.entrySet()) {
             TextView hdr = BoneUiKit.sectionHeader(mActivity, mTheme, entry.getKey());
             if (first) hdr.setPadding(mTheme.dp(4), mTheme.dp(4), mTheme.dp(4), mTheme.dp(6));
             first = false;
-            mContent.addView(hdr, new LinearLayout.LayoutParams(-1, -2));
-            mContent.addView(buildGroupCard(entry.getValue()), new LinearLayout.LayoutParams(-1, -2));
+            mContent.addView(hdr, BoneUiKit.lp(-1, -2));
+            mContent.addView(buildGroupCard(entry.getValue()), BoneUiKit.lp(-1, -2));
         }
 
         if (mHasMore) {
-            TextView more = new TextView(mActivity);
-            more.setText(mLoadingMore ? "Loading more…" : "Load older visits");
-            more.setTextColor(BoneAccent.highlight(mActivity, mTheme.dark, mTheme.incognito));
-            more.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
-            more.setTypeface(BoneTheme.TYPE_MEDIUM);
+            TextView more =
+                    BoneUiKit.text(
+                            mActivity,
+                            mLoadingMore ? "Loading more…" : "Load older visits",
+                            13.5f,
+                            BoneAccent.highlight(mActivity, mTheme.dark, mTheme.incognito),
+                            BoneTheme.TYPE_MEDIUM);
             more.setGravity(Gravity.CENTER);
             more.setPadding(mTheme.dp(16), mTheme.dp(12), mTheme.dp(16), mTheme.dp(12));
             more.setBackground(
                     BoneSurfaces.rippleRounded(
                             mTheme.cardBg, mTheme.ripple, mTheme.dp(BoneTheme.CONTROL_RADIUS_DP)));
-            more.setOnClickListener(
-                    v -> {
+            BoneUiKit.onClickHaptic(
+                    more,
+                    () -> {
                         if (mLoadingMore || !mHasMore) return;
-                        BoneHaptics.tick(v);
                         mLoadingMore = true;
                         renderList();
                         mBridge.queryHistoryContinuation();
                     });
-            LinearLayout.LayoutParams mLp = new LinearLayout.LayoutParams(-1, -2);
+            LinearLayout.LayoutParams mLp = BoneUiKit.lp(-1, -2);
             mLp.topMargin = mTheme.dp(14);
             mContent.addView(more, mLp);
         }
@@ -508,26 +374,17 @@ public final class BoneHistorySheet implements SheetPage {
     private LinearLayout buildGroupCard(List<HistoryItem> items) {
         LinearLayout group = BoneUiKit.groupedCard(mActivity, mTheme);
         for (int i = 0; i < items.size(); i++) {
+            if (i > 0) group.addView(BoneUiKit.hairlineDivider(mActivity, mTheme, 64));
             group.addView(buildHistoryRow(items.get(i)));
-            if (i < items.size() - 1) {
-                group.addView(BoneUiKit.hairlineDivider(mActivity, mTheme, 64));
-            }
         }
         return group;
     }
 
     private View buildHistoryRow(HistoryItem item) {
-        LinearLayout row = new LinearLayout(mActivity);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        row.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout row = BoneUiKit.row(mActivity, Gravity.CENTER_VERTICAL);
         row.setPadding(mTheme.dp(14), mTheme.dp(11), mTheme.dp(8), mTheme.dp(11));
         row.setBackground(BoneSurfaces.rippleRow(mTheme.ripple));
-        row.setClickable(true);
-        row.setOnClickListener(
-                v -> {
-                    BoneHaptics.tick(v);
-                    openUrl(item.getUrl().getSpec(), false, mTheme.incognito);
-                });
+        BoneUiKit.onClickHaptic(row, () -> openUrl(item.getUrl().getSpec(), false, mTheme.incognito));
         row.setOnLongClickListener(
                 v -> {
                     BoneHaptics.tick(v);
@@ -535,67 +392,45 @@ public final class BoneHistorySheet implements SheetPage {
                     return true;
                 });
 
-        FrameLayout badge = buildSiteBadge(item);
-        LinearLayout.LayoutParams ibLp = new LinearLayout.LayoutParams(mTheme.dp(36), mTheme.dp(36));
+        LinearLayout.LayoutParams ibLp = BoneUiKit.lp(mTheme.dp(36), mTheme.dp(36));
         ibLp.setMarginEnd(mTheme.dp(12));
-        row.addView(badge, ibLp);
+        row.addView(buildSiteBadge(item), ibLp);
 
-        LinearLayout meta = new LinearLayout(mActivity);
-        meta.setOrientation(LinearLayout.VERTICAL);
-
+        LinearLayout meta = BoneUiKit.col(mActivity);
         String host = cleanHost(item.getUrl(), item.getDomain());
         String displayTitle = TextUtils.isEmpty(item.getTitle()) ? host : item.getTitle();
-
-        TextView titleView = new TextView(mActivity);
-        titleView.setText(displayTitle);
-        titleView.setTextColor(mTheme.ink);
-        titleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f);
-        titleView.setTypeface(BoneTheme.TYPE_MEDIUM);
-        titleView.setMaxLines(1);
-        titleView.setEllipsize(TextUtils.TruncateAt.END);
-        meta.addView(titleView);
+        meta.addView(BoneUiKit.singleLineText(mActivity, displayTitle, 14.5f, mTheme.ink, BoneTheme.TYPE_MEDIUM));
 
         String timeStr =
                 item.getTimestamp() > 0
                         ? DateFormat.getTimeFormat(mActivity).format(item.getTimestamp())
                         : "";
-        TextView subView = new TextView(mActivity);
-        subView.setText(timeStr.isEmpty() ? host : host + " · " + timeStr);
-        subView.setTextColor(mTheme.subInk);
-        subView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
-        subView.setMaxLines(1);
-        subView.setEllipsize(TextUtils.TruncateAt.END);
-        LinearLayout.LayoutParams svLp = new LinearLayout.LayoutParams(-1, -2);
-        svLp.topMargin = mTheme.dp(2);
-        meta.addView(subView, svLp);
-        row.addView(meta, new LinearLayout.LayoutParams(0, -2, 1f));
-
-        View moreBtn =
-                BoneUiKit.iconCircleButton(
+        TextView subView =
+                BoneUiKit.singleLineText(
                         mActivity,
-                        mTheme,
-                        BoneIconDrawable.Glyph.DOTS_VERTICAL,
+                        timeStr.isEmpty() ? host : host + " · " + timeStr,
+                        12f,
                         mTheme.subInk,
-                        Color.TRANSPARENT,
-                        36,
-                        18,
-                        "More options",
-                        () -> showItemMenu(row, item));
-        row.addView(moreBtn, new LinearLayout.LayoutParams(mTheme.dp(36), mTheme.dp(36)));
+                        BoneTheme.TYPE_REGULAR);
+        meta.addView(subView, setTopMargin(subView, mTheme.dp(2)));
+        row.addView(meta, BoneUiKit.lpWeight(0, -2, 1f));
+        row.addView(
+                BoneUiKit.moreButton(mActivity, mTheme, "More options", () -> showItemMenu(row, item)),
+                BoneUiKit.lp(mTheme.dp(36), mTheme.dp(36)));
         return row;
     }
 
     private FrameLayout buildSiteBadge(HistoryItem item) {
         FrameLayout box = new FrameLayout(mActivity);
         box.setBackground(BoneSurfaces.roundedRect(mTheme.surfaceBg, mTheme.dp(10)));
-
         String host = cleanHost(item.getUrl(), item.getDomain());
-        String letter = host.isEmpty() ? "•" : host.substring(0, 1).toUpperCase(Locale.ROOT);
-        TextView mono = new TextView(mActivity);
-        mono.setText(letter);
-        mono.setTextColor(mTheme.subInk);
-        mono.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
-        mono.setTypeface(BoneTheme.TYPE_MEDIUM_BOLD);
+        TextView mono =
+                BoneUiKit.text(
+                        mActivity,
+                        host.isEmpty() ? "•" : host.substring(0, 1).toUpperCase(Locale.ROOT),
+                        14f,
+                        mTheme.subInk,
+                        BoneTheme.TYPE_MEDIUM_BOLD);
         mono.setGravity(Gravity.CENTER);
         box.addView(mono, new FrameLayout.LayoutParams(-1, -1));
 
@@ -612,7 +447,7 @@ public final class BoneHistorySheet implements SheetPage {
             mIconBridge.getLargeIconForUrl(
                     item.getUrl(),
                     mTheme.dp(24),
-                    (icon, fallbackColor, isFallbackColorDefault, iconType) -> {
+                    (icon, fc, def, type) -> {
                         if (mDestroyed || icon == null || icon.isRecycled()) return;
                         mFaviconCache.put(spec, icon);
                         applyFavicon(fav, mono, icon);
@@ -628,40 +463,34 @@ public final class BoneHistorySheet implements SheetPage {
     }
 
     private void showItemMenu(View anchor, HistoryItem item) {
-        if (mActiveMenu != null) {
-            mActiveMenu.dismiss();
-            mActiveMenu = null;
-        }
+        if (mActiveMenu != null) mActiveMenu.dismiss();
         String spec = item.getUrl().getSpec();
         String host = cleanHost(item.getUrl(), item.getDomain());
-        String displayTitle = TextUtils.isEmpty(item.getTitle()) ? host : item.getTitle();
-        BoneMenu.Builder menu = new BoneMenu.Builder(mActivity).forceDark(mTheme.dark);
-        menu.header(displayTitle, null);
-        menu.add("Open in New Tab", BoneMenu.ICON_PLUS, () -> openUrl(spec, true, false));
-        menu.add("Open in Private Tab", BoneMenu.ICON_PRIVATE, () -> openUrl(spec, true, true));
-        menu.add(
-                "Copy Link",
-                BoneMenu.ICON_COPY,
-                () -> {
-                    ClipboardManager cm =
-                            (ClipboardManager) mActivity.getSystemService(Context.CLIPBOARD_SERVICE);
-                    if (cm != null) {
-                        cm.setPrimaryClip(ClipData.newPlainText("URL", spec));
-                    }
-                    showNotice("Link copied");
-                });
-        menu.addDestructive(
-                "Remove from History",
-                BoneMenu.ICON_CLOSE,
-                true,
-                () -> {
-                    mBridge.markItemForRemoval(item);
-                    mBridge.removeItems();
-                    mItems.remove(item);
-                    renderList();
-                    showNotice("Removed from history");
-                });
-        mActiveMenu = menu.show(anchor);
+        mActiveMenu =
+                new BoneMenu.Builder(mActivity)
+                        .forceDark(mTheme.dark)
+                        .header(TextUtils.isEmpty(item.getTitle()) ? host : item.getTitle(), null)
+                        .add("Open in New Tab", Glyph.PLUS, () -> openUrl(spec, true, false))
+                        .add("Open in Private Tab", Glyph.PRIVATE, () -> openUrl(spec, true, true))
+                        .add(
+                                "Copy Link",
+                                Glyph.COPY,
+                                () -> {
+                                    BoneUiKit.copyToClipboard(mActivity, "URL", spec);
+                                    showNotice("Link copied");
+                                })
+                        .addDestructive(
+                                "Remove from History",
+                                Glyph.CLOSE,
+                                true,
+                                () -> {
+                                    mBridge.markItemForRemoval(item);
+                                    mBridge.removeItems();
+                                    mItems.remove(item);
+                                    renderList();
+                                    showNotice("Removed from history");
+                                })
+                        .show(anchor);
     }
 
     private void showNotice(String message) {
@@ -676,23 +505,23 @@ public final class BoneHistorySheet implements SheetPage {
                 () -> {
                     if (!mActivity.areTabModelsInitialized()) return;
                     if (newTab) {
-                        mActivity
-                                .getTabCreator(incognito)
-                                .launchUrl(url, TabLaunchType.FROM_CHROME_UI);
+                        mActivity.getTabCreator(incognito).launchUrl(url, TabLaunchType.FROM_CHROME_UI);
                         if (incognito != mActivity.getTabModelSelector().isIncognitoSelected()) {
                             mActivity.getTabModelSelector().selectModel(incognito);
                         }
                     } else {
                         Tab tab = mActivity.getTabModelSelector().getCurrentTab();
-                        if (tab != null && !tab.isDestroyed()) {
-                            tab.loadUrl(new LoadUrlParams(url));
-                        } else {
-                            mActivity
-                                    .getTabCreator(incognito)
-                                    .launchUrl(url, TabLaunchType.FROM_CHROME_UI);
-                        }
+                        if (tab != null && !tab.isDestroyed()) tab.loadUrl(new LoadUrlParams(url));
+                        else mActivity.getTabCreator(incognito).launchUrl(url, TabLaunchType.FROM_CHROME_UI);
                     }
                 });
+    }
+
+    private static LinearLayout.LayoutParams setTopMargin(View v, int topPx) {
+        LinearLayout.LayoutParams lp = BoneUiKit.lp(-1, -2);
+        lp.topMargin = topPx;
+        v.setLayoutParams(lp);
+        return lp;
     }
 
     private static String cleanHost(GURL url, @Nullable String domain) {
@@ -716,8 +545,8 @@ public final class BoneHistorySheet implements SheetPage {
             if (tab != null && !tab.isDestroyed() && tab.getProfile() != null) {
                 return tab.getProfile().getOriginalProfile();
             }
-            Profile modelProfile = activity.getTabModelSelector().getCurrentModel().getProfile();
-            if (modelProfile != null) return modelProfile.getOriginalProfile();
+            Profile mp = activity.getTabModelSelector().getCurrentModel().getProfile();
+            if (mp != null) return mp.getOriginalProfile();
         }
         return ProfileManager.isInitialized() ? ProfileManager.getLastUsedRegularProfile() : null;
     }

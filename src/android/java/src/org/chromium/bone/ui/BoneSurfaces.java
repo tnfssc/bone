@@ -16,28 +16,57 @@ import android.view.ViewOutlineProvider;
 
 import org.chromium.build.annotations.NullMarked;
 
-/**
- * Unified surface, rim, elevation, outline-clip, and ripple factories replacing 20+ inline
- * {@link GradientDrawable}/{@link RippleDrawable} copies across Bone's sheets and controls.
- */
+/** Unified surface, rim, elevation, outline-clip, and ripple factories for Bone views. */
 @NullMarked
 public final class BoneSurfaces {
+    /** Reusable oval outline provider for circular buttons and badges. */
+    public static final ViewOutlineProvider OVAL_OUTLINE =
+            new ViewOutlineProvider() {
+                @Override
+                public void getOutline(View v, Outline outline) {
+                    outline.setOval(0, 0, v.getWidth(), v.getHeight());
+                }
+            };
+
+    /** Reusable full-pill outline provider ({@code radius = height / 2}). */
+    public static final ViewOutlineProvider PILL_OUTLINE =
+            new ViewOutlineProvider() {
+                @Override
+                public void getOutline(View v, Outline outline) {
+                    outline.setRoundRect(0, 0, v.getWidth(), v.getHeight(), v.getHeight() * 0.5f);
+                }
+            };
+
     private BoneSurfaces() {}
 
+    public static ViewOutlineProvider roundRectOutline(float radiusPx) {
+        return new ViewOutlineProvider() {
+            @Override
+            public void getOutline(View v, Outline outline) {
+                outline.setRoundRect(0, 0, v.getWidth(), v.getHeight(), radiusPx);
+            }
+        };
+    }
+
+    public static ViewOutlineProvider cappedPillOutline(float maxRadiusPx) {
+        return new ViewOutlineProvider() {
+            @Override
+            public void getOutline(View v, Outline outline) {
+                outline.setRoundRect(
+                        0, 0, v.getWidth(), v.getHeight(), Math.min(v.getHeight() * 0.5f, maxRadiusPx));
+            }
+        };
+    }
+
     public static GradientDrawable roundedRect(int fill, int radiusPx) {
-        GradientDrawable d = new GradientDrawable();
-        d.setColor(fill);
-        d.setCornerRadius(radiusPx);
-        return d;
+        return roundedRect(fill, Color.TRANSPARENT, 0, radiusPx);
     }
 
     public static GradientDrawable roundedRect(int fill, int stroke, int strokePx, int radiusPx) {
         GradientDrawable d = new GradientDrawable();
         d.setColor(fill);
         d.setCornerRadius(radiusPx);
-        if (stroke != Color.TRANSPARENT && strokePx > 0) {
-            d.setStroke(strokePx, stroke);
-        }
+        if (stroke != Color.TRANSPARENT && strokePx > 0) d.setStroke(strokePx, stroke);
         return d;
     }
 
@@ -45,106 +74,73 @@ public final class BoneSurfaces {
         GradientDrawable d = new GradientDrawable();
         d.setShape(GradientDrawable.OVAL);
         d.setColor(fill);
-        if (stroke != Color.TRANSPARENT && strokePx > 0) {
-            d.setStroke(strokePx, stroke);
-        }
+        if (stroke != Color.TRANSPARENT && strokePx > 0) d.setStroke(strokePx, stroke);
         return d;
     }
 
-    /**
-     * Applies Bone's canonical bottom-sheet surface (28dp top corners, hairline rim, 20dp
-     * elevation, rounded outline clip) and returns the mutable background drawable so callers can
-     * animate its alpha cleanly during dock-anchored transitions.
-     */
     public static GradientDrawable applyBottomSheet(View sheet, BoneTheme theme) {
         float r = BoneTheme.SHEET_TOP_RADIUS_DP * theme.dp;
-        GradientDrawable base = new GradientDrawable();
+        GradientDrawable base = roundedRect(theme.sheetBg, theme.sheetRim, theme.hairlinePx(), 0);
         base.setCornerRadii(new float[] {r, r, r, r, 0f, 0f, 0f, 0f});
-        base.setColor(theme.sheetBg);
-        base.setStroke(theme.hairlinePx(), theme.sheetRim);
         sheet.setBackground(base);
         sheet.setElevation(BoneTheme.SHEET_ELEVATION_DP * theme.dp);
         sheet.setClipToOutline(true);
         sheet.setOutlineProvider(
                 new ViewOutlineProvider() {
                     @Override
-                    public void getOutline(View view, Outline outline) {
-                        outline.setRoundRect(
-                                0, 0, view.getWidth(), view.getHeight() + Math.round(r), r);
+                    public void getOutline(View v, Outline o) {
+                        o.setRoundRect(0, 0, v.getWidth(), v.getHeight() + Math.round(r), r);
                     }
                 });
         return base;
     }
 
-    /**
-     * Applies Bone's floating frosted card surface (all-around 26dp corners, hairline rim, 16dp
-     * elevation) used by the QR result sheet.
-     */
     public static GradientDrawable applyFloatingCard(View card, BoneTheme theme, int fill) {
         float r = BoneTheme.FLOATING_CARD_RADIUS_DP * theme.dp;
-        GradientDrawable base = new GradientDrawable();
-        base.setCornerRadius(r);
-        base.setColor(fill);
-        base.setStroke(theme.hairlinePx(), theme.sheetRim);
+        GradientDrawable base =
+                roundedRect(fill, theme.sheetRim, theme.hairlinePx(), Math.round(r));
         card.setBackground(base);
         card.setElevation(16f * theme.dp);
         card.setClipToOutline(true);
-        card.setOutlineProvider(
-                new ViewOutlineProvider() {
-                    @Override
-                    public void getOutline(View view, Outline outline) {
-                        outline.setRoundRect(0, 0, view.getWidth(), view.getHeight(), r);
-                    }
-                });
+        card.setOutlineProvider(roundRectOutline(r));
         return base;
     }
 
-    /** Applies rounded clip-to-outline to any card container (grouped lists, menus, pills). */
     public static void applyRoundedCard(
             View view, int fill, int stroke, int strokePx, float radiusPx, float elevationPx) {
         view.setBackground(roundedRect(fill, stroke, strokePx, Math.round(radiusPx)));
         if (elevationPx > 0f) view.setElevation(elevationPx);
         view.setClipToOutline(true);
-        view.setOutlineProvider(
-                new ViewOutlineProvider() {
-                    @Override
-                    public void getOutline(View v, Outline outline) {
-                        outline.setRoundRect(0, 0, v.getWidth(), v.getHeight(), radiusPx);
-                    }
-                });
+        view.setOutlineProvider(roundRectOutline(radiusPx));
     }
 
     public static Drawable rippleRounded(int fill, int ripple, int radiusPx) {
-        GradientDrawable content = roundedRect(fill, radiusPx);
-        GradientDrawable mask = roundedRect(Color.WHITE, radiusPx);
-        return new RippleDrawable(ColorStateList.valueOf(ripple), content, mask);
+        return rippleRoundedBordered(fill, Color.TRANSPARENT, 0, ripple, radiusPx);
     }
 
     public static Drawable rippleRoundedBordered(
             int fill, int stroke, int strokePx, int ripple, int radiusPx) {
-        GradientDrawable content = roundedRect(fill, stroke, strokePx, radiusPx);
-        GradientDrawable mask = roundedRect(Color.WHITE, radiusPx);
-        return new RippleDrawable(ColorStateList.valueOf(ripple), content, mask);
+        return new RippleDrawable(
+                ColorStateList.valueOf(ripple),
+                roundedRect(fill, stroke, strokePx, radiusPx),
+                roundedRect(Color.WHITE, radiusPx));
     }
 
     public static Drawable rippleOval(int fill, int stroke, int strokePx, int ripple) {
-        GradientDrawable content = oval(fill, stroke, strokePx);
-        GradientDrawable mask = oval(Color.WHITE, Color.TRANSPARENT, 0);
-        return new RippleDrawable(ColorStateList.valueOf(ripple), content, mask);
+        return new RippleDrawable(
+                ColorStateList.valueOf(ripple),
+                oval(fill, stroke, strokePx),
+                oval(Color.WHITE, Color.TRANSPARENT, 0));
     }
 
     public static Drawable rippleRow(int ripple) {
-        GradientDrawable mask = new GradientDrawable();
-        mask.setColor(Color.WHITE);
-        return new RippleDrawable(ColorStateList.valueOf(ripple), null, mask);
+        return new RippleDrawable(ColorStateList.valueOf(ripple), null, roundedRect(Color.WHITE, 0));
     }
 
-    /** Subtle top-border highlight layer for elevated dark popovers/cards when requested. */
     public static Drawable withSubtleTopSheen(GradientDrawable base, float radiusPx) {
         GradientDrawable sheen =
                 new GradientDrawable(
-                        GradientDrawable.Orientation.TOP_BOTTOM,
-                        new int[] {0x12FFFFFF, 0x00FFFFFF});
+                        GradientDrawable.Orientation.TOP_BOTTOM, new int[] {0x12FFFFFF, 0});
         sheen.setCornerRadius(radiusPx);
         return new LayerDrawable(new Drawable[] {base, sheen});
     }
