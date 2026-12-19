@@ -16,14 +16,43 @@ import android.graphics.drawable.Drawable;
 import org.chromium.build.annotations.NullMarked;
 import org.chromium.build.annotations.Nullable;
 
-/** Single crisp Canvas vector {@link Drawable} registry for all Bone UI glyphs. */
+/** Compact vector {@link Drawable} registry driven by a tiny [-100..100] path-command DSL. */
 @NullMarked
 public final class BoneIconDrawable extends Drawable {
+    /**
+     * Commands (space-separated tokens, coords in hundredths of radius):
+     * M x y (move), L x y (line), Q cx cy x y (quad), B c1x c1y c2x c2y x y (cubic),
+     * Z (close & stroke), F (close & fill), S (stroke path),
+     * R l t r b radDp (roundRect), C x y rad (stroke circle), D x y rad (fill dot),
+     * A rad startDeg sweepDeg (arc).
+     */
     public enum Glyph {
-        COPY, SHARE, PIN, PIN_FILLED, PASTE, RELOAD, BACK_ARROW, BACK_CHEVRON, FORWARD, PLUS,
-        PRIVATE, QR, QR_SCAN_CORNERS, CLOSE, DUPLICATE, RESTORE, FIND, HISTORY, DOWNLOADS,
-        SETTINGS, SHIELD, MOON, DESKTOP, OPEN_APP, CHEVRON_RIGHT, DOTS_VERTICAL, DOTS_HORIZONTAL,
-        CHECK, TORCH_OFF, TORCH_ON,
+        COPY("R -20 -25 90 90 2.2 M -35 30 L -85 30 -85 -85 30 -85 30 -45 S"),
+        SHARE("M 0 15 L 0 -85 S M -48 -38 L 0 -88 48 -38 S M -82 12 L -82 82 82 82 82 12 S"),
+        PIN("M -55 -78 L 55 -78 S M 0 8 L 0 88 S M -40 -78 L -58 8 58 8 40 -78 S"),
+        PIN_FILLED("M -56 -82 L 56 -82 42 -55 62 8 16 8 0 90 -16 8 -62 8 -42 -55 F"),
+        PASTE("R -78 -58 78 88 2.2 R -38 -88 38 -44 1.5"),
+        RELOAD("A 78 -45 290 M 42 -88 L 82 -42 34 -32 S"),
+        RESTORE("A 78 225 -270 M -42 -88 L -82 -42 -34 -32 S"),
+        BACK_CHEVRON("M 32 -65 L -38 0 32 65 S"),
+        CHEVRON_RIGHT("M -28 -56 L 32 0 -28 56 S"),
+        PLUS("M -78 0 L 78 0 S M 0 -78 L 0 78 S"),
+        CLOSE("M -62 -62 L 62 62 S M 62 -62 L -62 62 S"),
+        PRIVATE("M -90 -14 L 90 -14 S M -14 42 L 14 42 S M -58 -14 L -36 -74 36 -74 58 -14 S C -42 42 28 C 42 42 28"),
+        QR("R -82 -82 -20 -20 1.4 R 20 -82 82 -20 1.4 R -82 20 -20 82 1.4 D 44 44 16 D 73 73 16"),
+        FIND("C -18 -18 60 M 26 26 L 84 84 S"),
+        HISTORY("C 0 0 82 M 0 -44 L 0 4 38 26 S"),
+        DOWNLOADS("M 0 -84 L 0 28 S M -46 -14 L 0 34 46 -14 S M -82 42 L -82 82 82 82 82 42 S"),
+        SETTINGS("M -85 -48 L 85 -48 S M -85 48 L 85 48 S D -25 -48 24 D 28 48 24"),
+        SHIELD("M 0 -90 L 78 -56 72 14 Q 56 68 0 92 Q -56 68 -72 14 L -78 -56 Z M -30 4 L -6 28 36 -20 S"),
+        MOON("M 20 -82 B -55 -74 -88 8 -30 66 B 14 102 74 72 84 24 B 22 36 -22 -16 20 -82 Z"),
+        DESKTOP("R -88 -70 88 38 2.2 M 0 38 L 0 78 S M -44 78 L 44 78 S"),
+        DOTS_VERTICAL("D 0 -62 20 D 0 0 20 D 0 62 20"),
+        DOTS_HORIZONTAL("D -64 0 21 D 0 0 21 D 64 0 21"),
+        CHECK("M -65 4 L -16 54 68 -46 S");
+
+        final String[] tokens;
+        Glyph(String dsl) { tokens = dsl.split(" "); }
     }
 
     private final Glyph mGlyph;
@@ -52,221 +81,74 @@ public final class BoneIconDrawable extends Drawable {
         return this;
     }
 
-    @Override
-    public int getIntrinsicWidth() {
-        return mSizePx;
-    }
-
-    @Override
-    public int getIntrinsicHeight() {
-        return mSizePx;
-    }
+    @Override public int getIntrinsicWidth() { return mSizePx; }
+    @Override public int getIntrinsicHeight() { return mSizePx; }
 
     @Override
     public void draw(Canvas c) {
         Rect b = getBounds();
         float s = Math.min(b.width(), b.height());
         if (s <= 0f) return;
-        float cx = b.exactCenterX(), cy = b.exactCenterY(), r = s * 0.36f;
-
-        switch (mGlyph) {
-            case COPY:
-                box(c, cx, cy, r, -0.2f, -0.25f, 0.9f, 0.9f, 2.2f);
-                poly(c, cx, cy, r, false, mStroke, -0.35f, 0.3f, -0.85f, 0.3f, -0.85f, -0.85f,
-                        0.3f, -0.85f, 0.3f, -0.45f);
-                break;
-            case SHARE:
-                segs(c, cx, cy, r, 0, 0.15f, 0, -0.85f);
-                poly(c, cx, cy, r, false, mStroke, -0.48f, -0.38f, 0, -0.88f, 0.48f, -0.38f);
-                poly(c, cx, cy, r, false, mStroke, -0.82f, 0.12f, -0.82f, 0.82f, 0.82f, 0.82f,
-                        0.82f, 0.12f);
-                break;
-            case PIN:
-                segs(c, cx, cy, r, -0.55f, -0.78f, 0.55f, -0.78f, 0, 0.08f, 0, 0.88f);
-                poly(c, cx, cy, r, false, mStroke, -0.4f, -0.78f, -0.58f, 0.08f, 0.58f, 0.08f,
-                        0.4f, -0.78f);
-                break;
-            case PIN_FILLED:
-                poly(c, cx, cy, r, true, mFill, -0.56f, -0.82f, 0.56f, -0.82f, 0.42f, -0.55f,
-                        0.62f, 0.08f, 0.16f, 0.08f, 0, 0.9f, -0.16f, 0.08f, -0.62f, 0.08f,
-                        -0.42f, -0.55f);
-                break;
-            case PASTE:
-                box(c, cx, cy, r, -0.78f, -0.58f, 0.78f, 0.88f, 2.2f);
-                box(c, cx, cy, r, -0.38f, -0.88f, 0.38f, -0.44f, 1.5f);
-                break;
-            case RELOAD:
-            case RESTORE: {
-                float dir = mGlyph == Glyph.RELOAD ? 1f : -1f;
-                mRect.set(cx - r * 0.78f, cy - r * 0.78f, cx + r * 0.78f, cy + r * 0.78f);
-                c.drawArc(mRect, dir > 0 ? -45f : 225f, dir > 0 ? 290f : -270f, false, mStroke);
-                poly(c, cx, cy, r, false, mStroke,
-                        dir * 0.42f, -0.88f, dir * 0.82f, -0.42f, dir * 0.34f, -0.32f);
-                break;
-            }
-            case BACK_ARROW:
-            case FORWARD: {
-                float dir = mGlyph == Glyph.FORWARD ? 1f : -1f;
-                segs(c, cx, cy, r, -dir * 0.82f, 0, dir * 0.78f, 0);
-                poly(c, cx, cy, r, false, mStroke,
-                        dir * 0.22f, -0.58f, dir * 0.82f, 0, dir * 0.22f, 0.58f);
-                break;
-            }
-            case BACK_CHEVRON:
-                poly(c, cx, cy, r, false, mStroke, 0.32f, -0.65f, -0.38f, 0, 0.32f, 0.65f);
-                break;
-            case CHEVRON_RIGHT:
-                poly(c, cx, cy, r, false, mStroke, -0.28f, -0.56f, 0.32f, 0, -0.28f, 0.56f);
-                break;
-            case PLUS:
-                segs(c, cx, cy, r, -0.78f, 0, 0.78f, 0, 0, -0.78f, 0, 0.78f);
-                break;
-            case CLOSE:
-                segs(c, cx, cy, r, -0.62f, -0.62f, 0.62f, 0.62f, 0.62f, -0.62f, -0.62f, 0.62f);
-                break;
-            case PRIVATE:
-                segs(c, cx, cy, r, -0.9f, -0.14f, 0.9f, -0.14f, -0.14f, 0.42f, 0.14f, 0.42f);
-                poly(c, cx, cy, r, false, mStroke, -0.58f, -0.14f, -0.36f, -0.74f, 0.36f, -0.74f,
-                        0.58f, -0.14f);
-                c.drawCircle(cx - r * 0.42f, cy + r * 0.42f, r * 0.28f, mStroke);
-                c.drawCircle(cx + r * 0.42f, cy + r * 0.42f, r * 0.28f, mStroke);
-                break;
-            case QR: {
-                box(c, cx, cy, r, -0.82f, -0.82f, -0.2f, -0.2f, 1.4f);
-                box(c, cx, cy, r, 0.2f, -0.82f, 0.82f, -0.2f, 1.4f);
-                box(c, cx, cy, r, -0.82f, 0.2f, -0.2f, 0.82f, 1.4f);
-                float d = Math.max(1.3f * mDp, r * 0.16f);
-                c.drawCircle(cx + r * 0.4356f, cy + r * 0.4356f, d, mFill);
-                c.drawCircle(cx + r * 0.727f, cy + r * 0.727f, d, mFill);
-                break;
-            }
-            case QR_SCAN_CORNERS:
-                for (float sx : new float[] {-1f, 1f}) {
-                    for (float sy : new float[] {-1f, 1f}) {
-                        poly(c, cx, cy, r, false, mStroke,
-                                sx * 0.85f, sy * 0.41f, sx * 0.85f, sy * 0.85f,
-                                sx * 0.41f, sy * 0.85f);
+        float cx = b.exactCenterX(), cy = b.exactCenterY(), r = s * 0.36f / 100f;
+        String[] t = mGlyph.tokens;
+        int i = 0;
+        while (i < t.length) {
+            switch (t[i++]) {
+                case "M":
+                    mPath.reset();
+                    mPath.moveTo(cx + r * f(t[i++]), cy + r * f(t[i++]));
+                    break;
+                case "L":
+                    while (i + 1 < t.length && isNum(t[i])) {
+                        mPath.lineTo(cx + r * f(t[i++]), cy + r * f(t[i++]));
                     }
+                    break;
+                case "Q":
+                    mPath.quadTo(
+                            cx + r * f(t[i++]), cy + r * f(t[i++]),
+                            cx + r * f(t[i++]), cy + r * f(t[i++]));
+                    break;
+                case "B":
+                    mPath.cubicTo(
+                            cx + r * f(t[i++]), cy + r * f(t[i++]),
+                            cx + r * f(t[i++]), cy + r * f(t[i++]),
+                            cx + r * f(t[i++]), cy + r * f(t[i++]));
+                    break;
+                case "S": c.drawPath(mPath, mStroke); break;
+                case "Z": mPath.close(); c.drawPath(mPath, mStroke); break;
+                case "F": mPath.close(); c.drawPath(mPath, mFill); break;
+                case "R": {
+                    mRect.set(
+                            cx + r * f(t[i++]), cy + r * f(t[i++]),
+                            cx + r * f(t[i++]), cy + r * f(t[i++]));
+                    float rad = f(t[i++]) * mDp;
+                    c.drawRoundRect(mRect, rad, rad, mStroke);
+                    break;
                 }
-                segs(c, cx, cy, r, -0.48f, 0, 0.48f, 0);
-                break;
-            case DUPLICATE:
-                box(c, cx, cy, r, -0.8f, -0.8f, 0.35f, 0.35f, 2.2f);
-                box(c, cx, cy, r, -0.25f, -0.25f, 0.85f, 0.85f, 2.2f);
-                break;
-            case FIND:
-                c.drawCircle(cx - r * 0.18f, cy - r * 0.18f, r * 0.6f, mStroke);
-                segs(c, cx, cy, r, 0.26f, 0.26f, 0.84f, 0.84f);
-                break;
-            case HISTORY:
-                c.drawCircle(cx, cy, r * 0.82f, mStroke);
-                poly(c, cx, cy, r, false, mStroke, 0, -0.44f, 0, 0.04f, 0.38f, 0.26f);
-                break;
-            case DOWNLOADS:
-                segs(c, cx, cy, r, 0, -0.84f, 0, 0.28f);
-                poly(c, cx, cy, r, false, mStroke, -0.46f, -0.14f, 0, 0.34f, 0.46f, -0.14f);
-                poly(c, cx, cy, r, false, mStroke, -0.82f, 0.42f, -0.82f, 0.82f, 0.82f, 0.82f,
-                        0.82f, 0.42f);
-                break;
-            case SETTINGS:
-                segs(c, cx, cy, r, -0.85f, -0.48f, 0.85f, -0.48f, -0.85f, 0.48f, 0.85f, 0.48f);
-                c.drawCircle(cx - r * 0.25f, cy - r * 0.48f, r * 0.24f, mFill);
-                c.drawCircle(cx + r * 0.28f, cy + r * 0.48f, r * 0.24f, mFill);
-                break;
-            case SHIELD:
-                mPath.reset();
-                mPath.moveTo(cx, cy - r * 0.9f);
-                mPath.lineTo(cx + r * 0.78f, cy - r * 0.56f);
-                mPath.lineTo(cx + r * 0.72f, cy + r * 0.14f);
-                mPath.quadTo(cx + r * 0.56f, cy + r * 0.68f, cx, cy + r * 0.92f);
-                mPath.quadTo(cx - r * 0.56f, cy + r * 0.68f, cx - r * 0.72f, cy + r * 0.14f);
-                mPath.lineTo(cx - r * 0.78f, cy - r * 0.56f);
-                mPath.close();
-                c.drawPath(mPath, mStroke);
-                poly(c, cx, cy, r, false, mStroke, -0.3f, 0.04f, -0.06f, 0.28f, 0.36f, -0.2f);
-                break;
-            case MOON:
-                mPath.reset();
-                mPath.moveTo(cx + r * 0.2f, cy - r * 0.82f);
-                mPath.cubicTo(cx - r * 0.55f, cy - r * 0.74f, cx - r * 0.88f, cy + r * 0.08f,
-                        cx - r * 0.3f, cy + r * 0.66f);
-                mPath.cubicTo(cx + r * 0.14f, cy + r * 1.02f, cx + r * 0.74f, cy + r * 0.72f,
-                        cx + r * 0.84f, cy + r * 0.24f);
-                mPath.cubicTo(cx + r * 0.22f, cy + r * 0.36f, cx - r * 0.22f, cy - r * 0.16f,
-                        cx + r * 0.2f, cy - r * 0.82f);
-                mPath.close();
-                c.drawPath(mPath, mStroke);
-                break;
-            case DESKTOP:
-                box(c, cx, cy, r, -0.88f, -0.7f, 0.88f, 0.38f, 2.2f);
-                segs(c, cx, cy, r, 0, 0.38f, 0, 0.78f, -0.44f, 0.78f, 0.44f, 0.78f);
-                break;
-            case OPEN_APP:
-                poly(c, cx, cy, r, false, mStroke, 0.05f, -0.74f, -0.76f, -0.74f, -0.76f, 0.76f,
-                        0.74f, 0.76f, 0.74f, -0.05f);
-                segs(c, cx, cy, r, -0.08f, 0.08f, 0.78f, -0.78f);
-                poly(c, cx, cy, r, false, mStroke, 0.26f, -0.78f, 0.78f, -0.78f, 0.78f, -0.26f);
-                break;
-            case DOTS_VERTICAL:
-            case DOTS_HORIZONTAL: {
-                boolean vert = mGlyph == Glyph.DOTS_VERTICAL;
-                float d = Math.max((vert ? 1.4f : 1.5f) * mDp, r * (vert ? 0.2f : 0.21f));
-                float step = r * (vert ? 0.62f : 0.64f);
-                for (int i = -1; i <= 1; i++) {
-                    c.drawCircle(vert ? cx : cx + i * step, vert ? cy + i * step : cy, d, mFill);
+                case "C":
+                    c.drawCircle(cx + r * f(t[i++]), cy + r * f(t[i++]), r * f(t[i++]), mStroke);
+                    break;
+                case "D": {
+                    float x = cx + r * f(t[i++]), y = cy + r * f(t[i++]);
+                    c.drawCircle(x, y, Math.max(1.3f * mDp, r * f(t[i++])), mFill);
+                    break;
                 }
-                break;
+                case "A": {
+                    float rad = r * f(t[i++]);
+                    mRect.set(cx - rad, cy - rad, cx + rad, cy + rad);
+                    c.drawArc(mRect, f(t[i++]), f(t[i++]), false, mStroke);
+                    break;
+                }
             }
-            case CHECK:
-                poly(c, cx, cy, r, false, mStroke, -0.65f, 0.04f, -0.16f, 0.54f, 0.68f, -0.46f);
-                break;
-            case TORCH_OFF:
-            case TORCH_ON:
-                poly(c, cx, cy, r, true, mGlyph == Glyph.TORCH_ON ? mFill : mStroke,
-                        0.14f, -0.9f, -0.58f, 0.1f, 0.02f, 0.1f, -0.14f, 0.9f,
-                        0.58f, -0.1f, -0.02f, -0.1f);
-                break;
         }
     }
 
-    private void segs(Canvas c, float cx, float cy, float r, float... p) {
-        for (int i = 0; i < p.length; i += 4) {
-            c.drawLine(cx + r * p[i], cy + r * p[i + 1], cx + r * p[i + 2], cy + r * p[i + 3], mStroke);
-        }
-    }
+    private static float f(String s) { return Float.parseFloat(s); }
+    private static boolean isNum(String s) { char c = s.charAt(0); return c == '-' || (c >= '0' && c <= '9'); }
 
-    private void poly(
-            Canvas c, float cx, float cy, float r, boolean close, Paint paint, float... p) {
-        mPath.reset();
-        mPath.moveTo(cx + r * p[0], cy + r * p[1]);
-        for (int i = 2; i < p.length; i += 2) mPath.lineTo(cx + r * p[i], cy + r * p[i + 1]);
-        if (close) mPath.close();
-        c.drawPath(mPath, paint);
+    @Override public void setAlpha(int a) { mStroke.setAlpha(a); mFill.setAlpha(a); invalidateSelf(); }
+    @Override public void setColorFilter(@Nullable ColorFilter cf) {
+        mStroke.setColorFilter(cf); mFill.setColorFilter(cf); invalidateSelf();
     }
-
-    private void box(
-            Canvas c, float cx, float cy, float r, float l, float t, float ri, float b, float rad) {
-        mRect.set(cx + r * l, cy + r * t, cx + r * ri, cy + r * b);
-        c.drawRoundRect(mRect, rad * mDp, rad * mDp, mStroke);
-    }
-
-    @Override
-    public void setAlpha(int alpha) {
-        mStroke.setAlpha(alpha);
-        mFill.setAlpha(alpha);
-        invalidateSelf();
-    }
-
-    @Override
-    public void setColorFilter(@Nullable ColorFilter colorFilter) {
-        mStroke.setColorFilter(colorFilter);
-        mFill.setColorFilter(colorFilter);
-        invalidateSelf();
-    }
-
-    @Override
-    @SuppressWarnings("deprecation")
-    public int getOpacity() {
-        return PixelFormat.TRANSLUCENT;
-    }
+    @Override @SuppressWarnings("deprecation") public int getOpacity() { return PixelFormat.TRANSLUCENT; }
 }

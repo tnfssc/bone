@@ -8,171 +8,200 @@ import android.app.Activity;
 import android.app.Dialog;
 import android.content.Context;
 import android.graphics.Insets;
+import android.graphics.Outline;
 import android.graphics.drawable.GradientDrawable;
 import android.view.Gravity;
 import android.view.MotionEvent;
-import android.view.VelocityTracker;
 import android.view.View;
 import android.view.ViewConfiguration;
-import android.view.ViewGroup;
+import android.view.ViewOutlineProvider;
 import android.view.ViewTreeObserver;
 import android.view.WindowInsets;
 import android.view.WindowManager;
+import android.view.animation.PathInterpolator;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 
 import org.chromium.bone.BoneBar;
-import org.chromium.bone.motion.DragSheetReducer;
-import org.chromium.bone.motion.Spring1D;
-import org.chromium.bone.motion.SpringDriver;
+import org.chromium.bone.motion.BoneMotion;
 import org.chromium.build.annotations.NullMarked;
 import org.chromium.build.annotations.Nullable;
 
 import java.util.function.Function;
 
 /**
- * Unified spring-driven modal bottom sheet container for Bone.
- *
- * <p>Supports {@link Mode#BOTTOM_DOCKED} (History, Downloads, Settings pickers), {@link
- * Mode#DOCK_ANCHORED_EXPANDABLE} (Control Center live-dock lift + expand), and {@link
- * Mode#FLOATING_CARD} (QR result card).
+ * Unified spring-driven modal sheet host (bottom-docked, dock-anchored expandable, or floating)
+ * with an embedded height-locked {@link PageStack} for zero-overlap side-by-side sub-pages.
  */
 @NullMarked
 public final class BoneSheetHost {
-    public enum Mode {
-        BOTTOM_DOCKED,
-        DOCK_ANCHORED_EXPANDABLE,
-        FLOATING_CARD,
-    }
-
-    /** Self-contained page mountable standalone in {@link BoneSheetHost} or pushed in {@link BonePageStack}. */
+    /** Page mountable standalone in {@link BoneSheetHost} or pushed in {@link PageStack}. */
     public interface Page {
         View view();
-
-        @Nullable ScrollView scrollView();
-
-        void setBottomPadding(int bottomPx);
-
+        default @Nullable ScrollView scrollView() { return null; }
+        default void setBottomPadding(int bottomPx) {}
         default void setHorizontalPadding(int leftPx, int rightPx) {}
-
         default void hideKeyboard() {}
-
-        void destroy();
+        default void destroy() {}
     }
 
-    /** Lifecycle & layout hooks supplied by the sheet's owner. */
+    /** Lifecycle & pose hooks supplied by the sheet's owner. */
     public interface Delegate {
-        default @Nullable ScrollView activeScrollView() {
-            return null;
-        }
-
-        default int sourceDockScreenY() {
-            return -1;
-        }
-
-        default int dockTopInSheetPx() {
-            return 0;
-        }
-
-        default boolean isDockAnchored() {
-            return false;
-        }
-
-        default float maxExpandPx() {
-            return 0f;
-        }
-
-        default void onPoseChanged(DragSheetReducer.Pose pose, float sheetY, float maxExpandPx) {}
-
-        default void onInsetsChanged(
-                int sidePadL, int sidePadR, int navBottomPx, int imeBottomPx, boolean fullWidth) {}
-
+        default @Nullable ScrollView activeScrollView() { return null; }
+        default int sourceDockScreenY() { return -1; }
+        default int dockTopInSheetPx() { return 0; }
+        default boolean isDockAnchored() { return false; }
+        default float maxExpandPx() { return 0f; }
+        default void onPoseChanged(BoneMotion.SheetPose pose, float sheetY, float maxExpandPx) {}
+        default void onInsetsChanged(int sideL, int sideR, int navB, int imeB) {}
         default void onDockHandoff(boolean handedOff) {}
-
-        default boolean onBackPressed() {
-            return false;
-        }
-
+        default boolean onBackPressed() { return false; }
         default void onBeforeDismiss() {}
-
         default void onDismissed() {}
     }
 
-    /** Presents a {@link Page} inside a standard {@link Mode#BOTTOM_DOCKED} sheet host. */
+    /** Zero-overlap full-width side-by-side sub-page viewport locked to Home's exact height. */
+    public static final class PageStack extends FrameLayout {
+        private static final PathInterpolator EASE = new PathInterpolator(0.22f, 1f, 0.36f, 1f);
+        private final View mHome;
+        private final Runnable mOnChange;
+        private @Nullable Page mSub;
+        private boolean mPopping;
+        private int mPadL, mPadR, mPadB;
+
+        public PageStack(Context ctx, View home, Runnable onChange) {
+            super(ctx);
+            mHome = home;
+            mOnChange = onChange;
+            setClipChildren(true);
+            setClipToPadding(true);
+            addView(home, new FrameLayout.LayoutParams(-1, -2));
+        }
+
+        public boolean hasSubPage() { return mSub != null; }
+        public boolean isAtHome() { return mSub == null; }
+        public @Nullable ScrollView activeScrollView(@Nullable ScrollView homeScroll) {
+            return mSub != null && !mPopping ? mSub.scrollView() : homeScroll;
+        }
+
+        public void setPaddingMetrics(int sideL, int sideR, int bottomPx) {
+            mPadL = sideL; mPadR = sideR; mPadB = bottomPx;
+            if (mSub != null) { mSub.setHorizontalPadding(sideL, sideR); mSub.setBottomPadding(bottomPx); }
+        }
+
+        public void setActiveBottomPadding(int bottomPx) {
+            mPadB = bottomPx;
+            if (mSub != null) mSub.setBottomPadding(bottomPx);
+        }
+
+        public void hideActiveKeyboard() { if (mSub != null) mSub.hideKeyboard(); }
+
+        public void push(Page page) {
+            destroy();
+            mSub = page;
+            View v = page.view();
+            page.setHorizontalPadding(mPadL, mPadR);
+            page.setBottomPadding(mPadB);
+            addView(v, new FrameLayout.LayoutParams(-1, -1));
+            float w = widthOrScreen();
+            v.setTranslationX(w);
+            mHome.setVisibility(View.VISIBLE);
+            mHome.setTranslationX(0f);
+            mOnChange.run();
+            v.post(() -> {
+                if (mSub != page || mPopping) return;
+                float sw = widthOrScreen();
+                v.setTranslationX(sw);
+                mHome.animate().translationX(-sw).setDuration(230L).setInterpolator(EASE).start();
+                v.animate().translationX(0f).setDuration(230L).setInterpolator(EASE)
+                        .withEndAction(() -> {
+                            if (mSub == page && !mPopping) mHome.setVisibility(View.INVISIBLE);
+                        }).start();
+            });
+        }
+
+        public boolean pop() {
+            if (mPopping) return true;
+            Page out = mSub;
+            if (out == null) return false;
+            mPopping = true;
+            out.hideKeyboard();
+            float w = widthOrScreen();
+            mHome.setVisibility(View.VISIBLE);
+            if (mHome instanceof ScrollView sv) sv.scrollTo(0, 0);
+            mHome.animate().cancel();
+            out.view().animate().cancel();
+            mHome.animate().translationX(0f).setDuration(210L).setInterpolator(EASE).start();
+            out.view().animate().translationX(w).setDuration(210L).setInterpolator(EASE)
+                    .withEndAction(() -> {
+                        if (mSub == out) { removeView(out.view()); out.destroy(); mSub = null; }
+                        mPopping = false;
+                        mHome.setTranslationX(0f);
+                        mHome.setVisibility(View.VISIBLE);
+                        mOnChange.run();
+                    }).start();
+            return true;
+        }
+
+        public void destroy() {
+            mHome.animate().cancel();
+            if (mSub != null) {
+                mSub.view().animate().cancel();
+                removeView(mSub.view());
+                mSub.destroy();
+                mSub = null;
+            }
+            mPopping = false;
+        }
+
+        private float widthOrScreen() {
+            return getWidth() > 0 ? getWidth() : getResources().getDisplayMetrics().widthPixels;
+        }
+
+        @Override
+        protected void onMeasure(int wSpec, int hSpec) {
+            if (getChildCount() == 0) { super.onMeasure(wSpec, hSpec); return; }
+            View home = getChildAt(0);
+            measureChildWithMargins(home, wSpec, 0, hSpec, 0);
+            int w = MeasureSpec.getMode(wSpec) == MeasureSpec.EXACTLY ? MeasureSpec.getSize(wSpec) : home.getMeasuredWidth();
+            int h = home.getMeasuredHeight();
+            int hm = MeasureSpec.getMode(hSpec);
+            if (hm == MeasureSpec.AT_MOST) h = Math.min(h, MeasureSpec.getSize(hSpec));
+            else if (hm == MeasureSpec.EXACTLY) h = MeasureSpec.getSize(hSpec);
+            int ew = MeasureSpec.makeMeasureSpec(w, MeasureSpec.EXACTLY);
+            int eh = MeasureSpec.makeMeasureSpec(h, MeasureSpec.EXACTLY);
+            for (int i = 1; i < getChildCount(); i++) getChildAt(i).measure(ew, eh);
+            setMeasuredDimension(w, h);
+        }
+    }
+
     public static BoneSheetHost showStandalonePage(
-            Context ctx, BoneTheme theme, Function<BoneSheetHost, Page> pageFactory) {
-        final Page[] holder = new Page[1];
-        BoneSheetHost host =
-                new BoneSheetHost(
-                        ctx,
-                        theme,
-                        Mode.BOTTOM_DOCKED,
-                        true,
-                        null,
-                        new Delegate() {
-                            @Override
-                            public @Nullable ScrollView activeScrollView() {
-                                return holder[0] != null ? holder[0].scrollView() : null;
-                            }
-
-                            @Override
-                            public void onInsetsChanged(
-                                    int sideL, int sideR, int navB, int imeB, boolean fullW) {
-                                if (holder[0] == null) return;
-                                holder[0].setHorizontalPadding(sideL, sideR);
-                                holder[0].setBottomPadding((imeB > 0 ? 0 : navB) + theme.dp(20));
-                            }
-
-                            @Override
-                            public void onBeforeDismiss() {
-                                if (holder[0] != null) holder[0].hideKeyboard();
-                            }
-
-                            @Override
-                            public void onDismissed() {
-                                if (holder[0] != null) holder[0].destroy();
-                            }
-                        });
-        holder[0] = pageFactory.apply(host);
+            Context ctx, BoneTheme t, Function<BoneSheetHost, Page> factory) {
+        Page[] holder = new Page[1];
+        BoneSheetHost host = new BoneSheetHost(ctx, t, false, false, true, new Delegate() {
+            @Override public @Nullable ScrollView activeScrollView() { return holder[0] != null ? holder[0].scrollView() : null; }
+            @Override public void onInsetsChanged(int sideL, int sideR, int navB, int imeB) {
+                if (holder[0] == null) return;
+                holder[0].setHorizontalPadding(sideL, sideR);
+                holder[0].setBottomPadding((imeB > 0 ? 0 : navB) + t.dp(20));
+            }
+            @Override public void onBeforeDismiss() { if (holder[0] != null) holder[0].hideKeyboard(); }
+            @Override public void onDismissed() { if (holder[0] != null) holder[0].destroy(); }
+        });
+        holder[0] = factory.apply(host);
         int maxH = Math.round(ctx.getResources().getDisplayMetrics().heightPixels * 0.84f);
         host.sheetContainer().addView(holder[0].view(), BoneUiKit.lp(-1, maxH));
         host.show();
         return host;
     }
 
-    /** Presents a simple content view (e.g. Settings picker) in a bottom-docked spring sheet. */
-    public static BoneSheetHost showSimpleSheet(
-            Context ctx,
-            BoneTheme theme,
-            View content,
-            @Nullable ScrollView scrollView,
-            @Nullable Runnable onDismiss) {
-        BoneSheetHost host =
-                new BoneSheetHost(
-                        ctx,
-                        theme,
-                        Mode.BOTTOM_DOCKED,
-                        true,
-                        null,
-                        new Delegate() {
-                            @Override
-                            public @Nullable ScrollView activeScrollView() {
-                                return scrollView;
-                            }
-
-                            @Override
-                            public void onInsetsChanged(
-                                    int sideL, int sideR, int navB, int imeB, boolean fullW) {
-                                content.setPadding(
-                                        sideL, theme.dp(4), sideR, Math.max(navB, imeB) + theme.dp(20));
-                            }
-
-                            @Override
-                            public void onDismissed() {
-                                if (onDismiss != null) onDismiss.run();
-                            }
-                        });
+    public static BoneSheetHost showSimpleSheet(Context ctx, BoneTheme t, View content) {
+        BoneSheetHost host = new BoneSheetHost(ctx, t, false, false, true, new Delegate() {
+            @Override public void onInsetsChanged(int sideL, int sideR, int navB, int imeB) {
+                content.setPadding(sideL, t.dp(4), sideR, Math.max(navB, imeB) + t.dp(20));
+            }
+        });
         host.sheetContainer().addView(content, BoneUiKit.lp(-1, -2));
         host.show();
         return host;
@@ -180,126 +209,100 @@ public final class BoneSheetHost {
 
     private final Context mContext;
     private final BoneTheme mTheme;
-    private final Mode mMode;
+    private final boolean mDockAnchoredMode;
+    private final boolean mFloating;
     private final Delegate mDelegate;
-
     private final FrameLayout mRoot;
     private final View mScrim;
     private final DragSheetLayout mSheet;
     private final GradientDrawable mSheetBg;
     private final @Nullable FrameLayout mHandleHit;
     private final Dialog mDialog;
-
-    private final Spring1D mSheetY = new Spring1D(0f, 0.5f);
-    private final SpringDriver mSpringDriver;
+    private final BoneMotion.Spring mSheetY = new BoneMotion.Spring(0f, 0.5f);
+    private final BoneUiKit.SpringDriver mSpringDriver;
     private final int[] mLoc = new int[2];
 
-    private int mNavBottomPx;
-    private int mImeBottomPx;
-    private boolean mExpanded;
-    private boolean mDismissing;
-    private boolean mDismissPending;
-    private boolean mDockHandedOff;
-    private boolean mArmedDismissHaptic;
+    private int mNavBottomPx, mImeBottomPx;
+    private boolean mExpanded, mDismissing, mDismissPending, mDockHandedOff, mPresented;
     private @Nullable Runnable mAfterDismiss;
 
     public BoneSheetHost(
-            Context context,
-            BoneTheme theme,
-            Mode mode,
-            boolean showDragHandle,
-            @Nullable Integer customCardFill,
-            Delegate delegate) {
-        mContext = context;
-        mTheme = theme;
-        mMode = mode;
+            Context ctx, BoneTheme t, boolean dockAnchoredMode, boolean floating,
+            boolean showHandle, Delegate delegate) {
+        mContext = ctx;
+        mTheme = t;
+        mDockAnchoredMode = dockAnchoredMode;
+        mFloating = floating;
         mDelegate = delegate;
 
-        mRoot = new FrameLayout(context);
+        mRoot = new FrameLayout(ctx);
         mRoot.setClipChildren(false);
         mRoot.setClipToPadding(false);
 
-        mScrim = new View(context);
-        mScrim.setBackgroundColor(theme.scrim);
+        mScrim = new View(ctx);
+        mScrim.setBackgroundColor(t.scrim);
         mScrim.setAlpha(0f);
         mScrim.setOnClickListener(v -> dismissAnimated(null));
         mRoot.addView(mScrim, new FrameLayout.LayoutParams(-1, -1));
 
-        mSheet = new DragSheetLayout(context);
+        mSheet = new DragSheetLayout(ctx);
         mSheet.setOrientation(LinearLayout.VERTICAL);
         mSheet.setClickable(true);
-        if (mode == Mode.FLOATING_CARD) {
-            mSheetBg =
-                    BoneSurfaces.applyFloatingCard(
-                            mSheet, theme, customCardFill != null ? customCardFill : theme.sheetBg);
-            mSheet.setBackground(
-                    BoneSurfaces.withSubtleTopSheen(
-                            mSheetBg, BoneTheme.FLOATING_CARD_RADIUS_DP * theme.dp));
-        } else {
-            mSheetBg = BoneSurfaces.applyBottomSheet(mSheet, theme);
-        }
+        float r = (floating ? 26f : BoneTheme.SHEET_TOP_RADIUS_DP) * t.dp;
+        mSheetBg = new GradientDrawable();
+        mSheetBg.setColor(t.sheetBg);
+        mSheetBg.setCornerRadii(floating
+                ? new float[] {r, r, r, r, r, r, r, r}
+                : new float[] {r, r, r, r, 0, 0, 0, 0});
+        mSheetBg.setStroke(t.hairlinePx(), t.sheetRim);
+        mSheet.setBackground(mSheetBg);
+        mSheet.setElevation(t.dp(floating ? 16f : BoneTheme.SHEET_ELEVATION_DP));
+        mSheet.setOutlineProvider(new ViewOutlineProvider() {
+            @Override public void getOutline(View v, Outline o) {
+                o.setRoundRect(0, 0, v.getWidth(), v.getHeight() + (floating ? 0 : Math.round(r)), r);
+            }
+        });
+        mSheet.setClipToOutline(true);
 
-        if (showDragHandle) {
-            boolean expandable = mode == Mode.DOCK_ANCHORED_EXPANDABLE;
-            mHandleHit =
-                    BoneUiKit.dragHandle(
-                            context,
-                            theme,
-                            expandable ? "Expand or collapse menu" : "Dismiss sheet",
-                            expandable ? this::toggleExpanded : () -> dismissAnimated(null));
-            LinearLayout.LayoutParams handleLp = BoneUiKit.lp(theme.dp(96), theme.dp(18));
-            handleLp.gravity = Gravity.CENTER_HORIZONTAL;
-            mSheet.addView(mHandleHit, handleLp);
+        if (showHandle) {
+            mHandleHit = new FrameLayout(ctx);
+            View pill = new View(ctx);
+            pill.setBackground(BoneUiKit.roundedRect(t.handle, 0, 0, t.dp(2)));
+            mHandleHit.addView(pill, new FrameLayout.LayoutParams(t.dp(36), t.dp(4), Gravity.CENTER));
+            mHandleHit.setOnClickListener(v -> {
+                if (dockAnchoredMode) setExpanded(!mExpanded);
+                else dismissAnimated(null);
+            });
+            LinearLayout.LayoutParams hLp = BoneUiKit.lp(t.dp(96), t.dp(18));
+            hLp.gravity = Gravity.CENTER_HORIZONTAL;
+            mSheet.addView(mHandleHit, hLp);
         } else {
             mHandleHit = null;
         }
 
-        FrameLayout.LayoutParams sheetLp =
-                new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
-        if (mode == Mode.FLOATING_CARD) {
-            int margin = theme.dp(12);
-            sheetLp.setMargins(margin, 0, margin, margin);
-        }
+        FrameLayout.LayoutParams sLp = new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+        if (floating) { int m = t.dp(12); sLp.setMargins(m, 0, m, m); }
         mSheet.setVisibility(View.INVISIBLE);
-        mRoot.addView(mSheet, sheetLp);
+        mRoot.addView(mSheet, sLp);
 
-        mSpringDriver = new SpringDriver(mSheet, this::stepSpring);
-        mSheet.addOnLayoutChangeListener(
-                (v, l, t, r, b, ol, ot, or2, ob) -> {
-                    if (b - t != ob - ot && !mDismissing && mSheet.getVisibility() == View.VISIBLE) {
-                        applyPose();
-                    }
+        mSpringDriver = new BoneUiKit.SpringDriver(mSheet, this::stepSpring);
+        mSheet.addOnLayoutChangeListener((v, l, top, ri, b, ol, ot, or2, ob) -> {
+            if (b - top != ob - ot && !mDismissing && mPresented) applyPose();
+        });
+        mRoot.setOnApplyWindowInsetsListener((v, in) -> { applyWindowInsets(in); return in; });
+
+        mDialog = BoneUiKit.createDialog(
+                ctx, mRoot, t.dark, WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING,
+                () -> { if (!mDelegate.onBackPressed()) dismissAnimated(null); },
+                () -> {
+                    mSpringDriver.stop();
+                    if (mDockHandedOff) { mDockHandedOff = false; mDelegate.onDockHandoff(false); }
+                    mDelegate.onDismissed();
                 });
-        mRoot.setOnApplyWindowInsetsListener(
-                (v, insets) -> {
-                    applyWindowInsets(insets);
-                    return insets;
-                });
-
-        mDialog =
-                BoneUiKit.createDialog(
-                        context,
-                        mRoot,
-                        theme.dark,
-                        WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING,
-                        () -> {
-                            if (!mDelegate.onBackPressed()) dismissAnimated(null);
-                        },
-                        () -> mDismissing = true,
-                        () -> {
-                            mSpringDriver.stop();
-                            releaseDockHandoff();
-                            mDelegate.onDismissed();
-                        });
     }
 
-    public LinearLayout sheetContainer() {
-        return mSheet;
-    }
-
-    public boolean isDismissing() {
-        return mDismissing;
-    }
+    public LinearLayout sheetContainer() { return mSheet; }
+    public boolean isDismissing() { return mDismissing; }
 
     public void setExpanded(boolean expanded) {
         float maxExpand = mDelegate.maxExpandPx();
@@ -309,52 +312,38 @@ public final class BoneSheetHost {
         mSpringDriver.start();
     }
 
-    public void toggleExpanded() {
-        setExpanded(!mExpanded);
-    }
-
-    public void refreshPose() {
-        if (mSheet.getVisibility() == View.VISIBLE) applyPose();
-    }
+    public void refreshPose() { if (mPresented) applyPose(); }
 
     public void show() {
-        // Seed insets synchronously from the host Activity window before first layout so bottom
-        // nav padding is exact on frame 0 with zero jump.
-        if (mContext instanceof Activity activity && activity.getWindow() != null) {
-            WindowInsets hostInsets = activity.getWindow().getDecorView().getRootWindowInsets();
+        if (mContext instanceof Activity a && a.getWindow() != null) {
+            WindowInsets hostInsets = a.getWindow().getDecorView().getRootWindowInsets();
             if (hostInsets != null) applyWindowInsets(hostInsets);
         }
         mDialog.show();
         mRoot.requestApplyInsets();
-        mSheet.getViewTreeObserver()
-                .addOnPreDrawListener(
-                        new ViewTreeObserver.OnPreDrawListener() {
-                            @Override
-                            public boolean onPreDraw() {
-                                if (mSheet.getHeight() <= 0) return true;
-                                mSheet.getViewTreeObserver().removeOnPreDrawListener(this);
-                                if (mDismissing) return true;
-                                mSheetY.set(closedY());
-                                mSheetY.to(0f);
-                                if (mMode == Mode.DOCK_ANCHORED_EXPANDABLE) {
-                                    mDockHandedOff = true;
-                                    mDelegate.onDockHandoff(true);
-                                }
-                                applyPose();
-                                mSheet.setVisibility(View.VISIBLE);
-                                mSpringDriver.start();
-                                return true;
-                            }
-                        });
+        mSheet.getViewTreeObserver().addOnPreDrawListener(new ViewTreeObserver.OnPreDrawListener() {
+            @Override public boolean onPreDraw() {
+                if (mSheet.getHeight() <= 0) return true;
+                mSheet.getViewTreeObserver().removeOnPreDrawListener(this);
+                if (mDismissing || mPresented) return true;
+                mPresented = true;
+                mSheetY.set(closedY());
+                mSheetY.to(0f);
+                if (mDockAnchoredMode) { mDockHandedOff = true; mDelegate.onDockHandoff(true); }
+                applyPose();
+                mSheet.setVisibility(View.VISIBLE);
+                mSpringDriver.start();
+                return true;
+            }
+        });
     }
 
-    public void dismissAnimated(@Nullable Runnable afterDismiss) {
-        boolean dockAnchored = isEffectivelyDockAnchored();
-        float initV =
-                dockAnchored
-                        ? (afterDismiss != null ? mTheme.dp(1200) : Math.max(mSheetY.velocity(), 0f))
-                        : Math.max(mSheetY.velocity(), mTheme.dp(900));
-        startDismiss(afterDismiss, initV);
+    public void dismissAnimated(@Nullable Runnable after) {
+        boolean anchored = mDockAnchoredMode && mDelegate.isDockAnchored();
+        float v = anchored
+                ? (after != null ? mTheme.dp(1200) : Math.max(mSheetY.vel(), 0f))
+                : Math.max(mSheetY.vel(), mTheme.dp(900));
+        startDismiss(after, v);
     }
 
     public void dismissImmediate() {
@@ -362,41 +351,32 @@ public final class BoneSheetHost {
         mDismissing = true;
         mDismissPending = false;
         mAfterDismiss = null;
-        releaseDockHandoff();
+        if (mDockHandedOff) { mDockHandedOff = false; mDelegate.onDockHandoff(false); }
         BoneUiKit.dismissQuietly(mDialog);
     }
 
-    private void startDismiss(@Nullable Runnable afterDismiss, float velocityPx) {
+    private void startDismiss(@Nullable Runnable after, float velPx) {
         if (mDismissing) return;
         mDelegate.onBeforeDismiss();
         mDismissing = true;
         mDismissPending = true;
-        mAfterDismiss = afterDismiss;
-        mSheetY.to(closedY(), velocityPx);
+        mAfterDismiss = after;
+        mSheetY.to(closedY(), velPx);
         mSpringDriver.start();
-    }
-
-    private boolean isEffectivelyDockAnchored() {
-        return mMode == Mode.DOCK_ANCHORED_EXPANDABLE && mDelegate.isDockAnchored();
     }
 
     private float closedY() {
         float maxExpand = mDelegate.maxExpandPx();
-        if (isEffectivelyDockAnchored()) {
-            int sourceY = mDelegate.sourceDockScreenY();
-            float dockTopInRoot;
-            if (sourceY >= 0 && mRoot.getHeight() > 0) {
+        if (mDockAnchoredMode && mDelegate.isDockAnchored()) {
+            int srcY = mDelegate.sourceDockScreenY();
+            float dockTop;
+            if (srcY >= 0 && mRoot.getHeight() > 0) {
                 mRoot.getLocationOnScreen(mLoc);
-                dockTopInRoot = sourceY - mLoc[1];
+                dockTop = srcY - mLoc[1];
             } else {
-                dockTopInRoot =
-                        mRoot.getHeight()
-                                - (mNavBottomPx + BoneBar.gestureLiftFor(mRoot))
-                                - mTheme.dp(BoneBar.PILL_DP);
+                dockTop = mRoot.getHeight() - (mNavBottomPx + BoneBar.gestureLiftFor(mRoot)) - mTheme.dp(BoneBar.PILL_DP);
             }
-            return Math.max(
-                    mTheme.dp(80),
-                    dockTopInRoot - mSheet.getTop() - mDelegate.dockTopInSheetPx() - maxExpand);
+            return Math.max(mTheme.dp(80), dockTop - mSheet.getTop() - mDelegate.dockTopInSheetPx() - maxExpand);
         }
         return Math.max(mSheet.getHeight() - maxExpand, mTheme.dp(280)) + mTheme.dp(24);
     }
@@ -409,76 +389,53 @@ public final class BoneSheetHost {
         int top = Math.max(sys.top, cut.top) + mTheme.dp(16);
         int sideL = Math.max(sys.left, cut.left);
         int sideR = Math.max(sys.right, cut.right);
-        int screenW = mContext.getResources().getDisplayMetrics().widthPixels;
+        int sw = mContext.getResources().getDisplayMetrics().widthPixels;
 
-        int targetW;
-        int sideMargin = 0;
-        if (mMode == Mode.FLOATING_CARD) {
-            int maxW = mTheme.dp(420);
-            targetW = screenW - sideL - sideR - mTheme.dp(24) > maxW ? maxW : -1;
-            sideMargin = targetW == maxW ? 0 : mTheme.dp(12);
-        } else {
-            targetW =
-                    screenW > mTheme.dp(BoneTheme.TABLET_BREAKPOINT_DP)
-                            ? mTheme.dp(BoneTheme.TABLET_SHEET_WIDTH_DP)
-                            : -1;
-        }
-        int bottomMargin =
-                mMode == Mode.FLOATING_CARD
-                        ? Math.max(mNavBottomPx, mImeBottomPx) + mTheme.dp(12)
-                        : mImeBottomPx;
+        int targetW = mFloating
+                ? (sw - sideL - sideR - mTheme.dp(24) > mTheme.dp(420) ? mTheme.dp(420) : -1)
+                : (sw > mTheme.dp(560) ? mTheme.dp(460) : -1);
+        int sideM = mFloating && targetW == -1 ? mTheme.dp(12) : 0;
+        int botM = mFloating ? Math.max(mNavBottomPx, mImeBottomPx) + mTheme.dp(12) : mImeBottomPx;
 
         FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) mSheet.getLayoutParams();
-        if (lp.width != targetW
-                || lp.topMargin != top
-                || lp.bottomMargin != bottomMargin
-                || lp.leftMargin != sideMargin) {
+        if (lp.width != targetW || lp.topMargin != top || lp.bottomMargin != botM || lp.leftMargin != sideM) {
             lp.width = targetW;
-            lp.setMargins(sideMargin, top, sideMargin, bottomMargin);
+            lp.setMargins(sideM, top, sideM, botM);
             mSheet.setLayoutParams(lp);
         }
-
         boolean fullW = targetW == -1;
-        int padL = mTheme.dp(16) + (fullW ? sideL : 0);
-        int padR = mTheme.dp(16) + (fullW ? sideR : 0);
-        mDelegate.onInsetsChanged(padL, padR, mNavBottomPx, mImeBottomPx, fullW);
-        if (mSheet.getVisibility() == View.VISIBLE) applyPose();
+        mDelegate.onInsetsChanged(
+                mTheme.dp(16) + (fullW ? sideL : 0), mTheme.dp(16) + (fullW ? sideR : 0), mNavBottomPx, mImeBottomPx);
+        if (mPresented) applyPose();
     }
 
     private void applyPose() {
         float maxExpand = mDelegate.maxExpandPx();
         float restH = Math.max(mSheet.getHeight() - maxExpand, mTheme.dp(280));
-        boolean dockAnchored = isEffectivelyDockAnchored();
-        DragSheetReducer.Pose pose =
-                DragSheetReducer.computePose(
-                        mSheetY.position(), maxExpand, closedY(), restH, dockAnchored, mDismissPending);
-
-        mSheet.setTranslationY(pose.translationY);
-        mScrim.setAlpha(pose.scrimAlpha);
-        float cardAlpha = dockAnchored ? pose.cardAlpha : 1f;
-        mSheetBg.setAlpha(Math.round(255f * cardAlpha));
-        float elevDp = mMode == Mode.FLOATING_CARD ? 16f : BoneTheme.SHEET_ELEVATION_DP;
-        mSheet.setElevation(elevDp * mTheme.dp * cardAlpha);
-        if (mHandleHit != null) mHandleHit.setAlpha(dockAnchored ? pose.handleAlpha : 1f);
-        mDelegate.onPoseChanged(pose, mSheetY.position(), maxExpand);
+        boolean anchored = mDockAnchoredMode && mDelegate.isDockAnchored();
+        BoneMotion.SheetPose pose = BoneMotion.computeSheetPose(
+                mSheetY.pos(), maxExpand, closedY(), restH, anchored, mDismissPending);
+        mSheet.setTranslationY(pose.translationY());
+        mScrim.setAlpha(pose.scrimAlpha());
+        float cardA = anchored ? pose.cardAlpha() : 1f;
+        mSheetBg.setAlpha(Math.round(255f * cardA));
+        mSheet.setElevation((mFloating ? 16f : BoneTheme.SHEET_ELEVATION_DP) * mTheme.dp * cardA);
+        if (mHandleHit != null) mHandleHit.setAlpha(cardA);
+        mDelegate.onPoseChanged(pose, mSheetY.pos(), maxExpand);
     }
 
-    private boolean stepSpring(float dtSec) {
-        mSheetY.advance(dtSec);
+    private boolean stepSpring(float dt) {
+        mSheetY.advance(dt);
         applyPose();
         if (mDismissPending) {
             float endY = closedY();
-            boolean dockAnchored = isEffectivelyDockAnchored();
-            if (DragSheetReducer.isDismissComplete(
-                    mSheetY.position(), endY, mSheetY.atRest(), dockAnchored, mTheme.dp)) {
+            boolean anchored = mDockAnchoredMode && mDelegate.isDockAnchored();
+            if (BoneMotion.isSheetDismissComplete(mSheetY.pos(), endY, mSheetY.atRest(), anchored, mTheme.dp)) {
                 mDismissPending = false;
                 Runnable after = mAfterDismiss;
                 mAfterDismiss = null;
-                if (dockAnchored) {
-                    mSheetY.set(endY);
-                    applyPose();
-                }
-                releaseDockHandoff();
+                if (anchored) { mSheetY.set(endY); applyPose(); }
+                if (mDockHandedOff) { mDockHandedOff = false; mDelegate.onDockHandoff(false); }
                 BoneUiKit.dismissQuietly(mDialog);
                 if (after != null) after.run();
                 return false;
@@ -487,23 +444,15 @@ public final class BoneSheetHost {
         return !mSheetY.atRest();
     }
 
-    private void releaseDockHandoff() {
-        if (mDockHandedOff) {
-            mDockHandedOff = false;
-            mDelegate.onDockHandoff(false);
-        }
-    }
-
-    /** Full-body vertical drag interceptor synchronized with nested {@link ScrollView} bounds. */
     private final class DragSheetLayout extends LinearLayout {
         private final int mSlop;
-        private float mDownX, mDownY, mStartSheetY;
+        private final BoneMotion.Vel mVel = new BoneMotion.Vel(85L);
+        private float mDownX, mDownY, mStartY;
         private boolean mDragging;
-        private @Nullable VelocityTracker mVelocity;
 
-        DragSheetLayout(Context context) {
-            super(context);
-            mSlop = ViewConfiguration.get(context).getScaledTouchSlop();
+        DragSheetLayout(Context ctx) {
+            super(ctx);
+            mSlop = ViewConfiguration.get(ctx).getScaledTouchSlop();
         }
 
         private boolean canScroll(int dir) {
@@ -511,50 +460,39 @@ public final class BoneSheetHost {
             return sv != null && sv.canScrollVertically(dir);
         }
 
-        private void beginTouch(MotionEvent ev) {
+        private void begin(MotionEvent ev) {
             mDragging = false;
-            mArmedDismissHaptic = false;
             mDownX = ev.getRawX();
             mDownY = ev.getRawY();
-            mStartSheetY = mSheetY.position();
-            recycleVelocity();
-            mVelocity = VelocityTracker.obtain();
-            addRawMovement(ev);
+            mStartY = mSheetY.pos();
+            mVel.reset();
+            mVel.add(mDownY, ev.getEventTime());
         }
 
         private void startDrag(MotionEvent ev) {
             mDragging = true;
             mSpringDriver.stop();
             mDownY = ev.getRawY();
-            mStartSheetY = mSheetY.position();
+            mStartY = mSheetY.pos();
         }
 
         @Override
         public boolean onInterceptTouchEvent(MotionEvent ev) {
             if (mDismissing) return true;
             switch (ev.getActionMasked()) {
-                case MotionEvent.ACTION_DOWN:
-                    beginTouch(ev);
-                    break;
-                case MotionEvent.ACTION_MOVE: {
-                    float dx = ev.getRawX() - mDownX;
-                    float dy = ev.getRawY() - mDownY;
-                    addRawMovement(ev);
-                    if (Math.abs(dy) > mSlop && Math.abs(dy) > Math.abs(dx) * 1.15f) {
-                        float maxExpand = mDelegate.maxExpandPx();
-                        if ((dy > 0f && !canScroll(-1))
-                                || (dy < 0f && maxExpand > 0f && mSheetY.position() > -maxExpand)
-                                || (dy < 0f && !canScroll(1))) {
-                            startDrag(ev);
-                            return true;
-                        }
+                case MotionEvent.ACTION_DOWN -> begin(ev);
+                case MotionEvent.ACTION_MOVE -> {
+                    float dx = ev.getRawX() - mDownX, dy = ev.getRawY() - mDownY;
+                    mVel.add(ev.getRawY(), ev.getEventTime());
+                    float maxE = mDelegate.maxExpandPx();
+                    if (Math.abs(dy) > mSlop && Math.abs(dy) > Math.abs(dx) * 1.15f
+                            && ((dy > 0f && !canScroll(-1))
+                                    || (dy < 0f && maxE > 0f && mSheetY.pos() > -maxE)
+                                    || (dy < 0f && !canScroll(1)))) {
+                        startDrag(ev);
+                        return true;
                     }
-                    break;
                 }
-                case MotionEvent.ACTION_UP:
-                case MotionEvent.ACTION_CANCEL:
-                    recycleVelocity();
-                    break;
             }
             return false;
         }
@@ -563,86 +501,39 @@ public final class BoneSheetHost {
         public boolean onTouchEvent(MotionEvent ev) {
             if (mDismissing) return true;
             switch (ev.getActionMasked()) {
-                case MotionEvent.ACTION_DOWN:
-                    beginTouch(ev);
-                    return true;
-                case MotionEvent.ACTION_MOVE: {
+                case MotionEvent.ACTION_DOWN -> { begin(ev); return true; }
+                case MotionEvent.ACTION_MOVE -> {
                     float dy = ev.getRawY() - mDownY;
-                    if (!mDragging && Math.abs(dy) > mSlop) {
-                        startDrag(ev);
-                        dy = 0f;
-                    }
+                    if (!mDragging && Math.abs(dy) > mSlop) { startDrag(ev); dy = 0f; }
                     if (mDragging) {
-                        addRawMovement(ev);
-                        float nextY = mStartSheetY + dy;
-                        mSheetY.set(nextY);
+                        mVel.add(ev.getRawY(), ev.getEventTime());
+                        mSheetY.set(mStartY + dy);
                         applyPose();
-                        if (mMode == Mode.FLOATING_CARD) {
-                            float threshold = Math.max(mSheet.getHeight() * 0.28f, mTheme.dp(88));
-                            mArmedDismissHaptic =
-                                    BoneHaptics.setArmed(this, nextY >= threshold, mArmedDismissHaptic);
-                        }
                     }
                     return true;
                 }
-                case MotionEvent.ACTION_UP:
-                case MotionEvent.ACTION_CANCEL: {
-                    float vy = 0f;
-                    if (mVelocity != null) {
-                        mVelocity.computeCurrentVelocity(1000);
-                        vy = mVelocity.getYVelocity();
-                        recycleVelocity();
-                    }
+                case MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                     if (mDragging) {
                         mDragging = false;
-                        float maxExpand = mDelegate.maxExpandPx();
-                        float dismissDist =
-                                mMode == Mode.FLOATING_CARD
-                                        ? Math.max(mSheet.getHeight() * 0.28f, mTheme.dp(88))
-                                        : Math.max(
-                                                mTheme.dp(110),
-                                                (mSheet.getHeight() - maxExpand) * 0.24f);
-                        switch (DragSheetReducer.resolveRelease(
-                                mSheetY.position(), vy, maxExpand, dismissDist, mTheme.dp, true)) {
-                            case DISMISS: {
-                                float clampedV =
-                                        isEffectivelyDockAnchored()
-                                                ? Math.max(0f, Math.min(vy, mTheme.dp(1600)))
-                                                : Math.max(vy, mTheme.dp(900));
-                                startDismiss(null, clampedV);
-                                break;
-                            }
-                            case EXPAND:
-                                mExpanded = true;
-                                mSheetY.to(-maxExpand, vy);
-                                mSpringDriver.start();
-                                break;
-                            case REST:
-                                mExpanded = false;
-                                mSheetY.to(0f, vy);
-                                mSpringDriver.start();
-                                break;
+                        float vy = mVel.velocity();
+                        float maxE = mDelegate.maxExpandPx();
+                        float dist = Math.max(mTheme.dp(100), (mSheet.getHeight() - maxE) * 0.24f);
+                        int act = BoneMotion.resolveSheetRelease(mSheetY.pos(), vy, maxE, dist, mTheme.dp);
+                        if (act == BoneMotion.RELEASE_DISMISS) {
+                            boolean anchored = mDockAnchoredMode && mDelegate.isDockAnchored();
+                            startDismiss(null, anchored
+                                    ? Math.max(0f, Math.min(vy, mTheme.dp(1600)))
+                                    : Math.max(vy, mTheme.dp(900)));
+                        } else {
+                            mExpanded = act == BoneMotion.RELEASE_EXPAND;
+                            mSheetY.to(mExpanded ? -maxE : 0f, vy);
+                            mSpringDriver.start();
                         }
                     }
                     return true;
                 }
             }
             return super.onTouchEvent(ev);
-        }
-
-        private void addRawMovement(MotionEvent ev) {
-            if (mVelocity == null) return;
-            MotionEvent copy = MotionEvent.obtain(ev);
-            copy.setLocation(ev.getRawX(), ev.getRawY());
-            mVelocity.addMovement(copy);
-            copy.recycle();
-        }
-
-        private void recycleVelocity() {
-            if (mVelocity != null) {
-                mVelocity.recycle();
-                mVelocity = null;
-            }
         }
     }
 }

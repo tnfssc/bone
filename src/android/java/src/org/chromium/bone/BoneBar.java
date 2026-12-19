@@ -16,12 +16,8 @@ import org.chromium.build.annotations.NullMarked;
 import org.chromium.build.annotations.Nullable;
 
 import java.util.WeakHashMap;
-import java.util.concurrent.CopyOnWriteArrayList;
 
-/**
- * Minimal host contract between Chromium's toolbar module and Bone's floating bottom chrome, plus
- * canonical edge-to-edge dock inset helpers.
- */
+/** Minimal host contract between Chromium's toolbar module and Bone's floating bottom chrome. */
 @NullMarked
 public final class BoneBar {
     private BoneBar() {}
@@ -34,224 +30,141 @@ public final class BoneBar {
     public static final int NAV_STOP = 1;
     public static final int NAV_FORWARD = 2;
 
-    /** Resolved bottom/side safe insets shared by floating dock, switcher, and toasts. */
-    public static final class DockInsets {
-        public final int navBottom, gestureLift, sideLeft, sideRight;
-
-        DockInsets(int navBottom, int gestureLift, int sideLeft, int sideRight) {
-            this.navBottom = navBottom;
-            this.gestureLift = gestureLift;
-            this.sideLeft = sideLeft;
-            this.sideRight = sideRight;
-        }
-
-        public int totalBottom() {
-            return navBottom + gestureLift;
-        }
+    public record DockInsets(int navBottom, int gestureLift, int sideLeft, int sideRight) {
+        public int totalBottom() { return navBottom + gestureLift; }
     }
 
     private static final class Host {
         @Nullable Runnable onColorChanged;
         int pillColor;
-        int toastClearancePx;
         boolean searchVisible;
     }
 
     private static final WeakHashMap<View, Host> sHosts = new WeakHashMap<>();
-    private static final CopyOnWriteArrayList<Runnable> sToastClearanceListeners =
-            new CopyOnWriteArrayList<>();
 
-    private static @Nullable Host hostFor(Context context) {
+    private static @Nullable Host hostFor(Context ctx) {
         if (sHosts.isEmpty()) return null;
-        Activity activity = ContextUtils.activityFromContext(context);
-        if (activity == null) return null;
-        for (var entry : sHosts.entrySet()) {
-            View toolbar = entry.getKey();
-            if (toolbar != null
-                    && ContextUtils.activityFromContext(toolbar.getContext()) == activity) {
-                return entry.getValue();
-            }
+        Activity a = ContextUtils.activityFromContext(ctx);
+        if (a == null) return null;
+        for (var e : sHosts.entrySet()) {
+            View tb = e.getKey();
+            if (tb != null && ContextUtils.activityFromContext(tb.getContext()) == a) return e.getValue();
         }
         return null;
     }
 
-    public static boolean isInstalledIn(Context context) {
-        return hostFor(context) != null;
+    public static boolean isInstalledIn(Context ctx) { return hostFor(ctx) != null; }
+    public static boolean floatingBottomBar(Context ctx) { return isInstalledIn(ctx); }
+    public static boolean suppressesCompositorToolbar(Context ctx) { return isInstalledIn(ctx); }
+    public static boolean keepsBarAtBottom() { return true; }
+    public static boolean showsAccountButton() { return false; }
+    public static boolean showsTabGroupStrip() { return false; }
+
+    public static void registerToolbar(ViewGroup tb) {
+        if (sHosts.containsKey(tb)) return;
+        sHosts.put(tb, new Host());
+        tb.setVisibility(View.INVISIBLE);
     }
 
-    public static boolean floatingBottomBar(Context context) {
-        return isInstalledIn(context);
+    public static void unregisterToolbar(View tb) {
+        Host h = sHosts.remove(tb);
+        if (h != null) h.onColorChanged = null;
     }
 
-    public static boolean suppressesCompositorToolbar(Context context) {
-        return isInstalledIn(context);
+    public static int toolbarVisibility(View tb, int req) {
+        Host h = sHosts.get(tb);
+        if (h == null) return req;
+        return h.searchVisible ? View.VISIBLE : (req == View.VISIBLE ? View.INVISIBLE : req);
     }
 
-    public static boolean keepsBarAtBottom() {
-        return true;
+    public static int controlsVisibility(View controls, int req) {
+        return req != View.VISIBLE && isSearchVisible(controls.getContext()) ? View.VISIBLE : req;
     }
 
-    public static boolean showsAccountButton() {
-        return false;
+    public static boolean passesThroughControlsTouch(ViewGroup controls, @Nullable ViewGroup tbContainer) {
+        Host h = hostFor(controls.getContext());
+        if (h == null || h.searchVisible) return false;
+        if (tbContainer != null && hasVisibleChild(tbContainer, null)) return false;
+        return !hasVisibleChild(controls, tbContainer);
     }
 
-    public static boolean showsTabGroupStrip() {
-        return false;
-    }
-
-    // ---------------------------------------------------------------------------------------
-    // Hooks from ToolbarPhone / ToolbarControlContainer.
-
-    public static void registerToolbar(ViewGroup toolbar) {
-        if (sHosts.containsKey(toolbar)) return;
-        sHosts.put(toolbar, new Host());
-        toolbar.setVisibility(View.INVISIBLE);
-    }
-
-    public static void unregisterToolbar(View toolbar) {
-        Host host = sHosts.remove(toolbar);
-        if (host != null) host.onColorChanged = null;
-    }
-
-    public static int toolbarVisibility(View toolbar, int requested) {
-        Host host = sHosts.get(toolbar);
-        if (host == null) return requested;
-        if (host.searchVisible) return View.VISIBLE;
-        return requested == View.VISIBLE ? View.INVISIBLE : requested;
-    }
-
-    public static int controlsVisibility(View controls, int requested) {
-        return (requested != View.VISIBLE && isSearchVisible(controls.getContext()))
-                ? View.VISIBLE
-                : requested;
-    }
-
-    public static boolean passesThroughControlsTouch(
-            ViewGroup controls, @Nullable ViewGroup toolbarContainer) {
-        Host host = hostFor(controls.getContext());
-        if (host == null || host.searchVisible) return false;
-        if (toolbarContainer != null && hasVisibleChild(toolbarContainer, null)) return false;
-        return !hasVisibleChild(controls, toolbarContainer);
-    }
-
-    private static boolean hasVisibleChild(ViewGroup group, @Nullable View ignore) {
-        for (int i = 0; i < group.getChildCount(); i++) {
-            View child = group.getChildAt(i);
-            if (child != null && child != ignore && child.getVisibility() == View.VISIBLE) {
-                return true;
-            }
+    private static boolean hasVisibleChild(ViewGroup g, @Nullable View ignore) {
+        for (int i = 0; i < g.getChildCount(); i++) {
+            View c = g.getChildAt(i);
+            if (c != null && c != ignore && c.getVisibility() == View.VISIBLE) return true;
         }
         return false;
     }
 
-    public static boolean isSearchVisible(Context context) {
-        Host host = hostFor(context);
-        return host != null && host.searchVisible;
+    public static boolean isSearchVisible(Context ctx) {
+        Host h = hostFor(ctx);
+        return h != null && h.searchVisible;
     }
 
-    public static void onLocationBarColor(ViewGroup toolbar, int color) {
-        Host host = sHosts.get(toolbar);
-        if (host == null || host.pillColor == color) return;
-        host.pillColor = color;
-        if (host.onColorChanged != null) host.onColorChanged.run();
+    public static void onLocationBarColor(ViewGroup tb, int color) {
+        Host h = sHosts.get(tb);
+        if (h == null || h.pillColor == color) return;
+        h.pillColor = color;
+        if (h.onColorChanged != null) h.onColorChanged.run();
     }
 
-    // ---------------------------------------------------------------------------------------
-    // Called from BoneChromeView / BoneSearchController / BoneBrowser.
-
-    public static void setSearchVisible(View toolbar, boolean visible) {
-        Host host = sHosts.get(toolbar);
-        if (host == null) return;
-        boolean searchChanged = host.searchVisible != visible;
-        host.searchVisible = visible;
+    public static void setSearchVisible(View tb, boolean visible) {
+        Host h = sHosts.get(tb);
+        if (h == null) return;
+        h.searchVisible = visible;
         if (visible) {
-            var parent = toolbar.getParent();
-            for (int depth = 0; depth < 2 && parent instanceof View ancestor; depth++) {
-                if (ancestor.getVisibility() != View.VISIBLE) ancestor.setVisibility(View.VISIBLE);
-                if (ancestor.getAlpha() < 1f) ancestor.setAlpha(1f);
-                parent = ancestor.getParent();
+            var p = tb.getParent();
+            for (int d = 0; d < 2 && p instanceof View anc; d++) {
+                if (anc.getVisibility() != View.VISIBLE) anc.setVisibility(View.VISIBLE);
+                if (anc.getAlpha() < 1f) anc.setAlpha(1f);
+                p = anc.getParent();
             }
         }
-        toolbar.setVisibility(visible ? View.VISIBLE : View.INVISIBLE);
-        if (visible) toolbar.setAlpha(1f);
-        if (!visible && host.onColorChanged != null) host.onColorChanged.run();
-        if (searchChanged) notifyToastClearanceListeners();
+        tb.setVisibility(visible ? View.VISIBLE : View.INVISIBLE);
+        if (visible) tb.setAlpha(1f);
+        else if (h.onColorChanged != null) h.onColorChanged.run();
     }
 
-    public static void setColorListener(View toolbar, @Nullable Runnable listener) {
-        Host host = sHosts.get(toolbar);
-        if (host != null) host.onColorChanged = listener;
+    public static void setColorListener(View tb, @Nullable Runnable l) {
+        Host h = sHosts.get(tb);
+        if (h != null) h.onColorChanged = l;
     }
 
-    public static int pillColor(View toolbar) {
-        Host host = sHosts.get(toolbar);
-        return host == null ? 0 : host.pillColor;
+    public static int pillColor(View tb) {
+        Host h = sHosts.get(tb);
+        return h == null ? 0 : h.pillColor;
     }
 
-    public static void setToastClearance(View toolbar, int clearancePx) {
-        Host host = sHosts.get(toolbar);
-        if (host == null) return;
-        int next = Math.max(0, clearancePx);
-        if (host.toastClearancePx != next) {
-            host.toastClearancePx = next;
-            notifyToastClearanceListeners();
-        }
-    }
-
-    public static void addToastClearanceListener(Runnable listener) {
-        sToastClearanceListeners.addIfAbsent(listener);
-    }
-
-    public static void removeToastClearanceListener(Runnable listener) {
-        sToastClearanceListeners.remove(listener);
-    }
-
-    private static void notifyToastClearanceListeners() {
-        for (Runnable listener : sToastClearanceListeners) listener.run();
-    }
-
-    public static int toastClearance(Context context) {
-        Host host = hostFor(context);
-        return host == null ? 0 : host.toastClearancePx;
-    }
-
-    /** Computes nav-bar bottom overlap inside {@code view}'s window coordinates, plus gesture lift and cutout sides. */
-    public static DockInsets dockInsets(View view) {
-        WindowInsets insets = view.getRootWindowInsets();
-        if (insets == null) return new DockInsets(0, 0, 0, 0);
-        int navBottom = navBarOverlapPx(view, insets);
-        Insets bars = insets.getInsets(WindowInsets.Type.systemBars());
-        Insets cut = insets.getInsets(WindowInsets.Type.displayCutout());
+    public static DockInsets dockInsets(View v) {
+        WindowInsets in = v.getRootWindowInsets();
+        if (in == null) return new DockInsets(0, 0, 0, 0);
+        Insets bars = in.getInsets(WindowInsets.Type.systemBars());
+        Insets cut = in.getInsets(WindowInsets.Type.displayCutout());
         return new DockInsets(
-                navBottom,
-                gestureLiftFor(view, insets),
-                Math.max(bars.left, cut.left),
-                Math.max(bars.right, cut.right));
+                navBarOverlapPx(v, in), gestureLiftFor(v, in),
+                Math.max(bars.left, cut.left), Math.max(bars.right, cut.right));
     }
 
-    public static int navBarOverlapPx(View view, WindowInsets insets) {
-        int nav = insets.getInsets(WindowInsets.Type.navigationBars()).bottom;
+    public static int navBarOverlapPx(View v, WindowInsets in) {
+        int nav = in.getInsets(WindowInsets.Type.navigationBars()).bottom;
         if (nav <= 0) return 0;
-        int rootH = view.getRootView().getHeight();
-        if (rootH <= 0 || view.getHeight() <= 0) return nav;
+        int rootH = v.getRootView().getHeight();
+        if (rootH <= 0 || v.getHeight() <= 0) return nav;
         int[] loc = new int[2];
-        view.getLocationInWindow(loc);
-        int alreadyAboveBottom = Math.max(0, rootH - (loc[1] + view.getHeight()));
-        return Math.max(0, nav - alreadyAboveBottom);
+        v.getLocationInWindow(loc);
+        return Math.max(0, nav - Math.max(0, rootH - (loc[1] + v.getHeight())));
     }
 
-    /** Gesture-nav lift (px) below the floating dock so swipes never collide with Android's home strip. */
-    public static int gestureLiftFor(View view) {
-        WindowInsets insets = view.getRootWindowInsets();
-        return insets == null ? 0 : gestureLiftFor(view, insets);
+    public static int gestureLiftFor(View v) {
+        WindowInsets in = v.getRootWindowInsets();
+        return in == null ? 0 : gestureLiftFor(v, in);
     }
 
-    private static int gestureLiftFor(View view, WindowInsets insets) {
-        int gestures = insets.getInsets(WindowInsets.Type.mandatorySystemGestures()).bottom;
-        int nav = insets.getInsets(WindowInsets.Type.navigationBars()).bottom;
-        Insets sys = insets.getInsets(WindowInsets.Type.systemGestures());
-        if (!(gestures > nav || sys.left > 0 || sys.right > 0)) return 0;
-        float density = view.getResources().getDisplayMetrics().density;
-        return Math.max(0, gestures - nav) + Math.round(GESTURE_MARGIN_DP * density);
+    private static int gestureLiftFor(View v, WindowInsets in) {
+        int g = in.getInsets(WindowInsets.Type.mandatorySystemGestures()).bottom;
+        int nav = in.getInsets(WindowInsets.Type.navigationBars()).bottom;
+        Insets sys = in.getInsets(WindowInsets.Type.systemGestures());
+        if (!(g > nav || sys.left > 0 || sys.right > 0)) return 0;
+        return Math.max(0, g - nav) + Math.round(GESTURE_MARGIN_DP * v.getResources().getDisplayMetrics().density);
     }
 }

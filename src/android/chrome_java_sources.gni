@@ -2,11 +2,6 @@
 # Use of this source code is governed by the MIT license that can be found in
 # the LICENSE file.
 
-# Bone Java compiled into //chrome/android:chrome_java itself (chrome/android/
-# BUILD.gn imports this file and adds the lists to chrome_java and its JNI). These classes
-# extend chrome_java's own types (compositor Layout, LayoutTab), and chrome_java
-# calls them from LayoutManagerChrome, so a separate //bone target would be a
-# dependency cycle. Adding a file here needs no upstream change.
 bone_chrome_java_sources = [
   "//bone/android/java/src/org/chromium/bone/BoneAppMenu.java",
   "//bone/android/java/src/org/chromium/bone/BoneBrowser.java",
@@ -23,11 +18,8 @@ bone_chrome_java_sources = [
   "//bone/android/java/src/org/chromium/bone/shell/BoneControlCenter.java",
   "//bone/android/java/src/org/chromium/bone/shell/BoneDockView.java",
   "//bone/android/java/src/org/chromium/bone/shell/BoneSearchController.java",
-  "//bone/android/java/src/org/chromium/bone/shell/BoneSiteControls.java",
   "//bone/android/java/src/org/chromium/bone/switcher/BonePinStore.java",
 ]
 
-# Java above with native methods, added to //chrome/android:chrome_jni_headers
-# (a second generate_jni srcjar in chrome_java would clash on GEN_JNI).
 bone_chrome_jni_sources =
     [ "//bone/android/java/src/org/chromium/bone/BoneSwitcherSceneLayer.java" ]
