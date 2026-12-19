@@ -4,8 +4,6 @@
 
 package org.chromium.bone;
 
-import android.content.res.ColorStateList;
-import android.content.res.Configuration;
 import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.graphics.Outline;
@@ -13,12 +11,9 @@ import android.graphics.PorterDuff;
 import android.graphics.PorterDuffColorFilter;
 import android.graphics.RenderEffect;
 import android.graphics.Shader;
-import android.graphics.drawable.BitmapDrawable;
 import android.graphics.drawable.Drawable;
-import android.graphics.drawable.DrawableWrapper;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.InsetDrawable;
-import android.graphics.drawable.LayerDrawable;
 import android.graphics.drawable.RippleDrawable;
 import android.os.Build;
 import android.os.SystemClock;
@@ -30,13 +25,15 @@ import android.view.ViewOutlineProvider;
 import android.view.ViewTreeObserver;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
-import android.widget.TextView;
 
 import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowInsetsAnimationCompat;
 import androidx.core.view.WindowInsetsCompat;
 import androidx.recyclerview.widget.RecyclerView;
 
+import org.chromium.bone.ui.BoneBitmapContrast;
+import org.chromium.bone.ui.BoneSurfaces;
+import org.chromium.bone.ui.BoneTheme;
 import org.chromium.build.annotations.NullMarked;
 import org.chromium.build.annotations.Nullable;
 import org.chromium.chrome.R;
@@ -903,17 +900,15 @@ final class BoneSearchController {
         clearSearchBlurBitmap();
     }
 
+    private boolean isIncognitoSelected() {
+        return mActivity.areTabModelsInitialized()
+                && mActivity.getTabModelSelector().isIncognitoSelected();
+    }
+
     /** Rich translucent dimmed veil layered over the live GPU-blurred page snapshot. */
     private int searchBackdropColor() {
-        boolean incognito =
-                mActivity.areTabModelsInitialized()
-                        && mActivity.getTabModelSelector().isIncognitoSelected();
-        boolean nightMode =
-                (mActivity.getResources().getConfiguration().uiMode
-                                & Configuration.UI_MODE_NIGHT_MASK)
-                        == Configuration.UI_MODE_NIGHT_YES;
-        if (incognito) return 0xC8120B20;
-        return nightMode ? 0xBA08080D : 0x8F0A0A10;
+        if (isIncognitoSelected()) return 0xC8120B20;
+        return BoneTheme.isNightMode(mActivity) ? 0xBA08080D : 0x8F0A0A10;
     }
 
     /**
@@ -923,18 +918,9 @@ final class BoneSearchController {
      */
     private void styleSearchPill() {
         float dp = mActivity.getResources().getDisplayMetrics().density;
-        boolean incognito =
-                mActivity.areTabModelsInitialized()
-                        && mActivity.getTabModelSelector().isIncognitoSelected();
-        boolean nightMode =
-                (mActivity.getResources().getConfiguration().uiMode
-                                & Configuration.UI_MODE_NIGHT_MASK)
-                        == Configuration.UI_MODE_NIGHT_YES;
-        boolean darkPill = incognito || nightMode;
-        int fill =
-                incognito
-                        ? 0xFF231A35
-                        : (darkPill ? 0xFF1C1C25 : 0xFFF5F5F8);
+        boolean incognito = isIncognitoSelected();
+        boolean darkPill = incognito || BoneTheme.isNightMode(mActivity);
+        int fill = incognito ? 0xFF231A35 : (darkPill ? 0xFF1C1C25 : 0xFFF5F5F8);
 
         mControls.setBackgroundColor(Color.TRANSPARENT);
         View toolbarContainer = mControls.findViewById(R.id.toolbar_container);
@@ -1027,14 +1013,7 @@ final class BoneSearchController {
 
         View statusIcon = locBar.findViewById(R.id.location_bar_status_icon);
         if (statusIcon instanceof ImageView iv) {
-            boolean incognito =
-                    mActivity.areTabModelsInitialized()
-                            && mActivity.getTabModelSelector().isIncognitoSelected();
-            boolean nightMode =
-                    (mActivity.getResources().getConfiguration().uiMode
-                                    & Configuration.UI_MODE_NIGHT_MASK)
-                            == Configuration.UI_MODE_NIGHT_YES;
-            fixMonochromeIconContrast(iv, incognito || nightMode);
+            fixMonochromeIconContrast(iv, isIncognitoSelected() || BoneTheme.isNightMode(mActivity));
         }
     }
 
@@ -1081,79 +1060,45 @@ final class BoneSearchController {
             // OmniboxSuggestionsContainer explicitly swallows blank-area touches above the
             // bottom-aligned suggestion list. Detect clean taps on empty dimmed backdrop and
             // dismiss search immediately.
-            suggestions.setOnTouchListener(
-                    new View.OnTouchListener() {
-                        private float mDownX;
-                        private float mDownY;
-                        private boolean mTracking;
-
-                        @Override
-                        public boolean onTouch(View v, MotionEvent e) {
-                            switch (e.getActionMasked()) {
-                                case MotionEvent.ACTION_DOWN -> {
-                                    mDownX = e.getX();
-                                    mDownY = e.getY();
-                                    mTracking = true;
-                                }
-                                case MotionEvent.ACTION_MOVE -> {
-                                    if (mTracking
-                                            && Math.hypot(e.getX() - mDownX, e.getY() - mDownY)
-                                                    > slop) {
-                                        mTracking = false;
-                                    }
-                                }
-                                case MotionEvent.ACTION_UP -> {
-                                    if (mTracking) {
-                                        mTracking = false;
-                                        dismissSearch();
-                                        return true;
-                                    }
-                                }
-                                case MotionEvent.ACTION_CANCEL -> mTracking = false;
-                            }
-                            return false;
-                        }
-                    });
-            if (rv != null) {
-                RecyclerView list = rv;
-                list.setOnTouchListener(
-                        new View.OnTouchListener() {
-                            private float mDownX;
-                            private float mDownY;
-                            private boolean mTrackingBlank;
-
-                            @Override
-                            public boolean onTouch(View v, MotionEvent e) {
-                                switch (e.getActionMasked()) {
-                                    case MotionEvent.ACTION_DOWN -> {
-                                        mDownX = e.getX();
-                                        mDownY = e.getY();
-                                        mTrackingBlank = isAboveSuggestionItems(list, mDownY);
-                                    }
-                                    case MotionEvent.ACTION_MOVE -> {
-                                        if (mTrackingBlank
-                                                && Math.hypot(
-                                                                e.getX() - mDownX,
-                                                                e.getY() - mDownY)
-                                                        > slop) {
-                                            mTrackingBlank = false;
-                                        }
-                                    }
-                                    case MotionEvent.ACTION_UP -> {
-                                        if (mTrackingBlank && isAboveSuggestionItems(list, e.getY())) {
-                                            mTrackingBlank = false;
-                                            dismissSearch();
-                                            return true;
-                                        }
-                                        mTrackingBlank = false;
-                                    }
-                                    case MotionEvent.ACTION_CANCEL -> mTrackingBlank = false;
-                                }
-                                return false;
-                            }
-                        });
-            }
+            suggestions.setOnTouchListener(makeBlankTapDismissListener(slop, null));
+            if (rv != null) rv.setOnTouchListener(makeBlankTapDismissListener(slop, rv));
         }
+    }
+
+    private View.OnTouchListener makeBlankTapDismissListener(
+            float slop, @Nullable RecyclerView list) {
+        return new View.OnTouchListener() {
+            private float mDownX;
+            private float mDownY;
+            private boolean mTracking;
+
+            @Override
+            public boolean onTouch(View v, MotionEvent e) {
+                switch (e.getActionMasked()) {
+                    case MotionEvent.ACTION_DOWN -> {
+                        mDownX = e.getX();
+                        mDownY = e.getY();
+                        mTracking = list == null || isAboveSuggestionItems(list, mDownY);
+                    }
+                    case MotionEvent.ACTION_MOVE -> {
+                        if (mTracking && Math.hypot(e.getX() - mDownX, e.getY() - mDownY) > slop) {
+                            mTracking = false;
+                        }
+                    }
+                    case MotionEvent.ACTION_UP -> {
+                        boolean valid =
+                                mTracking && (list == null || isAboveSuggestionItems(list, e.getY()));
+                        mTracking = false;
+                        if (valid) {
+                            dismissSearch();
+                            return true;
+                        }
+                    }
+                    case MotionEvent.ACTION_CANCEL -> mTracking = false;
+                }
+                return false;
+            }
+        };
     }
 
     /**
@@ -1176,13 +1121,8 @@ final class BoneSearchController {
         if (!isSuggestion && !isCarousel) return;
 
         float dp = mActivity.getResources().getDisplayMetrics().density;
-        boolean incognito =
-                mActivity.areTabModelsInitialized()
-                        && mActivity.getTabModelSelector().isIncognitoSelected();
-        boolean nightMode =
-                (mActivity.getResources().getConfiguration().uiMode
-                                & Configuration.UI_MODE_NIGHT_MASK)
-                        == Configuration.UI_MODE_NIGHT_YES;
+        boolean incognito = isIncognitoSelected();
+        boolean nightMode = BoneTheme.isNightMode(mActivity);
         int themeKey = (incognito ? 2 : (nightMode ? 1 : 0));
 
         // 1. Align outer horizontal margins exactly with the 12dp-inset search pill below and
@@ -1232,28 +1172,13 @@ final class BoneSearchController {
                         && t == themeKey
                         && child.getBackground() instanceof RippleDrawable;
         if (!bgMatches) {
-            int fill =
-                    incognito
-                            ? 0xFF231A35
-                            : (nightMode ? 0xFF1C1C25 : 0xFFFFFFFF);
-            int stroke =
-                    incognito
-                            ? 0x26C4A7FF
-                            : (nightMode ? 0x1AFFFFFF : 0x14000000);
-            int ripple =
-                    (nightMode || incognito) ? 0x24FFFFFF : 0x14000000;
-
-            GradientDrawable card = new GradientDrawable();
-            card.setCornerRadius(16f * dp);
-            card.setColor(fill);
-            card.setStroke(Math.max(1, Math.round(dp)), stroke);
-
-            GradientDrawable mask = new GradientDrawable();
-            mask.setCornerRadius(16f * dp);
-            mask.setColor(Color.WHITE);
-
+            int fill = incognito ? 0xFF231A35 : (nightMode ? 0xFF1C1C25 : 0xFFFFFFFF);
+            int stroke = incognito ? 0x26C4A7FF : (nightMode ? 0x1AFFFFFF : 0x14000000);
+            int ripple = (nightMode || incognito) ? 0x24FFFFFF : 0x14000000;
             child.setClipToOutline(false);
-            child.setBackground(new RippleDrawable(ColorStateList.valueOf(ripple), card, mask));
+            child.setBackground(
+                    BoneSurfaces.rippleRoundedBordered(
+                            fill, stroke, Math.max(1, Math.round(dp)), ripple, Math.round(16f * dp)));
             child.setTag(TAG_BONE_SUGGESTION_THEME, themeKey);
         }
     }
@@ -1270,10 +1195,7 @@ final class BoneSearchController {
             if (iconBg != null) {
                 Object tagged = iconBg.getTag(TAG_BONE_SUGGESTION_THEME);
                 if (!(tagged instanceof Integer t && t == themeKey)) {
-                    GradientDrawable soft = new GradientDrawable();
-                    soft.setCornerRadius(14f * dp);
-                    soft.setColor(tileFill);
-                    iconBg.setBackground(soft);
+                    iconBg.setBackground(BoneSurfaces.roundedRect(tileFill, Math.round(14f * dp)));
                     iconBg.setTag(TAG_BONE_SUGGESTION_THEME, themeKey);
                 }
             }
@@ -1284,20 +1206,6 @@ final class BoneSearchController {
         }
     }
 
-    private static @Nullable BitmapDrawable unwrapBitmapDrawable(@Nullable Drawable d) {
-        for (int depth = 0; depth < 6 && d != null; depth++) {
-            if (d instanceof BitmapDrawable bd) return bd;
-            if (d instanceof DrawableWrapper dw) {
-                d = dw.getDrawable();
-            } else if (d instanceof LayerDrawable ld && ld.getNumberOfLayers() > 0) {
-                d = ld.getDrawable(ld.getNumberOfLayers() - 1);
-            } else {
-                return null;
-            }
-        }
-        return null;
-    }
-
     /**
      * Prevents cached all-white or all-black monochrome favicons (such as GitHub's white dark-mode
      * octocat on a light card) from vanishing against the surface, while leaving two-tone icons
@@ -1305,8 +1213,7 @@ final class BoneSearchController {
      */
     private static void fixMonochromeIconContrast(ImageView iv, boolean darkSurface) {
         Drawable d = iv.getDrawable();
-        BitmapDrawable bd = unwrapBitmapDrawable(d);
-        Bitmap bmp = bd != null ? bd.getBitmap() : null;
+        Bitmap bmp = BoneBitmapContrast.unwrapBitmap(d);
         int key =
                 (bmp != null ? System.identityHashCode(bmp) : System.identityHashCode(d)) * 31
                         + (darkSurface ? 1 : 0);
@@ -1318,43 +1225,9 @@ final class BoneSearchController {
             iv.clearColorFilter();
             return;
         }
-        int w = bmp.getWidth();
-        int h = bmp.getHeight();
-        int stepX = Math.max(1, w / 6);
-        int stepY = Math.max(1, h / 6);
-        int opaqueCount = 0;
-        int chromaticCount = 0;
-        float lumaSum = 0f;
-        float minLuma = 1f;
-        float maxLuma = 0f;
-        for (int y = stepY / 2; y < h; y += stepY) {
-            for (int x = stepX / 2; x < w; x += stepX) {
-                int c = bmp.getPixel(x, y);
-                int a = Color.alpha(c);
-                if (a < 80) continue;
-                opaqueCount++;
-                int r = Color.red(c);
-                int g = Color.green(c);
-                int b = Color.blue(c);
-                int spread = Math.max(r, Math.max(g, b)) - Math.min(r, Math.min(g, b));
-                if (spread > 28) chromaticCount++;
-                float luma = (0.299f * r + 0.587f * g + 0.114f * b) / 255f;
-                lumaSum += luma;
-                if (luma < minLuma) minLuma = luma;
-                if (luma > maxLuma) maxLuma = luma;
-            }
-        }
-        if (opaqueCount == 0 || chromaticCount * 5 > opaqueCount) {
-            iv.clearColorFilter();
-            return;
-        }
-        float avgLuma = lumaSum / opaqueCount;
-        // Only tint uniformly white glyphs (no dark foreground ink like Wikipedia's W) on light
-        // surfaces, or uniformly black glyphs on dark surfaces.
-        if (!darkSurface && avgLuma > 0.80f && minLuma > 0.60f) {
-            iv.setColorFilter(new PorterDuffColorFilter(0xFF18181F, PorterDuff.Mode.SRC_IN));
-        } else if (darkSurface && avgLuma < 0.20f && maxLuma < 0.40f) {
-            iv.setColorFilter(new PorterDuffColorFilter(0xFFF2F2F7, PorterDuff.Mode.SRC_IN));
+        int tint = BoneBitmapContrast.monochromeTintColor(bmp, darkSurface);
+        if (tint != 0) {
+            iv.setColorFilter(new PorterDuffColorFilter(tint, PorterDuff.Mode.SRC_IN));
         } else {
             iv.clearColorFilter();
         }

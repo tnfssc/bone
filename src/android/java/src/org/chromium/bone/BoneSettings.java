@@ -5,18 +5,14 @@
 package org.chromium.bone;
 
 import android.app.Activity;
-import android.app.Dialog;
 import android.content.Context;
 import android.content.res.ColorStateList;
-import android.content.res.Configuration;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.ColorFilter;
-import android.graphics.Outline;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.PixelFormat;
-import android.graphics.Typeface;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
@@ -30,13 +26,9 @@ import android.view.Menu;
 import android.view.MenuItem;
 import android.view.View;
 import android.view.ViewGroup;
-import android.view.ViewOutlineProvider;
 import android.view.Window;
-import android.view.WindowInsets;
 import android.view.WindowInsetsController;
-import android.view.WindowManager;
 import android.widget.CompoundButton;
-import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
@@ -50,6 +42,11 @@ import androidx.preference.PreferenceFragmentCompat;
 import androidx.preference.PreferenceGroup;
 import androidx.recyclerview.widget.RecyclerView;
 
+import org.chromium.bone.ui.BoneIconDrawable;
+import org.chromium.bone.ui.BoneSheetHost;
+import org.chromium.bone.ui.BoneSurfaces;
+import org.chromium.bone.ui.BoneTheme;
+import org.chromium.bone.ui.BoneUiKit;
 import org.chromium.build.annotations.NullMarked;
 import org.chromium.build.annotations.Nullable;
 import org.chromium.chrome.R;
@@ -218,9 +215,7 @@ public final class BoneSettings {
     // Bone visual harmonization for SettingsActivity & Preference lists.
 
     private static boolean isDarkMode(Context context) {
-        return (context.getResources().getConfiguration().uiMode
-                        & Configuration.UI_MODE_NIGHT_MASK)
-                == Configuration.UI_MODE_NIGHT_YES;
+        return BoneTheme.isNightMode(context);
     }
 
     private static int canvasColor(boolean dark) {
@@ -362,7 +357,7 @@ public final class BoneSettings {
         if (title != null) {
             title.setTextColor(isCategory ? cat : ink);
             if (isCategory) {
-                title.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+                title.setTypeface(BoneTheme.TYPE_MEDIUM_BOLD);
                 title.setLetterSpacing(0.03f);
             }
         }
@@ -394,13 +389,9 @@ public final class BoneSettings {
 
     private static void restyleControlsRecursive(View view, Context ctx, boolean dark) {
         if (view instanceof SwitchCompat sw) {
-            int active =
-                    BoneAccent.isGlass(ctx)
-                            ? (dark ? 0xFFE4E4EC : 0xFF18181F)
-                            : BoneAccent.highlight(ctx, dark, false);
+            int active = BoneAccent.switchTrackOn(ctx, dark);
             int offTrack = dark ? 0xFF32323D : 0xFFD4D4DC;
-            int onThumb =
-                    BoneAccent.isGlass(ctx) ? (dark ? 0xFF141418 : Color.WHITE) : Color.WHITE;
+            int onThumb = BoneAccent.switchThumbOn(ctx, dark);
             int offThumb = dark ? 0xFFB8B8C4 : Color.WHITE;
             int[][] states =
                     new int[][] {
@@ -411,10 +402,7 @@ public final class BoneSettings {
             return;
         }
         if (view instanceof CompoundButton cb) {
-            int active =
-                    BoneAccent.isGlass(ctx)
-                            ? (dark ? 0xFFF4F4F7 : 0xFF141418)
-                            : BoneAccent.highlight(ctx, dark, false);
+            int active = BoneAccent.highlight(ctx, dark, false);
             int off = dark ? 0x66F4F4F7 : 0x55141418;
             int[][] states =
                     new int[][] {
@@ -532,25 +520,18 @@ public final class BoneSettings {
     }
 
     // ---------------------------------------------------------------------------------------
-    // Native Bone bottom-sheet pickers (Accent Swatch Grid & Auto-close Policy).
+    // Native Bone spring bottom-sheet pickers (Accent Swatch Grid & Auto-close Policy).
 
     private static void showAccentPickerSheet(
             Activity activity, PreferenceFragmentCompat page, Preference row) {
-        boolean dark = isDarkMode(activity);
-        float dp = activity.getResources().getDisplayMetrics().density;
+        BoneTheme theme = BoneTheme.resolve(activity, false);
         BoneAccent.Preset current = BoneAccent.current(activity);
         BoneAccent.Preset[] presets = BoneAccent.PRESETS;
 
-        int sheetBg = dark ? 0xFF16161C : 0xFFF7F7FA;
-        int rim = dark ? 0x1FFFFFFF : 0x14000000;
-        int ink = inkColor(dark);
-        int muted = mutedColor(dark);
-        int ripple = dark ? 0x22FFFFFF : 0x16000000;
+        LinearLayout content = new LinearLayout(activity);
+        content.setOrientation(LinearLayout.VERTICAL);
+        BoneSheetHost host = buildPickerHost(activity, theme, "Accent color", content);
 
-        Dialog dialog = new Dialog(activity, android.R.style.Theme_Translucent_NoTitleBar);
-        LinearLayout content = buildSheetContainer(activity, dialog, sheetBg, rim, dark, "Accent color");
-
-        // 2 rows x 4 columns circular visual swatch grid.
         for (int r = 0; r < 2; r++) {
             LinearLayout gridRow = new LinearLayout(activity);
             gridRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -563,36 +544,35 @@ public final class BoneSettings {
                 LinearLayout cell = new LinearLayout(activity);
                 cell.setOrientation(LinearLayout.VERTICAL);
                 cell.setGravity(Gravity.CENTER_HORIZONTAL);
-                cell.setPadding(Math.round(4 * dp), Math.round(10 * dp), Math.round(4 * dp), Math.round(10 * dp));
-                GradientDrawable mask = new GradientDrawable();
-                mask.setCornerRadius(16 * dp);
-                mask.setColor(Color.WHITE);
-                cell.setBackground(new RippleDrawable(ColorStateList.valueOf(ripple), null, mask));
+                cell.setPadding(theme.dp(4), theme.dp(10), theme.dp(4), theme.dp(10));
+                cell.setBackground(
+                        BoneSurfaces.rippleRounded(
+                                Color.TRANSPARENT,
+                                theme.ripple,
+                                theme.dp(BoneTheme.CONTROL_RADIUS_DP)));
                 cell.setClickable(true);
                 cell.setOnClickListener(
                         v -> {
                             BoneHaptics.tick(v);
                             BoneAccent.set(activity, preset.id);
                             row.setSummary(preset.label);
-                            row.setIcon(new SwatchDrawable(dp, preset, dark, false));
+                            row.setIcon(new SwatchDrawable(theme.dp, preset, theme.dark, false));
                             styleFragment(page);
-                            dialog.dismiss();
+                            host.dismissAnimated(null);
                         });
 
                 ImageView swatch = new ImageView(activity);
-                swatch.setImageDrawable(new SwatchDrawable(dp, preset, dark, selected));
+                swatch.setImageDrawable(new SwatchDrawable(theme.dp, preset, theme.dark, selected));
                 LinearLayout.LayoutParams swLp =
-                        new LinearLayout.LayoutParams(Math.round(46 * dp), Math.round(46 * dp));
-                swLp.bottomMargin = Math.round(7 * dp);
+                        new LinearLayout.LayoutParams(theme.dp(46), theme.dp(46));
+                swLp.bottomMargin = theme.dp(7);
                 cell.addView(swatch, swLp);
 
                 TextView lbl = new TextView(activity);
                 lbl.setText(preset.isGlass ? "Glass" : preset.label);
-                lbl.setTextColor(selected ? ink : muted);
+                lbl.setTextColor(selected ? theme.ink : theme.subInk);
                 lbl.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
-                lbl.setTypeface(
-                        Typeface.create(
-                                "sans-serif-medium", selected ? Typeface.BOLD : Typeface.NORMAL));
+                lbl.setTypeface(selected ? BoneTheme.TYPE_MEDIUM_BOLD : BoneTheme.TYPE_MEDIUM);
                 lbl.setSingleLine(true);
                 lbl.setEllipsize(TextUtils.TruncateAt.END);
                 lbl.setGravity(Gravity.CENTER);
@@ -601,45 +581,23 @@ public final class BoneSettings {
                 gridRow.addView(cell, new LinearLayout.LayoutParams(0, -2, 1f));
             }
             LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(-1, -2);
-            if (r == 0) rowLp.bottomMargin = Math.round(6 * dp);
+            if (r == 0) rowLp.bottomMargin = theme.dp(6);
             content.addView(gridRow, rowLp);
         }
 
-        dialog.show();
+        host.show();
     }
 
     private static void showAutoCloseSheet(Activity activity, Preference row) {
-        boolean dark = isDarkMode(activity);
-        float dp = activity.getResources().getDisplayMetrics().density;
+        BoneTheme theme = BoneTheme.resolve(activity, false);
         int current = BonePinStore.getAutoCloseDays(activity);
         int[] choices = BonePinStore.AUTO_CLOSE_CHOICES;
 
-        int sheetBg = dark ? 0xFF16161C : 0xFFF7F7FA;
-        int card = cardColor(dark);
-        int rim = dark ? 0x1FFFFFFF : 0x14000000;
-        int ink = inkColor(dark);
-        int divider = dark ? 0x14FFFFFF : 0x12000000;
-        int ripple = dark ? 0x22FFFFFF : 0x16000000;
+        LinearLayout content = new LinearLayout(activity);
+        content.setOrientation(LinearLayout.VERTICAL);
+        BoneSheetHost host = buildPickerHost(activity, theme, "Auto-close inactive tabs", content);
 
-        Dialog dialog = new Dialog(activity, android.R.style.Theme_Translucent_NoTitleBar);
-        LinearLayout content =
-                buildSheetContainer(activity, dialog, sheetBg, rim, dark, "Auto-close inactive tabs");
-
-        LinearLayout group = new LinearLayout(activity);
-        group.setOrientation(LinearLayout.VERTICAL);
-        GradientDrawable groupBg = new GradientDrawable();
-        groupBg.setCornerRadius(18 * dp);
-        groupBg.setColor(card);
-        group.setBackground(groupBg);
-        group.setClipToOutline(true);
-        group.setOutlineProvider(
-                new ViewOutlineProvider() {
-                    @Override
-                    public void getOutline(View view, Outline outline) {
-                        outline.setRoundRect(0, 0, view.getWidth(), view.getHeight(), 18 * dp);
-                    }
-                });
-
+        LinearLayout group = BoneUiKit.groupedCard(activity, theme);
         for (int i = 0; i < choices.length; i++) {
             int days = choices[i];
             boolean selected = days == current;
@@ -647,143 +605,76 @@ public final class BoneSettings {
             LinearLayout itemRow = new LinearLayout(activity);
             itemRow.setOrientation(LinearLayout.HORIZONTAL);
             itemRow.setGravity(Gravity.CENTER_VERTICAL);
-            itemRow.setPadding(Math.round(16 * dp), 0, Math.round(16 * dp), 0);
-            GradientDrawable mask = new GradientDrawable();
-            mask.setColor(Color.WHITE);
-            itemRow.setBackground(new RippleDrawable(ColorStateList.valueOf(ripple), null, mask));
+            itemRow.setPadding(theme.dp(16), 0, theme.dp(16), 0);
+            itemRow.setBackground(BoneSurfaces.rippleRow(theme.ripple));
             itemRow.setClickable(true);
             itemRow.setOnClickListener(
                     v -> {
                         BoneHaptics.tick(v);
                         BonePinStore.setAutoCloseDays(activity, days);
                         row.setSummary(BonePinStore.autoCloseSummary(days));
-                        dialog.dismiss();
+                        host.dismissAnimated(null);
                     });
 
             TextView tv = new TextView(activity);
             tv.setText(BonePinStore.autoCloseShortLabel(days));
-            tv.setTextColor(ink);
+            tv.setTextColor(theme.ink);
             tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f);
-            tv.setTypeface(
-                    Typeface.create(
-                            "sans-serif-medium", selected ? Typeface.BOLD : Typeface.NORMAL));
+            tv.setTypeface(selected ? BoneTheme.TYPE_MEDIUM_BOLD : BoneTheme.TYPE_MEDIUM);
             itemRow.addView(tv, new LinearLayout.LayoutParams(0, -2, 1f));
 
             if (selected) {
                 ImageView check = new ImageView(activity);
+                int checkColor = BoneAccent.highlight(activity, theme.dark, false);
                 check.setImageDrawable(
-                        new CheckDrawable(
-                                dp,
-                                BoneAccent.isGlass(activity)
-                                        ? ink
-                                        : BoneAccent.highlight(activity, dark, false)));
-                itemRow.addView(
-                        check,
-                        new LinearLayout.LayoutParams(Math.round(20 * dp), Math.round(20 * dp)));
+                        new BoneIconDrawable(theme.dp, BoneIconDrawable.Glyph.CHECK, 20f, 2.1f)
+                                .setColor(checkColor));
+                itemRow.addView(check, new LinearLayout.LayoutParams(theme.dp(20), theme.dp(20)));
             }
 
-            group.addView(itemRow, new LinearLayout.LayoutParams(-1, Math.round(52 * dp)));
+            group.addView(itemRow, new LinearLayout.LayoutParams(-1, theme.dp(52)));
             if (i < choices.length - 1) {
-                View div = new View(activity);
-                div.setBackgroundColor(divider);
-                LinearLayout.LayoutParams divLp =
-                        new LinearLayout.LayoutParams(-1, Math.max(1, Math.round(0.75f * dp)));
-                divLp.setMarginStart(Math.round(16 * dp));
-                group.addView(div, divLp);
+                group.addView(BoneUiKit.hairlineDivider(activity, theme, 16));
             }
         }
         content.addView(group, new LinearLayout.LayoutParams(-1, -2));
 
-        dialog.show();
+        host.show();
     }
 
-    private static LinearLayout buildSheetContainer(
-            Activity activity,
-            Dialog dialog,
-            int sheetBg,
-            int rim,
-            boolean dark,
-            String titleText) {
-        float dp = activity.getResources().getDisplayMetrics().density;
-        FrameLayout root = new FrameLayout(activity);
-        View scrim = new View(activity);
-        scrim.setBackgroundColor(dark ? 0x7A000000 : 0x52000000);
-        scrim.setOnClickListener(v -> dialog.dismiss());
-        root.addView(scrim, new FrameLayout.LayoutParams(-1, -1));
-
-        LinearLayout sheet = new LinearLayout(activity);
-        sheet.setOrientation(LinearLayout.VERTICAL);
-        sheet.setClickable(true);
-        float r = 28f * dp;
-        GradientDrawable bg = new GradientDrawable();
-        bg.setCornerRadii(new float[] {r, r, r, r, 0f, 0f, 0f, 0f});
-        bg.setColor(sheetBg);
-        bg.setStroke(Math.max(1, Math.round(0.75f * dp)), rim);
-        sheet.setBackground(bg);
-        sheet.setPadding(
-                Math.round(18 * dp), Math.round(10 * dp), Math.round(18 * dp), Math.round(24 * dp));
-
-        View handle = new View(activity);
-        GradientDrawable hbg = new GradientDrawable();
-        hbg.setCornerRadius(2 * dp);
-        hbg.setColor(dark ? 0x38FFFFFF : 0x2E000000);
-        handle.setBackground(hbg);
-        LinearLayout.LayoutParams hlp =
-                new LinearLayout.LayoutParams(Math.round(36 * dp), Math.round(4 * dp));
-        hlp.gravity = Gravity.CENTER_HORIZONTAL;
-        hlp.bottomMargin = Math.round(14 * dp);
-        sheet.addView(handle, hlp);
-
+    private static BoneSheetHost buildPickerHost(
+            Activity activity, BoneTheme theme, String titleText, LinearLayout body) {
+        body.setPadding(theme.dp(18), theme.dp(6), theme.dp(18), theme.dp(22));
         TextView title = new TextView(activity);
         title.setText(titleText);
-        title.setTextColor(inkColor(dark));
+        title.setTextColor(theme.ink);
         title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16.5f);
-        title.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        title.setTypeface(BoneTheme.TYPE_MEDIUM_BOLD);
         LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(-1, -2);
-        tlp.bottomMargin = Math.round(14 * dp);
-        sheet.addView(title, tlp);
+        tlp.bottomMargin = theme.dp(14);
+        body.addView(title, tlp);
 
-        FrameLayout.LayoutParams slp =
-                new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
-        root.addView(sheet, slp);
-        root.setOnApplyWindowInsetsListener(
-                (v, insets) -> {
-                    int navB = insets.getInsets(WindowInsets.Type.navigationBars()).bottom;
-                    sheet.setPadding(
-                            Math.round(18 * dp),
-                            Math.round(10 * dp),
-                            Math.round(18 * dp),
-                            Math.round(22 * dp) + navB);
-                    return insets;
-                });
-
-        dialog.setContentView(root);
-        dialog.setCancelable(true);
-        dialog.setCanceledOnTouchOutside(true);
-        Window w = dialog.getWindow();
-        if (w != null) {
-            w.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
-            w.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
-            w.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
-            w.setStatusBarColor(Color.TRANSPARENT);
-            w.setNavigationBarColor(Color.TRANSPARENT);
-            w.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
-            w.setDecorFitsSystemWindows(false);
-            w.setNavigationBarContrastEnforced(false);
-            WindowManager.LayoutParams attrs = w.getAttributes();
-            attrs.layoutInDisplayCutoutMode =
-                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS;
-            w.setAttributes(attrs);
-            WindowInsetsController ctrl = w.getInsetsController();
-            if (ctrl != null) {
-                int lightNav = dark ? 0 : WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
-                ctrl.setSystemBarsAppearance(
-                        lightNav,
-                        WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
-                                | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS);
-            }
-        }
-        return sheet;
+        BoneSheetHost host =
+                new BoneSheetHost(
+                        activity,
+                        theme,
+                        BoneSheetHost.Mode.BOTTOM_DOCKED,
+                        /* showDragHandle= */ true,
+                        /* customCardFill= */ null,
+                        new BoneSheetHost.Delegate() {
+                            @Override
+                            public void onInsetsChanged(
+                                    int sideL,
+                                    int sideR,
+                                    int navBottomPx,
+                                    int imeBottomPx,
+                                    boolean fullW) {
+                                body.setPadding(
+                                        sideL, theme.dp(6), sideR, theme.dp(22) + navBottomPx);
+                            }
+                        });
+        host.sheetContainer().addView(body, new LinearLayout.LayoutParams(-1, -2));
+        return host;
     }
 
     private static final class SwatchDrawable extends Drawable {
@@ -865,44 +756,6 @@ public final class BoneSettings {
                 mPath.lineTo(cx + 4.0f * mDp, cy - 2.6f * mDp);
                 c.drawPath(mPath, mPaint);
             }
-        }
-
-        @Override
-        public void setAlpha(int alpha) {}
-
-        @Override
-        public void setColorFilter(@Nullable ColorFilter filter) {}
-
-        @Override
-        @SuppressWarnings("deprecation")
-        public int getOpacity() {
-            return PixelFormat.TRANSLUCENT;
-        }
-    }
-
-    private static final class CheckDrawable extends Drawable {
-        private final float mDp;
-        private final Paint mPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Path mPath = new Path();
-
-        CheckDrawable(float dp, int color) {
-            mDp = dp;
-            mPaint.setColor(color);
-            mPaint.setStyle(Paint.Style.STROKE);
-            mPaint.setStrokeCap(Paint.Cap.ROUND);
-            mPaint.setStrokeJoin(Paint.Join.ROUND);
-            mPaint.setStrokeWidth(2.1f * dp);
-        }
-
-        @Override
-        public void draw(Canvas c) {
-            float cx = getBounds().exactCenterX();
-            float cy = getBounds().exactCenterY();
-            mPath.rewind();
-            mPath.moveTo(cx - 5.2f * mDp, cy + 0.3f * mDp);
-            mPath.lineTo(cx - 1.2f * mDp, cy + 4.3f * mDp);
-            mPath.lineTo(cx + 5.6f * mDp, cy - 3.6f * mDp);
-            c.drawPath(mPath, mPaint);
         }
 
         @Override

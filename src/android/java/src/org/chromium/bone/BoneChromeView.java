@@ -6,34 +6,24 @@ package org.chromium.bone;
 
 import android.annotation.SuppressLint;
 import android.content.Context;
-import android.graphics.Canvas;
-import android.graphics.Color;
-import android.graphics.ColorFilter;
-import android.graphics.Outline;
-import android.graphics.Paint;
-import android.graphics.PixelFormat;
 import android.graphics.Rect;
-import android.graphics.RectF;
-import android.graphics.Typeface;
-import android.graphics.drawable.Drawable;
-import android.graphics.drawable.GradientDrawable;
 import android.os.SystemClock;
-import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewConfiguration;
 import android.view.ViewGroup;
-import android.view.ViewOutlineProvider;
 import android.view.WindowInsets;
 import android.widget.FrameLayout;
-import android.widget.ImageView;
-import android.widget.LinearLayout;
-import android.widget.TextView;
 
 import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowInsetsCompat;
 
+import org.chromium.bone.motion.Spring1D;
+import org.chromium.bone.motion.SpringDriver;
+import org.chromium.bone.motion.VelocityEstimator;
+import org.chromium.bone.shell.ShellStateReducer;
+import org.chromium.bone.ui.BoneUiKit;
 import org.chromium.build.annotations.NullMarked;
 import org.chromium.build.annotations.Nullable;
 import org.chromium.chrome.browser.browser_controls.BrowserControlsStateProvider;
@@ -90,17 +80,17 @@ final class BoneChromeView extends FrameLayout {
     private final float mDp;
     private final int mTouchSlop;
     private final BoneDockView mDock;
-    private final LinearLayout mQrBubble;
-    private final GradientDrawable mQrBubbleBg = new GradientDrawable();
-    private final QrBubbleIcon mQrBubbleIcon;
-    private final TextView mQrBubbleLabel;
+    private final BoneUiKit.QrBubble mQrBubble;
     private final @Nullable SwipeGestureListener mDockGestures;
     private final @Nullable MultiFingerRevealWatch mRevealWatch;
 
-    private final BoneSpring mCollapse = new BoneSpring(0, 0.001f);
-    private final BoneSpring mSearchHide = new BoneSpring(0, 0.001f);
-    private final BoneSpring mQrPop = new BoneSpring(0, 0.001f);
-    private final Runnable mFrameRunnable = this::frame;
+    private final Spring1D mCollapse = new Spring1D(0f);
+    private final Spring1D mSearchHide = new Spring1D(0f);
+    private final Spring1D mQrPop = new Spring1D(0f);
+    private final SpringDriver mSpringDriver;
+    private final VelocityEstimator.Ema mDragVelocity = new VelocityEstimator.Ema();
+    private final ShellStateReducer.ToolbarSwipeShadow mSwipeShadow =
+            new ShellStateReducer.ToolbarSwipeShadow();
     private final int[] mLoc = new int[2];
 
     private boolean mSearchActive;
@@ -119,8 +109,6 @@ final class BoneChromeView extends FrameLayout {
     private int mLastBottomMargin = -1;
     private int mLastLeftMargin = -1;
     private int mLastRightMargin = -1;
-    private boolean mFrameQueued;
-    private long mLastFrameNanos;
 
     // Touch arbitration state.
     private static final int TOUCH_NONE = 0;
@@ -134,22 +122,9 @@ final class BoneChromeView extends FrameLayout {
     private boolean mTrackingPlusDown;
     private float mDragDownX;
     private float mDragDownY;
-    private float mDragLastY;
     private long mDragLastTime;
-    private float mDragVelocityY;
     private boolean mHideArmedHaptic;
     private boolean mQrArmed;
-
-    // 1:1 horizontal dock swipe domain slide state (synchronized with ToolbarSwipeLayout).
-    private boolean mTabSwipeActive;
-    private boolean mTabSwipeAnimating;
-    private boolean mTabSwipeCommitted;
-    private @ScrollDirection int mTabSwipeDirection = ScrollDirection.UNKNOWN;
-    private float mTabSwipeOffsetPx;
-    private float mTabSwipeAnimStart;
-    private float mTabSwipeAnimEnd;
-    private long mTabSwipeAnimStartMs;
-    private long mTabSwipeAnimDurationMs = 1L;
     private BoneDockView.@Nullable TabPreview mTabSwipeIncoming;
 
     private BrowserControlsStateProvider.@Nullable Observer mControlsObserver;
@@ -190,41 +165,7 @@ final class BoneChromeView extends FrameLayout {
         addView(mDock, dockLp);
 
         // Zero-delay swipe-up-on-"+" Scan QR bubble.
-        mQrBubble = new LinearLayout(context);
-        mQrBubble.setOrientation(LinearLayout.HORIZONTAL);
-        mQrBubble.setGravity(Gravity.CENTER_VERTICAL);
-        mQrBubble.setPadding(
-                Math.round(15 * mDp), Math.round(11 * mDp), Math.round(16 * mDp), Math.round(11 * mDp));
-        mQrBubbleBg.setCornerRadius(Math.round(24 * mDp));
-        mQrBubbleBg.setColor(0xF01C1C23);
-        mQrBubbleBg.setStroke(Math.max(1, Math.round(0.85f * mDp)), 0x2AFFFFFF);
-        mQrBubble.setBackground(mQrBubbleBg);
-        mQrBubble.setElevation(14f * mDp);
-        mQrBubble.setOutlineProvider(
-                new ViewOutlineProvider() {
-                    @Override
-                    public void getOutline(View view, Outline outline) {
-                        int h = view.getHeight();
-                        outline.setRoundRect(0, 0, view.getWidth(), h, h / 2f);
-                    }
-                });
-        mQrBubbleIcon = new QrBubbleIcon(mDp);
-        ImageView qrIv = new ImageView(context);
-        qrIv.setImageDrawable(mQrBubbleIcon);
-        LinearLayout.LayoutParams qrIvLp =
-                new LinearLayout.LayoutParams(Math.round(18 * mDp), Math.round(18 * mDp));
-        qrIvLp.setMarginEnd(Math.round(8 * mDp));
-        mQrBubble.addView(qrIv, qrIvLp);
-
-        mQrBubbleLabel = new TextView(context);
-        mQrBubbleLabel.setText("Scan QR");
-        mQrBubbleLabel.setTextColor(0xFFF5F5F8);
-        mQrBubbleLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
-        mQrBubbleLabel.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
-        mQrBubble.addView(mQrBubbleLabel);
-        mQrBubble.setVisibility(View.INVISIBLE);
-        mQrBubble.setAlpha(0f);
-
+        mQrBubble = new BoneUiKit.QrBubble(context, mDp);
         FrameLayout.LayoutParams qrLp =
                 new FrameLayout.LayoutParams(
                         LayoutParams.WRAP_CONTENT,
@@ -232,7 +173,9 @@ final class BoneChromeView extends FrameLayout {
                         Gravity.BOTTOM | Gravity.END);
         qrLp.setMarginEnd(side);
         qrLp.bottomMargin = Math.round(78 * mDp);
-        addView(mQrBubble, qrLp);
+        addView(mQrBubble.view, qrLp);
+
+        mSpringDriver = new SpringDriver(this, this::onAnimationFrame);
 
         if (swipeHandler != null) {
             mDockGestures =
@@ -311,7 +254,7 @@ final class BoneChromeView extends FrameLayout {
                     @Override
                     public void onStartedShowing(@LayoutType int layoutType) {
                         if (layoutType == LayoutType.BONE_SWITCHER
-                                || (layoutType == LayoutType.BROWSING && mTabSwipeAnimating)) {
+                                || (layoutType == LayoutType.BROWSING && mSwipeShadow.animating)) {
                             clearTabSwipe();
                         }
                         update();
@@ -319,7 +262,7 @@ final class BoneChromeView extends FrameLayout {
 
                     @Override
                     public void onFinishedShowing(@LayoutType int layoutType) {
-                        if (layoutType == LayoutType.BROWSING && mTabSwipeAnimating) {
+                        if (layoutType == LayoutType.BROWSING && mSwipeShadow.animating) {
                             clearTabSwipe();
                         }
                         update();
@@ -365,12 +308,8 @@ final class BoneChromeView extends FrameLayout {
     }
 
     void clearTabSwipe() {
-        if (!mTabSwipeActive && !mTabSwipeAnimating && mTabSwipeIncoming == null) return;
-        mTabSwipeActive = false;
-        mTabSwipeAnimating = false;
-        mTabSwipeCommitted = false;
-        mTabSwipeDirection = ScrollDirection.UNKNOWN;
-        mTabSwipeOffsetPx = 0f;
+        if (!mSwipeShadow.active && !mSwipeShadow.animating && mTabSwipeIncoming == null) return;
+        mSwipeShadow.clear();
         mTabSwipeIncoming = null;
         mDock.setSwipePreview(0f, null);
     }
@@ -384,9 +323,7 @@ final class BoneChromeView extends FrameLayout {
 
             @Override
             public void onSwipeStarted(@ScrollDirection int direction, MotionEvent e) {
-                if (direction == ScrollDirection.UP) {
-                    clearTabSwipe();
-                } else if (mTabSwipeAnimating) {
+                if (direction == ScrollDirection.UP || mSwipeShadow.animating) {
                     clearTabSwipe();
                 }
                 boolean startTabSwipe =
@@ -399,11 +336,7 @@ final class BoneChromeView extends FrameLayout {
                 if (startTabSwipe) {
                     boolean dragFromLeftEdge = direction == ScrollDirection.RIGHT;
                     int delta = (LocalizationUtils.isLayoutRtl() ^ dragFromLeftEdge) ? -1 : 1;
-                    mTabSwipeActive = true;
-                    mTabSwipeAnimating = false;
-                    mTabSwipeCommitted = false;
-                    mTabSwipeDirection = direction;
-                    mTabSwipeOffsetPx = 0f;
+                    mSwipeShadow.start(dragFromLeftEdge);
                     mTabSwipeIncoming = mHost.adjacentTab(delta);
                     mDock.setSwipePreview(0f, mTabSwipeIncoming);
                 }
@@ -412,8 +345,9 @@ final class BoneChromeView extends FrameLayout {
             @Override
             public void onSwipeUpdated(MotionEvent e, float tx, float ty, float dx, float dy) {
                 upstream.onSwipeUpdated(e, tx, ty, dx, dy);
-                if (mTabSwipeActive && !mTabSwipeAnimating) {
-                    updateTabSwipeOffset(tx);
+                if (mSwipeShadow.active && !mSwipeShadow.animating) {
+                    mDock.setSwipePreview(
+                            mSwipeShadow.updateOffset(tx, getWidth()), mTabSwipeIncoming);
                 }
             }
 
@@ -426,52 +360,25 @@ final class BoneChromeView extends FrameLayout {
                     float vx,
                     float vy) {
                 upstream.onFling(direction, e, tx, ty, vx, vy);
-                if (mTabSwipeActive && !mTabSwipeAnimating) {
-                    float w = Math.max(1f, getWidth());
-                    float kickRange = w * 0.5f;
-                    float kickX = Math.max(-kickRange, Math.min(kickRange, vx / 30f));
-                    updateTabSwipeOffset(tx + kickX);
+                if (mSwipeShadow.active && !mSwipeShadow.animating) {
+                    mDock.setSwipePreview(
+                            mSwipeShadow.applyFlingKick(tx, vx, getWidth()), mTabSwipeIncoming);
                 }
             }
 
             @Override
             public void onSwipeFinished() {
                 upstream.onSwipeFinished();
-                if (mTabSwipeActive && !mTabSwipeAnimating) {
-                    finishTabSwipe();
+                if (mSwipeShadow.active && !mSwipeShadow.animating) {
+                    mSwipeShadow.finish(
+                            getWidth(),
+                            mDp,
+                            mTabSwipeIncoming != null,
+                            SystemClock.uptimeMillis());
+                    mSpringDriver.start();
                 }
             }
         };
-    }
-
-    private void updateTabSwipeOffset(float tx) {
-        float w = Math.max(1f, getWidth());
-        boolean dragFromLeftEdge = mTabSwipeDirection == ScrollDirection.RIGHT;
-        float offsetStart = dragFromLeftEdge ? 0f : w;
-        mTabSwipeOffsetPx = Math.max(0f, Math.min(w, offsetStart + tx)) - offsetStart;
-        mDock.setSwipePreview(mTabSwipeOffsetPx / w, mTabSwipeIncoming);
-    }
-
-    private void finishTabSwipe() {
-        float w = Math.max(1f, getWidth());
-        float commitDist = Math.min(90f * mDp, w / 3f);
-        float start = mTabSwipeOffsetPx / w;
-        float end = 0f;
-        boolean committed = false;
-        if (mTabSwipeOffsetPx > commitDist && mTabSwipeIncoming != null) {
-            end = 1f;
-            committed = true;
-        } else if (mTabSwipeOffsetPx < -commitDist && mTabSwipeIncoming != null) {
-            end = -1f;
-            committed = true;
-        }
-        mTabSwipeAnimating = true;
-        mTabSwipeCommitted = committed;
-        mTabSwipeAnimStart = start;
-        mTabSwipeAnimEnd = end;
-        mTabSwipeAnimStartMs = SystemClock.uptimeMillis();
-        mTabSwipeAnimDurationMs = Math.max(1L, (long) (500f * Math.abs(end - start)));
-        scheduleFrame();
     }
 
     void refreshAccent() {
@@ -589,12 +496,12 @@ final class BoneChromeView extends FrameLayout {
      * snapping at the midpoint.
      */
     void setSwitcherDomainSlide(float progress, BoneDockView.@Nullable TabPreview incoming) {
-        if (mTabSwipeActive || mTabSwipeAnimating) return;
+        if (mSwipeShadow.active || mSwipeShadow.animating) return;
         mDock.setSwipePreview(progress, incoming);
     }
 
     void clearSwitcherDomainSlide() {
-        if (mTabSwipeActive || mTabSwipeAnimating) return;
+        if (mSwipeShadow.active || mSwipeShadow.animating) return;
         mDock.setSwipePreview(0f, null);
     }
 
@@ -699,11 +606,11 @@ final class BoneChromeView extends FrameLayout {
             if (isInLayout()) post(() -> mDock.setLayoutParams(lp));
             else mDock.setLayoutParams(lp);
         }
-        if (mQrBubble.getLayoutParams() instanceof FrameLayout.LayoutParams qlp) {
+        if (mQrBubble.view.getLayoutParams() instanceof FrameLayout.LayoutParams qlp) {
             qlp.bottomMargin = bottom + Math.round((BoneBar.PILL_DP + 14f) * mDp);
             qlp.setMarginEnd(LocalizationUtils.isLayoutRtl() ? left : right);
-            if (isInLayout()) post(() -> mQrBubble.setLayoutParams(qlp));
-            else mQrBubble.setLayoutParams(qlp);
+            if (isInLayout()) post(() -> mQrBubble.view.setLayoutParams(qlp));
+            else mQrBubble.view.setLayoutParams(qlp);
         }
     }
 
@@ -748,23 +655,6 @@ final class BoneChromeView extends FrameLayout {
 
     private void applyDockState() {
         boolean show = shouldShowDock();
-        float hide = Math.max(0f, Math.min(1f, mSearchHide.x));
-        float collapse = Math.max(0f, Math.min(1f, mCollapse.x));
-        float sw = mSwitcherProgress;
-        // Browsing dock rides UP with the lifting card, staying 100% crisp through the slight-up +
-        // sideways tab-swipe band (sw <= 0.22), then smoothly dissolving (0.22 -> 0.58) as the
-        // switcher's own bottom bar rises from below the bottom edge.
-        float swU = Math.max(0f, Math.min(1f, (sw - 0.22f) / 0.36f));
-        float swFade = 1f - swU * swU * (3f - 2f * swU);
-        float alpha =
-                show
-                        ? Math.max(0f, 1f - 1.25f * hide)
-                                * Math.max(0f, 1f - 1.35f * collapse)
-                                * swFade
-                        : 0f;
-        mDock.setAlpha(alpha);
-        mDock.setVisibility(alpha > 0.01f ? View.VISIBLE : View.INVISIBLE);
-
         int navOverlap = navBarOverlapPx();
         int dockBottomMargin =
                 mLastBottomMargin >= 0
@@ -772,75 +662,57 @@ final class BoneChromeView extends FrameLayout {
                         : (navOverlap + BoneBar.gestureLiftFor(this));
         float dockTravel =
                 Math.round(BoneBar.PILL_DP * mDp) + Math.max(0, mLastBottomMargin) + 16 * mDp;
-        if (sw > 0.001f) {
-            float sc = Math.max(0.5f, Math.min(1f, mSwitcherCardScale));
-            if (mDock.getWidth() > 0 && mDock.getHeight() > 0) {
-                mDock.setPivotX(mDock.getWidth() * 0.5f);
-                mDock.setPivotY(mDock.getHeight());
-            }
-            mDock.setScaleX(sc);
-            mDock.setScaleY(sc);
-            float followWeight = Math.min(1f, sw / 0.12f);
-            mDock.setTranslationX(mSwitcherFollowX * followWeight);
-            float swLiftY = mSwitcherCardBottomDeltaY + dockBottomMargin * (1f - sc);
-            mDock.setTranslationY(collapse * dockTravel + 12 * mDp * hide + swLiftY);
-        } else {
-            mDock.setScaleX(1f);
-            mDock.setScaleY(1f);
-            mDock.setTranslationX(0f);
-            mDock.setTranslationY(collapse * dockTravel + 12 * mDp * hide);
+        ShellStateReducer.DockPose pose =
+                ShellStateReducer.computeDockPose(
+                        show,
+                        mSearchHide.position(),
+                        mCollapse.position(),
+                        mSwitcherProgress,
+                        mSwitcherCardBottomDeltaY,
+                        mSwitcherCardScale,
+                        mSwitcherFollowX,
+                        dockBottomMargin,
+                        dockTravel,
+                        mDp);
+
+        mDock.setAlpha(pose.alpha);
+        mDock.setVisibility(pose.visible ? View.VISIBLE : View.INVISIBLE);
+        if (mSwitcherProgress > 0.001f && mDock.getWidth() > 0 && mDock.getHeight() > 0) {
+            mDock.setPivotX(mDock.getWidth() * 0.5f);
+            mDock.setPivotY(mDock.getHeight());
         }
+        mDock.setScaleX(pose.scale);
+        mDock.setScaleY(pose.scale);
+        mDock.setTranslationX(pose.translationX);
+        mDock.setTranslationY(pose.translationY);
 
         // Swipe-up-on-"+" Scan QR bubble.
-        float qp = Math.max(0f, Math.min(1.15f, mQrPop.x));
-        if (qp > 0.02f) {
-            float t = Math.min(1f, qp);
-            mQrBubble.setVisibility(View.VISIBLE);
-            mQrBubble.setAlpha(Math.min(1f, t * 1.6f));
-            float ty = (1f - t) * 26 * mDp - (mQrArmed ? 6 * mDp : 0f);
-            float sc = 0.76f + (mQrArmed ? 0.31f : 0.24f) * t;
-            mQrBubble.setTranslationY(ty);
-            mQrBubble.setScaleX(sc);
-            mQrBubble.setScaleY(sc);
-            boolean incognito = mDock.isIncognito();
-            int armedBg = BoneAccent.armedBubbleFill(getContext(), incognito);
-            int armedInk = BoneAccent.armedBubbleInk(getContext(), incognito);
-            int armedStroke = BoneAccent.armedBubbleStroke(getContext(), incognito);
-            mQrBubbleBg.setColor(mQrArmed ? armedBg : 0xEB1A1A22);
-            mQrBubbleBg.setStroke(
-                    Math.max(1, Math.round(0.85f * mDp)), mQrArmed ? armedStroke : 0x2EFFFFFF);
-            mQrBubbleLabel.setTextColor(mQrArmed ? armedInk : 0xFFF5F5F8);
-            mQrBubbleIcon.setColor(mQrArmed ? armedInk : 0xFFF5F5F8);
-            mQrBubble.invalidate();
-        } else {
-            mQrBubble.setVisibility(View.INVISIBLE);
-            mQrBubble.setAlpha(0f);
-        }
+        mQrBubble.render(mQrPop.position(), mQrArmed, mDock.isIncognito());
 
-        // Keep BoneToast deliberately positioned right above whichever bottom chrome is active,
-        // measured from the window bottom so BoneToast can convert cleanly to any snackbar parent.
+        // Keep BoneToast positioned right above whichever bottom chrome is active.
         int windowBottom = getRootView().getHeight();
         getLocationInWindow(mLoc);
         int ownBottomInWindow = mLoc[1] + getHeight();
         int parentLift = windowBottom > 0 ? Math.max(0, windowBottom - ownBottomInWindow) : 0;
         int dockBottomFromWindow = parentLift + dockBottomMargin;
         int barClearance = dockBottomFromWindow + Math.round(BoneBar.PILL_DP * mDp);
-        if (mDock.getHeight() > 0 && sw <= 0.002f && Math.abs(mDock.getTranslationY()) < 1f) {
+        if (mDock.getHeight() > 0
+                && mSwitcherProgress <= 0.002f
+                && Math.abs(mDock.getTranslationY()) < 1f) {
             mDock.getLocationInWindow(mLoc);
             if (mLoc[1] > 0 && windowBottom > mLoc[1]) {
                 barClearance = Math.max(barClearance, windowBottom - mLoc[1]);
             }
         }
         boolean inSwitcher =
-                mSwitcherProgress > 0.25f
+                mSwitcherProgress > ShellStateReducer.TOAST_SWITCHER_THRESHOLD_SW
                         || mLayouts.getActiveLayoutType() == LayoutType.BONE_SWITCHER;
         int clearance;
         if (inSwitcher) {
-            // Switcher bottom bar matches the browsing dock's 54dp height and resting Y.
             clearance = barClearance;
-        } else if (!show || hide > 0.5f) {
+        } else if (!show || mSearchHide.position() > 0.5f) {
             clearance = parentLift + navOverlap;
-        } else if (collapse > 0.5f) {
+        } else if (mCollapse.position() > 0.5f) {
             clearance = parentLift + navOverlap + BoneBar.gestureLiftFor(this);
         } else {
             clearance = barClearance;
@@ -849,23 +721,14 @@ final class BoneChromeView extends FrameLayout {
     }
 
     private void scheduleFrame() {
-        if (mFrameQueued) return;
-        mFrameQueued = true;
-        mLastFrameNanos = 0;
-        postOnAnimation(mFrameRunnable);
+        mSpringDriver.start();
     }
 
-    private void frame() {
-        mFrameQueued = false;
-        long now = System.nanoTime();
-        float dt =
-                mLastFrameNanos == 0 ? 1 / 60f : Math.min(0.034f, (now - mLastFrameNanos) / 1e9f);
-        mLastFrameNanos = now;
-        for (int i = 0; i < 3; i++) {
-            mCollapse.step(dt / 3);
-            mSearchHide.step(dt / 3);
-            mQrPop.step(dt / 3);
-        }
+    private boolean onAnimationFrame(float dt) {
+        mCollapse.advance(dt);
+        mSearchHide.advance(dt);
+        mQrPop.advance(dt);
+
         boolean progressAnimating = false;
         if (mLoading) {
             mLoadAlpha = Math.min(1f, mLoadAlpha + dt * 7f);
@@ -882,34 +745,22 @@ final class BoneChromeView extends FrameLayout {
                 progressAnimating = true;
             }
         }
-        boolean tabSwipeAnimating = false;
-        if (mTabSwipeAnimating) {
-            long elapsed = SystemClock.uptimeMillis() - mTabSwipeAnimStartMs;
-            float t = Math.max(0f, Math.min(1f, (float) elapsed / mTabSwipeAnimDurationMs));
-            float eased = 1f - (1f - t) * (1f - t);
-            float progress = mTabSwipeAnimStart + (mTabSwipeAnimEnd - mTabSwipeAnimStart) * eased;
-            mDock.setSwipePreview(progress, mTabSwipeIncoming);
-            if (t >= 1f) {
-                if (!mTabSwipeCommitted || elapsed > mTabSwipeAnimDurationMs + 500L) {
-                    clearTabSwipe();
-                } else {
-                    tabSwipeAnimating = true;
-                }
+        if (mSwipeShadow.animating) {
+            float progress = mSwipeShadow.stepAnimation(SystemClock.uptimeMillis());
+            if (!mSwipeShadow.animating) {
+                mTabSwipeIncoming = null;
+                mDock.setSwipePreview(0f, null);
             } else {
-                tabSwipeAnimating = true;
+                mDock.setSwipePreview(progress, mTabSwipeIncoming);
             }
         }
         mDock.setLoadProgress(mLoadProgress, mLoadAlpha);
         applyDockState();
-        if (progressAnimating
-                || tabSwipeAnimating
+        return progressAnimating
+                || mSwipeShadow.animating
                 || !mCollapse.atRest()
                 || !mSearchHide.atRest()
-                || !mQrPop.atRest()) {
-            mFrameQueued = true;
-            mLastFrameNanos = now;
-            postOnAnimation(mFrameRunnable);
-        }
+                || !mQrPop.atRest();
     }
 
     // ---------------------------------------------------------------------------------------
@@ -926,7 +777,9 @@ final class BoneChromeView extends FrameLayout {
     public boolean dispatchTouchEvent(MotionEvent event) {
         if (event.getActionMasked() == MotionEvent.ACTION_DOWN
                 && mTouchMode == TOUCH_NONE
-                && (mSearchActive || mSearchHide.x > 0.2f || mSwitcherProgress > 0.15f)) {
+                && (mSearchActive
+                        || mSearchHide.position() > 0.2f
+                        || mSwitcherProgress > ShellStateReducer.DOCK_TOUCH_PASSTHROUGH_SW)) {
             return false;
         }
         return super.dispatchTouchEvent(event);
@@ -934,7 +787,11 @@ final class BoneChromeView extends FrameLayout {
 
     @Override
     public boolean onInterceptTouchEvent(MotionEvent event) {
-        if (mSearchActive || mSearchHide.x > 0.2f || mSwitcherProgress > 0.15f) return false;
+        if (mSearchActive
+                || mSearchHide.position() > 0.2f
+                || mSwitcherProgress > ShellStateReducer.DOCK_TOUCH_PASSTHROUGH_SW) {
+            return false;
+        }
         int action = event.getActionMasked();
         if (action == MotionEvent.ACTION_DOWN) {
             cancelTracking();
@@ -944,7 +801,7 @@ final class BoneChromeView extends FrameLayout {
                 mTrackingPlusDown = true;
                 mDownCopy = MotionEvent.obtain(event);
                 beginDragMetrics(x, y, event.getEventTime());
-                return false; // Let "+" click normally unless dragged upward.
+                return false;
             }
             if (isInDockZone(y)) {
                 mTrackingDockDown = true;
@@ -954,7 +811,9 @@ final class BoneChromeView extends FrameLayout {
             }
             return false;
         }
-        if (action == MotionEvent.ACTION_MOVE && (mTrackingPlusDown || mTrackingDockDown) && mDownCopy != null) {
+        if (action == MotionEvent.ACTION_MOVE
+                && (mTrackingPlusDown || mTrackingDockDown)
+                && mDownCopy != null) {
             updateDragVelocity(event.getY(), event.getEventTime());
             float dx = event.getX() - mDownCopy.getX();
             float dy = event.getY() - mDownCopy.getY();
@@ -964,28 +823,7 @@ final class BoneChromeView extends FrameLayout {
                 mTrackingPlusDown = false;
                 mTrackingDockDown = false;
                 if (getParent() != null) getParent().requestDisallowInterceptTouchEvent(true);
-                // Zero-delay swipe up on "+" -> Scan QR action bubble!
-                if (wasPlus && dy < 0 && -dy >= Math.abs(dx) * 0.9f) {
-                    clearTabSwipe();
-                    mTouchMode = TOUCH_PLUS_QR;
-                    mQrArmed = false;
-                    mQrPop.set(0.18f);
-                    BoneHaptics.tick(this);
-                    updateQrDrag(event.getX(), event.getY());
-                    return true;
-                }
-                if (canManualHideNow() && dy > 0 && dy >= Math.abs(dx) * 1.15f) {
-                    clearTabSwipe();
-                    mTouchMode = TOUCH_HIDE_DRAG;
-                    mHideArmedHaptic = false;
-                    updateHideDrag(event.getY());
-                    return true;
-                }
-                mTouchMode = TOUCH_DOCK_SWIPE;
-                if (mDockGestures != null) {
-                    mDockGestures.onTouchEvent(mDownCopy);
-                    mDockGestures.onTouchEvent(event);
-                }
+                claimDragGesture(event, dx, dy, wasPlus);
                 return true;
             }
         }
@@ -995,12 +833,37 @@ final class BoneChromeView extends FrameLayout {
         return false;
     }
 
+    private void claimDragGesture(MotionEvent event, float dx, float dy, boolean allowPlusQr) {
+        if (allowPlusQr && dy < 0f && -dy >= Math.abs(dx) * 0.9f) {
+            clearTabSwipe();
+            mTouchMode = TOUCH_PLUS_QR;
+            mQrArmed = false;
+            mQrPop.set(0.18f);
+            BoneHaptics.tick(this);
+            updateQrDrag(event.getX(), event.getY());
+            return;
+        }
+        if (canManualHideNow() && dy > 0f && dy >= Math.abs(dx) * 1.15f) {
+            clearTabSwipe();
+            mTouchMode = TOUCH_HIDE_DRAG;
+            mHideArmedHaptic = false;
+            updateHideDrag(event.getY());
+            return;
+        }
+        mTouchMode = TOUCH_DOCK_SWIPE;
+        if (mDownCopy != null && mDockGestures != null) {
+            mDockGestures.onTouchEvent(mDownCopy);
+            mDockGestures.onTouchEvent(event);
+        }
+    }
+
     @SuppressLint("ClickableViewAccessibility")
     @Override
     public boolean onTouchEvent(MotionEvent event) {
         if (mSearchActive
-                || mSearchHide.x > 0.2f
-                || (mSwitcherProgress > 0.15f && mTouchMode == TOUCH_NONE)) {
+                || mSearchHide.position() > 0.2f
+                || (mSwitcherProgress > ShellStateReducer.DOCK_TOUCH_PASSTHROUGH_SW
+                        && mTouchMode == TOUCH_NONE)) {
             return false;
         }
         int action = event.getActionMasked();
@@ -1028,27 +891,7 @@ final class BoneChromeView extends FrameLayout {
                 float dy = event.getY() - mDragDownY;
                 if (dx * dx + dy * dy > mTouchSlop * mTouchSlop) {
                     mTrackingPlusDown = false;
-                    if (dy < 0 && -dy >= Math.abs(dx) * 0.9f) {
-                        clearTabSwipe();
-                        mTouchMode = TOUCH_PLUS_QR;
-                        mQrArmed = false;
-                        mQrPop.set(0.18f);
-                        BoneHaptics.tick(this);
-                        updateQrDrag(event.getX(), event.getY());
-                        return true;
-                    }
-                    if (canManualHideNow() && dy > 0 && dy >= Math.abs(dx) * 1.15f) {
-                        clearTabSwipe();
-                        mTouchMode = TOUCH_HIDE_DRAG;
-                        mHideArmedHaptic = false;
-                        updateHideDrag(event.getY());
-                        return true;
-                    }
-                    mTouchMode = TOUCH_DOCK_SWIPE;
-                    if (mDownCopy != null && mDockGestures != null) {
-                        mDockGestures.onTouchEvent(mDownCopy);
-                        mDockGestures.onTouchEvent(event);
-                    }
+                    claimDragGesture(event, dx, dy, /* allowPlusQr= */ true);
                 }
                 return true;
             }
@@ -1064,11 +907,11 @@ final class BoneChromeView extends FrameLayout {
             } else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
                 boolean recentFlick =
                         event.getEventTime() - mDragLastTime <= 80
-                                && mDragVelocityY < -360f * mDp
+                                && mDragVelocity.velocity() < -360f * mDp
                                 && isInQrHorizontalZone(event.getX());
                 boolean launch =
                         action == MotionEvent.ACTION_UP
-                                && (mQrArmed || (mQrPop.x > 0.65f && recentFlick));
+                                && (mQrArmed || (mQrPop.position() > 0.65f && recentFlick));
                 mQrArmed = false;
                 mQrPop.to(0f);
                 scheduleFrame();
@@ -1143,21 +986,14 @@ final class BoneChromeView extends FrameLayout {
     private void beginDragMetrics(float x, float y, long eventTime) {
         mDragDownX = x;
         mDragDownY = y;
-        mDragLastY = y;
         mDragLastTime = eventTime;
-        mDragVelocityY = 0f;
+        mDragVelocity.reset(y, eventTime);
         mHideArmedHaptic = false;
     }
 
     private void updateDragVelocity(float y, long eventTime) {
-        long dt = eventTime - mDragLastTime;
-        if (dt > 0) {
-            float instant = (y - mDragLastY) * 1000f / dt;
-            mDragVelocityY =
-                    mDragVelocityY == 0f ? instant : mDragVelocityY * 0.45f + instant * 0.55f;
-            mDragLastY = y;
-            mDragLastTime = eventTime;
-        }
+        mDragVelocity.addSample(y, eventTime);
+        mDragLastTime = eventTime;
     }
 
     private void updateHideDrag(float y) {
@@ -1177,7 +1013,7 @@ final class BoneChromeView extends FrameLayout {
     private void finishHideDrag(boolean allowCommit, long eventTime) {
         float progress = Math.max(0f, mHideDragProgress);
         boolean recentFlick =
-                eventTime - mDragLastTime <= 80 && mDragVelocityY >= FLING_DP_PER_SEC * mDp;
+                eventTime - mDragLastTime <= 80 && mDragVelocity.velocity() >= FLING_DP_PER_SEC * mDp;
         boolean commit = allowCommit && (progress >= HIDE_COMMIT_FRACTION || recentFlick);
         if (commit && !mHideArmedHaptic) BoneHaptics.tick(this);
         mHideArmedHaptic = false;
@@ -1242,8 +1078,7 @@ final class BoneChromeView extends FrameLayout {
     @Override
     protected void onDetachedFromWindow() {
         super.onDetachedFromWindow();
-        removeCallbacks(mFrameRunnable);
-        mFrameQueued = false;
+        mSpringDriver.stop();
         cancelActiveGestures();
         if (mControlsObserver != null) {
             mBrowserControls.removeObserver(mControlsObserver);
@@ -1266,58 +1101,6 @@ final class BoneChromeView extends FrameLayout {
     }
 
     // ---------------------------------------------------------------------------------------
-    // QR bubble icon.
-
-    private static final class QrBubbleIcon extends Drawable {
-        private final float mDp;
-        private final Paint mPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final RectF mRect = new RectF();
-
-        QrBubbleIcon(float dp) {
-            mDp = dp;
-            mPaint.setColor(0xFFF5F5F8);
-            mPaint.setStyle(Paint.Style.STROKE);
-            mPaint.setStrokeCap(Paint.Cap.ROUND);
-            mPaint.setStrokeJoin(Paint.Join.ROUND);
-            mPaint.setStrokeWidth(1.85f * dp);
-        }
-
-        void setColor(int color) {
-            if (mPaint.getColor() == color) return;
-            mPaint.setColor(color);
-            invalidateSelf();
-        }
-
-        @Override
-        public void draw(Canvas c) {
-            float cx = getBounds().exactCenterX();
-            float cy = getBounds().exactCenterY();
-            float d = mDp;
-            float s = 5.0f * d;
-            mRect.set(cx - 6.8f * d, cy - 6.8f * d, cx - 6.8f * d + s, cy - 6.8f * d + s);
-            c.drawRoundRect(mRect, 1.2f * d, 1.2f * d, mPaint);
-            mRect.set(cx + 6.8f * d - s, cy - 6.8f * d, cx + 6.8f * d, cy - 6.8f * d + s);
-            c.drawRoundRect(mRect, 1.2f * d, 1.2f * d, mPaint);
-            mRect.set(cx - 6.8f * d, cy + 6.8f * d - s, cx - 6.8f * d + s, cy + 6.8f * d);
-            c.drawRoundRect(mRect, 1.2f * d, 1.2f * d, mPaint);
-            c.drawLine(cx + 2.0f * d, cy + 2.0f * d, cx + 6.2f * d, cy + 2.0f * d, mPaint);
-            c.drawLine(cx + 2.0f * d, cy + 2.0f * d, cx + 2.0f * d, cy + 6.2f * d, mPaint);
-        }
-
-        @Override
-        public void setAlpha(int alpha) {}
-
-        @Override
-        public void setColorFilter(@Nullable ColorFilter filter) {}
-
-        @Override
-        @SuppressWarnings("deprecation")
-        public int getOpacity() {
-            return PixelFormat.TRANSLUCENT;
-        }
-    }
-
-    // ---------------------------------------------------------------------------------------
     // Multi-finger upward swipe reveal while bar is manually hidden (InputVizard compatible).
 
     private final class MultiFingerRevealWatch implements TouchEventObserver {
@@ -1335,9 +1118,8 @@ final class BoneChromeView extends FrameLayout {
         private float mStartSpread;
         private float mStartY0;
         private float mStartY1;
-        private float mLastAvgY;
+        private final VelocityEstimator.Ema mVelocityY = new VelocityEstimator.Ema();
         private long mLastTime;
-        private float mVelocityY;
         private float mLastDrag;
 
         MultiFingerRevealWatch(Context context, CompositorViewHolder page) {
@@ -1376,7 +1158,7 @@ final class BoneChromeView extends FrameLayout {
             mResolved = false;
             mArmedHaptic = false;
             mTrackedCount = 0;
-            mVelocityY = 0f;
+            mVelocityY.reset(0f, 0L);
             mLastDrag = 0f;
         }
 
@@ -1388,9 +1170,8 @@ final class BoneChromeView extends FrameLayout {
             mStartSpread = spread(e);
             mStartY0 = e.getY(0);
             mStartY1 = e.getY(1);
-            mLastAvgY = mStartAvgY;
             mLastTime = e.getEventTime();
-            mVelocityY = 0f;
+            mVelocityY.reset(mStartAvgY, mLastTime);
             mLastDrag = 0f;
         }
 
@@ -1494,13 +1275,8 @@ final class BoneChromeView extends FrameLayout {
         }
 
         private void updateRevealVelocity(float curY, long eventTime) {
-            long dt = eventTime - mLastTime;
-            if (dt > 0) {
-                float instant = (curY - mLastAvgY) * 1000f / dt;
-                mVelocityY = mVelocityY == 0f ? instant : mVelocityY * 0.45f + instant * 0.55f;
-                mLastAvgY = curY;
-                mLastTime = eventTime;
-            }
+            if (eventTime > mLastTime) mLastTime = eventTime;
+            mVelocityY.addSample(curY, eventTime);
         }
 
         private void updateRevealMove(MotionEvent e) {
@@ -1522,7 +1298,7 @@ final class BoneChromeView extends FrameLayout {
             mResolved = true;
             boolean recentFlick =
                     SystemClock.uptimeMillis() - mLastTime <= 100
-                            && mVelocityY <= -FLING_DP_PER_SEC * mDp;
+                            && mVelocityY.velocity() <= -FLING_DP_PER_SEC * mDp;
             boolean commit =
                     allowCommit && (mLastDrag >= REVEAL_COMMIT_FRACTION || recentFlick);
             if (commit && !mArmedHaptic) BoneHaptics.tick(BoneChromeView.this);

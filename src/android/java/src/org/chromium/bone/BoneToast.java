@@ -5,10 +5,7 @@
 package org.chromium.bone;
 
 import android.content.Context;
-import android.graphics.Color;
 import android.graphics.Outline;
-import android.graphics.Typeface;
-import android.graphics.drawable.GradientDrawable;
 import android.text.TextUtils;
 import android.util.TypedValue;
 import android.view.Gravity;
@@ -21,6 +18,8 @@ import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
+import org.chromium.bone.ui.BoneSurfaces;
+import org.chromium.bone.ui.BoneTheme;
 import org.chromium.build.annotations.NullMarked;
 
 import java.util.WeakHashMap;
@@ -77,13 +76,9 @@ public final class BoneToast {
         float dp = context.getResources().getDisplayMetrics().density;
         boolean hasAction = action.getVisibility() == View.VISIBLE;
 
-        GradientDrawable base = new GradientDrawable();
-        base.setShape(GradientDrawable.RECTANGLE);
-        base.setCornerRadius(22f * dp);
-        base.setColor(GLASS_BG);
-        base.setStroke(Math.max(1, Math.round(0.75f * dp)), GLASS_RIM);
-
-        card.setBackground(base);
+        card.setBackground(
+                BoneSurfaces.roundedRect(
+                        GLASS_BG, GLASS_RIM, Math.max(1, Math.round(0.75f * dp)), Math.round(22f * dp)));
         card.setMinimumHeight(Math.round(44f * dp));
         card.setElevation(12f * dp);
         card.setTranslationZ(0f);
@@ -107,7 +102,7 @@ public final class BoneToast {
 
         message.setTextColor(TEXT_COLOR);
         message.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
-        message.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        message.setTypeface(BoneTheme.TYPE_MEDIUM);
         message.setMaxLines(2);
         message.setEllipsize(TextUtils.TruncateAt.END);
         message.setPaddingRelative(0, 0, hasAction ? Math.round(10f * dp) : 0, 0);
@@ -116,23 +111,15 @@ public final class BoneToast {
         if (message.getLayoutParams() instanceof LinearLayout.LayoutParams msgLp) {
             msgLp.width = ViewGroup.LayoutParams.WRAP_CONTENT;
             msgLp.weight = 0f;
-            msgLp.gravity = Gravity.CENTER_VERTICAL;
-            msgLp.topMargin = 0;
-            msgLp.bottomMargin = 0;
-            msgLp.setMarginStart(0);
-            msgLp.setMarginEnd(0);
+            resetToastChildMargins(msgLp);
             message.setLayoutParams(msgLp);
         }
 
         if (hasAction) {
-            GradientDrawable pill = new GradientDrawable();
-            pill.setShape(GradientDrawable.RECTANGLE);
-            pill.setCornerRadius(999f * dp);
-            pill.setColor(ACTION_FILL);
-            action.setBackground(pill);
+            action.setBackground(BoneSurfaces.roundedRect(ACTION_FILL, Math.round(999f * dp)));
             action.setTextColor(ACTION_TEXT_COLOR);
             action.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
-            action.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+            action.setTypeface(BoneTheme.TYPE_MEDIUM_BOLD);
             action.setAllCaps(false);
             int aH = Math.round(14f * dp);
             int aV = Math.round(6f * dp);
@@ -142,11 +129,7 @@ public final class BoneToast {
             action.setMinHeight(Math.round(32f * dp));
             action.setMinimumHeight(Math.round(32f * dp));
             if (action.getLayoutParams() instanceof LinearLayout.LayoutParams actLp) {
-                actLp.gravity = Gravity.CENTER_VERTICAL;
-                actLp.topMargin = 0;
-                actLp.bottomMargin = 0;
-                actLp.setMarginStart(0);
-                actLp.setMarginEnd(0);
+                resetToastChildMargins(actLp);
                 action.setLayoutParams(actLp);
             }
         }
@@ -160,6 +143,13 @@ public final class BoneToast {
         int screenW = context.getResources().getDisplayMetrics().widthPixels;
         applyMaxMessageWidth(card, screenW, dp);
         wireLiveReposition(container);
+    }
+
+    private static void resetToastChildMargins(LinearLayout.LayoutParams lp) {
+        lp.gravity = Gravity.CENTER_VERTICAL;
+        lp.setMargins(0, 0, 0, 0);
+        lp.setMarginStart(0);
+        lp.setMarginEnd(0);
     }
 
     private static void wireLiveReposition(ViewGroup container) {

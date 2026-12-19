@@ -17,21 +17,21 @@ import org.chromium.build.annotations.Nullable;
  * touch-feedback setting turns them off.
  */
 @NullMarked
-final class BoneHaptics {
+public final class BoneHaptics {
     private BoneHaptics() {}
 
     /** A gesture crossed its commit line: releasing now does the thing. */
-    static void armed(@Nullable View view) {
+    public static void armed(@Nullable View view) {
         perform(view, HapticFeedbackConstants.GESTURE_THRESHOLD_ACTIVATE);
     }
 
     /** It came back over the line: releasing now cancels. */
-    static void disarmed(@Nullable View view) {
+    public static void disarmed(@Nullable View view) {
         perform(view, HapticFeedbackConstants.GESTURE_THRESHOLD_DEACTIVATE);
     }
 
     /** Something settled into place (a card snapping to the centre). */
-    static void tick(@Nullable View view) {
+    public static void tick(@Nullable View view) {
         perform(view, HapticFeedbackConstants.CLOCK_TICK);
     }
 

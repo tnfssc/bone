@@ -5,12 +5,15 @@
 package org.chromium.bone;
 
 import android.app.Activity;
-import android.content.res.Configuration;
 import android.graphics.Color;
 import android.view.View;
 import android.widget.TextView;
 
 import org.chromium.base.Callback;
+import org.chromium.bone.data.BoneSiteControls;
+import org.chromium.bone.shell.ShellStateReducer;
+import org.chromium.bone.ui.BoneFormatters;
+import org.chromium.bone.ui.BoneTheme;
 import org.chromium.build.annotations.NullMarked;
 import org.chromium.build.annotations.Nullable;
 import org.chromium.chrome.R;
@@ -38,11 +41,8 @@ import org.chromium.chrome.browser.ui.RootUiCoordinator;
 import org.chromium.chrome.browser.ui.messages.snackbar.Snackbar;
 import org.chromium.chrome.browser.ui.messages.snackbar.SnackbarManager.SnackbarController;
 import org.chromium.chrome.browser.ui.system.StatusBarColorController;
-import org.chromium.components.browser_ui.site_settings.WebsitePreferenceBridge;
 import org.chromium.components.browser_ui.widget.gesture.SwipeGestureListener.SwipeHandler;
 import org.chromium.components.browser_ui.widget.scrim.ScrimManager;
-import org.chromium.components.content_settings.ContentSetting;
-import org.chromium.components.content_settings.ContentSettingsType;
 import org.chromium.components.embedder_support.util.UrlUtilities;
 import org.chromium.components.security_state.ConnectionSecurityLevel;
 import org.chromium.components.security_state.SecurityStateModel;
@@ -272,7 +272,7 @@ public final class BoneBrowser {
 
                             @Override
                             public boolean isAdShieldActive() {
-                                return isSiteAdShieldActive(displayTab());
+                                return BoneSiteControls.isAdShieldActive(displayTab());
                             }
 
                             @Override
@@ -612,10 +612,7 @@ public final class BoneBrowser {
         if (mChromeView == null) return;
         Tab tab = displayTab();
         boolean incognito = tab != null && tab.isIncognitoBranded();
-        boolean nightMode =
-                (mActivity.getResources().getConfiguration().uiMode
-                                & Configuration.UI_MODE_NIGHT_MASK)
-                        == Configuration.UI_MODE_NIGHT_YES;
+        boolean nightMode = BoneTheme.isNightMode(mActivity);
         if (incognito) {
             mChromeView.setThemeColors(BoneDockView.PRIVATE_GLASS, true);
             return;
@@ -644,7 +641,7 @@ public final class BoneBrowser {
                 lbl,
                 true,
                 sec,
-                isSiteAdShieldActive(tab),
+                BoneSiteControls.isAdShieldActive(tab),
                 BonePinStore.isTabPinned(tab));
     }
 
@@ -689,7 +686,7 @@ public final class BoneBrowser {
                 mChromeView.setSwitcherMotion(0f, 0f, 1f, 0f);
             }
         }
-        setSwitcherStatusBar(sw > 0.35f);
+        setSwitcherStatusBar(sw > ShellStateReducer.DARK_STATUS_BAR_SW);
     }
 
     /**
@@ -782,9 +779,7 @@ public final class BoneBrowser {
         if (url == null || !url.isValid() || url.isEmpty() || UrlUtilities.isNtpUrl(url)) {
             return "";
         }
-        String host = url.getHost();
-        if (host.startsWith("www.")) host = host.substring(4);
-        return host;
+        return BoneFormatters.stripWww(url.getHost());
     }
 
     private void updateNav() {
@@ -856,26 +851,6 @@ public final class BoneBrowser {
             return tab.getTitle();
         }
         return displayHost(tab.getUrl());
-    }
-
-    private boolean isCurrentSiteAdShieldActive() {
-        return isSiteAdShieldActive(currentTab());
-    }
-
-    private boolean isSiteAdShieldActive(@Nullable Tab tab) {
-        if (tab == null || tab.isDestroyed() || tab.isClosing() || isEmptyState(tab) || tab.isNativePage()) {
-            return true;
-        }
-        Profile profile = tab.getProfile();
-        GURL url = tab.getUrl();
-        if (profile == null || url == null || !url.isValid() || UrlUtilities.isNtpUrl(url)) {
-            return true;
-        }
-        @ContentSetting
-        int setting =
-                WebsitePreferenceBridge.getContentSetting(
-                        profile, ContentSettingsType.ADS, url, url);
-        return setting != ContentSetting.ALLOW;
     }
 
     private void openQrScanner() {
@@ -973,23 +948,30 @@ public final class BoneBrowser {
     // ---------------------------------------------------------------------------------------
     // Static entry points from upstream hooks.
 
-    public static void openSearchFrom(TabModelSelector selector) {
+    private static @Nullable BoneBrowser findBrowser(TabModelSelector selector) {
         for (BoneBrowser browser : sBrowsers.values()) {
             if (browser.mActivity.areTabModelsInitialized()
                     && browser.mActivity.getTabModelSelector() == selector) {
-                browser.openSearch(/* newTab= */ true, null);
-                return;
+                return browser;
             }
         }
+        return null;
+    }
+
+    private static boolean isIncognitoEnabled(TabModelSelector selector) {
+        Profile regular = selector.getModel(/* incognito= */ false).getProfile();
+        return regular != null && IncognitoUtils.isIncognitoModeEnabled(regular);
+    }
+
+    public static void openSearchFrom(TabModelSelector selector) {
+        BoneBrowser browser = findBrowser(selector);
+        if (browser != null) browser.openSearch(/* newTab= */ true, null);
     }
 
     public static void openSearchFrom(TabModelSelector selector, boolean incognito) {
         if (selector.isTabStateInitialized()) {
             if (incognito) {
-                Profile regular = selector.getModel(/* incognito= */ false).getProfile();
-                if (regular == null || !IncognitoUtils.isIncognitoModeEnabled(regular)) {
-                    return;
-                }
+                if (!isIncognitoEnabled(selector)) return;
                 if (selector.getModel(/* incognito= */ true).getCount() == 0) {
                     // Create the first Private tab directly via TabCreator instead of
                     // R.id.new_incognito_tab_menu_id (which asserts non-null profile on an empty
@@ -1001,40 +983,25 @@ public final class BoneBrowser {
                     openSearchFrom(selector);
                     return;
                 }
-                if (!selector.getCurrentModel().isIncognito()) {
-                    selector.selectModel(/* incognito= */ true);
-                }
+                if (!selector.getCurrentModel().isIncognito()) selector.selectModel(true);
             } else if (selector.getCurrentModel().isIncognito()) {
-                selector.selectModel(/* incognito= */ false);
+                selector.selectModel(false);
             }
         }
         openSearchFrom(selector);
     }
 
     public static void openScanFrom(TabModelSelector selector) {
-        for (BoneBrowser browser : sBrowsers.values()) {
-            if (browser.mActivity.areTabModelsInitialized()
-                    && browser.mActivity.getTabModelSelector() == selector) {
-                browser.openQrScanner();
-                return;
-            }
-        }
+        BoneBrowser browser = findBrowser(selector);
+        if (browser != null) browser.openQrScanner();
     }
 
     public static void shareTabFrom(TabModelSelector selector, Tab tab) {
-        for (BoneBrowser browser : sBrowsers.values()) {
-            if (browser.mActivity.areTabModelsInitialized()
-                    && browser.mActivity.getTabModelSelector() == selector
-                    && !browser.mActivity.isActivityFinishingOrDestroyed()) {
-                ShareDelegate share = browser.mActivity.getShareDelegateSupplier().get();
-                if (share != null && !tab.isDestroyed()) {
-                    share.share(
-                            tab,
-                            /* shareDirectly= */ false,
-                            ShareDelegate.ShareOrigin.TOP_TOOLBAR);
-                }
-                return;
-            }
+        BoneBrowser browser = findBrowser(selector);
+        if (browser == null || browser.mActivity.isActivityFinishingOrDestroyed()) return;
+        ShareDelegate share = browser.mActivity.getShareDelegateSupplier().get();
+        if (share != null && !tab.isDestroyed()) {
+            share.share(tab, /* shareDirectly= */ false, ShareDelegate.ShareOrigin.TOP_TOOLBAR);
         }
     }
 
@@ -1043,27 +1010,22 @@ public final class BoneBrowser {
             String message,
             @Nullable String actionText,
             @Nullable Runnable onAction) {
-        for (BoneBrowser browser : sBrowsers.values()) {
-            if (browser.mActivity.areTabModelsInitialized()
-                    && browser.mActivity.getTabModelSelector() == selector
-                    && !browser.mActivity.isActivityFinishingOrDestroyed()) {
-                Snackbar sb =
-                        Snackbar.make(
-                                        message,
-                                        new SnackbarController() {
-                                            @Override
-                                            public void onAction(@Nullable Object actionData) {
-                                                if (onAction != null) onAction.run();
-                                            }
-                                        },
-                                        Snackbar.TYPE_ACTION,
-                                        Snackbar.UMA_UNKNOWN)
-                                .setDuration(actionText != null ? 3_500 : 2_000);
-                if (actionText != null) sb.setAction(actionText, null);
-                browser.mActivity.getSnackbarManager().showSnackbar(sb);
-                return;
-            }
-        }
+        BoneBrowser browser = findBrowser(selector);
+        if (browser == null || browser.mActivity.isActivityFinishingOrDestroyed()) return;
+        Snackbar sb =
+                Snackbar.make(
+                                message,
+                                new SnackbarController() {
+                                    @Override
+                                    public void onAction(@Nullable Object actionData) {
+                                        if (onAction != null) onAction.run();
+                                    }
+                                },
+                                Snackbar.TYPE_ACTION,
+                                Snackbar.UMA_UNKNOWN)
+                        .setDuration(actionText != null ? 3_500 : 2_000);
+        if (actionText != null) sb.setAction(actionText, null);
+        browser.mActivity.getSnackbarManager().showSnackbar(sb);
     }
 
     public static boolean searchInsteadOfNtp(Activity activity, boolean incognito) {
@@ -1262,14 +1224,7 @@ public final class BoneBrowser {
                         .header(
                                 displayHost(url),
                                 () -> mToolbar.post(() -> openSearch(/* newTab= */ false, null)));
-        menu.add(
-                "Copy Link",
-                BoneMenu.ICON_COPY,
-                () -> {
-                    Clipboard.getInstance().copyUrlToClipboard(url);
-                    showSnackbarFrom(
-                            mActivity.getTabModelSelector(), "Link copied", null, null);
-                });
+        menu.add("Copy Link", BoneMenu.ICON_COPY, () -> copyLinkWithSnackbar(url));
         menu.add(
                 "Share",
                 BoneMenu.ICON_SHARE,
@@ -1367,16 +1322,14 @@ public final class BoneBrowser {
                 });
         if (tab.getUrl().isValid()) {
             GURL copyUrl = tab.getUrl();
-            menu.add(
-                    "Copy Link",
-                    BoneMenu.ICON_COPY,
-                    () -> {
-                        Clipboard.getInstance().copyUrlToClipboard(copyUrl);
-                        showSnackbarFrom(
-                                mActivity.getTabModelSelector(), "Link copied", null, null);
-                    });
+            menu.add("Copy Link", BoneMenu.ICON_COPY, () -> copyLinkWithSnackbar(copyUrl));
         }
         return showBoneMenu(anchor, menu);
+    }
+
+    private void copyLinkWithSnackbar(GURL url) {
+        Clipboard.getInstance().copyUrlToClipboard(url);
+        showSnackbarFrom(mActivity.getTabModelSelector(), "Link copied", null, null);
     }
 
     private boolean showQuickMenu(View anchor) {
@@ -1422,20 +1375,12 @@ public final class BoneBrowser {
         }
         if (mChromeView != null) mChromeView.onDockLongPressTriggered();
         TabModelSelector selector = mActivity.getTabModelSelector();
-        Profile profile = selector.getModel(false).getProfile();
-        boolean incognitoEnabled =
-                profile != null && IncognitoUtils.isIncognitoModeEnabled(profile);
+        boolean incognitoEnabled = isIncognitoEnabled(selector);
         BoneMenu.Builder menu =
                 new BoneMenu.Builder(mActivity).forceDark(selector.isIncognitoSelected());
-        menu.add(
-                "New Tab",
-                BoneMenu.ICON_PLUS,
-                () -> openSearchFrom(selector, /* incognito= */ false));
+        menu.add("New Tab", BoneMenu.ICON_PLUS, () -> openSearchFrom(selector, false));
         if (incognitoEnabled) {
-            menu.add(
-                    "New Private Tab",
-                    BoneMenu.ICON_PRIVATE,
-                    () -> openSearchFrom(selector, /* incognito= */ true));
+            menu.add("New Private Tab", BoneMenu.ICON_PRIVATE, () -> openSearchFrom(selector, true));
         }
         menu.add("Scan QR Code", BoneMenu.ICON_QR, this::openQrScanner);
         return showBoneMenu(anchor, menu);
@@ -1447,9 +1392,7 @@ public final class BoneBrowser {
         }
         if (mChromeView != null) mChromeView.onDockLongPressTriggered();
         TabModelSelector selector = mActivity.getTabModelSelector();
-        Profile profile = selector.getModel(false).getProfile();
-        boolean incognitoEnabled =
-                profile != null && IncognitoUtils.isIncognitoModeEnabled(profile);
+        boolean incognitoEnabled = isIncognitoEnabled(selector);
         Tab current = selector.getCurrentTab();
         boolean canCloseCurrent =
                 current != null
@@ -1467,7 +1410,7 @@ public final class BoneBrowser {
                 "New Private Tab",
                 BoneMenu.ICON_PRIVATE,
                 incognitoEnabled,
-                () -> openSearchFrom(selector, /* incognito= */ true));
+                () -> openSearchFrom(selector, true));
         return showBoneMenu(anchor, menu);
     }
 

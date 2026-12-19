@@ -161,6 +161,58 @@ public final class BoneAccent {
         return 0x44FFFFFF;
     }
 
+    /** Active filter-chip / primary-pill fill (replaces ad-hoc isGlass() branches across sheets). */
+    public static int activeChipFill(Context context, boolean darkSurface, boolean incognito) {
+        if (incognito) return PRIVATE_TINT;
+        if (current(context).isGlass) {
+            return darkSurface ? 0xFFF4F4F7 : 0xFF18181F;
+        }
+        return highlight(context, darkSurface, false);
+    }
+
+    /** Active filter-chip / primary-pill foreground text/icon color. */
+    public static int activeChipInk(Context context, boolean darkSurface, boolean incognito) {
+        if (incognito) return Color.WHITE;
+        if (current(context).isGlass) {
+            return darkSurface ? 0xFF141418 : Color.WHITE;
+        }
+        return Color.WHITE;
+    }
+
+    /** Active quick-toggle tile tint fill (subtle translucent highlight). */
+    public static int activeTileFill(Context context, boolean darkSurface, boolean incognito) {
+        if (!incognito && current(context).isGlass) {
+            return darkSurface ? 0x22FFFFFF : 0x16000000;
+        }
+        int base = highlight(context, darkSurface, incognito);
+        return ((darkSurface ? 0x2E : 0x22) << 24) | (base & 0x00FFFFFF);
+    }
+
+    /** Active quick-toggle tile border stroke. */
+    public static int activeTileStroke(Context context, boolean darkSurface, boolean incognito) {
+        if (!incognito && current(context).isGlass) {
+            return darkSurface ? 0x48FFFFFF : 0x33000000;
+        }
+        int base = highlight(context, darkSurface, incognito);
+        return ((darkSurface ? 0x66 : 0x55) << 24) | (base & 0x00FFFFFF);
+    }
+
+    /** Active switch track color in Settings. */
+    public static int switchTrackOn(Context context, boolean darkSurface) {
+        if (current(context).isGlass) {
+            return darkSurface ? 0xFF52525E : 0xFF3A3A44;
+        }
+        return highlight(context, darkSurface, false);
+    }
+
+    /** Active switch thumb color in Settings. */
+    public static int switchThumbOn(Context context, boolean darkSurface) {
+        if (current(context).isGlass) {
+            return darkSurface ? 0xFFF5F5F8 : Color.WHITE;
+        }
+        return Color.WHITE;
+    }
+
     public static void addListener(Runnable listener) {
         sListeners.addIfAbsent(listener);
     }

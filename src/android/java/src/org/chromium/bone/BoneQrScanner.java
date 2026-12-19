@@ -58,6 +58,7 @@ import com.google.android.gms.vision.barcode.BarcodeDetector;
 import org.chromium.base.ActivityState;
 import org.chromium.base.ApplicationStatus;
 import org.chromium.base.Log;
+import org.chromium.bone.ui.BoneIconDrawable;
 import org.chromium.build.annotations.NullMarked;
 import org.chromium.build.annotations.Nullable;
 import org.chromium.ui.base.WindowAndroid;
@@ -92,7 +93,8 @@ public final class BoneQrScanner {
     private final TextureView mPreview;
     private final TextView mMessage;
     private final ImageButton mTorchButton;
-    private final TorchIcon mTorchIcon;
+    private final BoneIconDrawable mTorchOffIcon;
+    private final BoneIconDrawable mTorchOnIcon;
     private final GradientDrawable mTorchBg;
     private final BarcodeDetector mDetector;
     private final HandlerThread mThread = new HandlerThread("BoneQrScanner");
@@ -154,13 +156,18 @@ public final class BoneQrScanner {
         labelParams.topMargin = Math.round(2 * (216 / 2f - 40 + 36) * dp);
         root.addView(labels, labelParams);
 
-        mTorchIcon = new TorchIcon(dp);
+        mTorchOffIcon =
+                new BoneIconDrawable(dp, BoneIconDrawable.Glyph.TORCH_OFF, 22f, 1.8f)
+                        .setColor(0xFFF4F4F6);
+        mTorchOnIcon =
+                new BoneIconDrawable(dp, BoneIconDrawable.Glyph.TORCH_ON, 22f, 1.8f)
+                        .setColor(0xFF141418);
         mTorchBg = new GradientDrawable();
         mTorchBg.setShape(GradientDrawable.OVAL);
         mTorchBg.setColor(0x9916161B);
         mTorchBg.setStroke(Math.max(1, Math.round(dp)), 0x38FFFFFF);
         mTorchButton = new ImageButton(activity);
-        mTorchButton.setImageDrawable(mTorchIcon);
+        mTorchButton.setImageDrawable(mTorchOffIcon);
         mTorchButton.setScaleType(ImageView.ScaleType.CENTER);
         mTorchButton.setBackground(mTorchBg);
         mTorchButton.setContentDescription("Toggle flashlight");
@@ -539,7 +546,7 @@ public final class BoneQrScanner {
         if (!mHasFlash || mClosed) return;
         mTorchOn = !mTorchOn;
         mTorchBg.setColor(mTorchOn ? 0xFFF4F4F6 : 0x9916161B);
-        mTorchIcon.setActive(mTorchOn);
+        mTorchButton.setImageDrawable(mTorchOn ? mTorchOnIcon : mTorchOffIcon);
         mTorchButton.setContentDescription(
                 mTorchOn ? "Turn off flashlight" : "Turn on flashlight");
         mTorchButton.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
@@ -627,75 +634,6 @@ public final class BoneQrScanner {
             mPaint.setStyle(Paint.Style.FILL);
             mPaint.setColor(BoneAccent.highlight(getContext(), true, false));
             canvas.drawRect(mRect.left + 14 * mDp, cy - mDp, mRect.right - 14 * mDp, cy + mDp, mPaint);
-        }
-    }
-
-    /** Minimalist rounded-stroke flashlight bolt icon for the scanner's torch toggle. */
-    private static final class TorchIcon extends Drawable {
-        private final float mDp;
-        private final Paint mPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Path mPath = new Path();
-        private boolean mActive;
-
-        TorchIcon(float dp) {
-            mDp = dp;
-            mPaint.setStrokeWidth(1.8f * dp);
-            mPaint.setStrokeCap(Paint.Cap.ROUND);
-            mPaint.setStrokeJoin(Paint.Join.ROUND);
-        }
-
-        void setActive(boolean active) {
-            mActive = active;
-            invalidateSelf();
-        }
-
-        @Override
-        public int getIntrinsicWidth() {
-            return Math.round(22 * mDp);
-        }
-
-        @Override
-        public int getIntrinsicHeight() {
-            return Math.round(22 * mDp);
-        }
-
-        @Override
-        public void draw(Canvas c) {
-            float cx = getBounds().exactCenterX();
-            float cy = getBounds().exactCenterY();
-            float d = mDp;
-            mPath.rewind();
-            mPath.moveTo(cx + 1.2f * d, cy - 8.2f * d);
-            mPath.lineTo(cx - 5.2f * d, cy + 0.8f * d);
-            mPath.lineTo(cx + 0.2f * d, cy + 0.8f * d);
-            mPath.lineTo(cx - 1.2f * d, cy + 8.2f * d);
-            mPath.lineTo(cx + 5.2f * d, cy - 0.8f * d);
-            mPath.lineTo(cx - 0.2f * d, cy - 0.8f * d);
-            mPath.close();
-            if (mActive) {
-                mPaint.setStyle(Paint.Style.FILL);
-                mPaint.setColor(0xFF141418);
-                c.drawPath(mPath, mPaint);
-            } else {
-                mPaint.setStyle(Paint.Style.STROKE);
-                mPaint.setColor(0xFFF4F4F6);
-                c.drawPath(mPath, mPaint);
-            }
-        }
-
-        @Override
-        public void setAlpha(int alpha) {
-            mPaint.setAlpha(alpha);
-            invalidateSelf();
-        }
-
-        @Override
-        public void setColorFilter(@Nullable ColorFilter filter) {}
-
-        @Override
-        @SuppressWarnings("deprecation")
-        public int getOpacity() {
-            return PixelFormat.TRANSLUCENT;
         }
     }
 }

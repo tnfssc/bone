@@ -16,18 +16,15 @@ bone_chrome_java_sources = [
   "//bone/android/java/src/org/chromium/bone/BoneDockView.java",
   "//bone/android/java/src/org/chromium/bone/BoneDownloadsSheet.java",
   "//bone/android/java/src/org/chromium/bone/BoneEmptyTabPage.java",
-  "//bone/android/java/src/org/chromium/bone/BoneHaptics.java",
   "//bone/android/java/src/org/chromium/bone/BoneHistorySheet.java",
-  "//bone/android/java/src/org/chromium/bone/BoneMenu.java",
-  "//bone/android/java/src/org/chromium/bone/BonePinDockView.java",
   "//bone/android/java/src/org/chromium/bone/BonePinStore.java",
   "//bone/android/java/src/org/chromium/bone/BoneQrSheet.java",
   "//bone/android/java/src/org/chromium/bone/BoneSearchController.java",
   "//bone/android/java/src/org/chromium/bone/BoneSettings.java",
-  "//bone/android/java/src/org/chromium/bone/BoneSpring.java",
   "//bone/android/java/src/org/chromium/bone/BoneSwitcherLayout.java",
   "//bone/android/java/src/org/chromium/bone/BoneSwitcherSceneLayer.java",
   "//bone/android/java/src/org/chromium/bone/BoneThumbnails.java",
+  "//bone/android/java/src/org/chromium/bone/data/BoneSiteControls.java",
 ]
 
 # Java above with native methods, added to //chrome/android:chrome_jni_headers

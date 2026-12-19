@@ -10,13 +10,9 @@ import android.content.Context;
 import android.content.res.ColorStateList;
 import android.graphics.Canvas;
 import android.graphics.Color;
-import android.graphics.ColorFilter;
 import android.graphics.Outline;
 import android.graphics.Paint;
-import android.graphics.PixelFormat;
 import android.graphics.RectF;
-import android.graphics.Typeface;
-import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
 import android.os.SystemClock;
@@ -45,6 +41,17 @@ import org.chromium.base.ThreadUtils;
 import org.chromium.base.supplier.NonNullObservableSupplier;
 import org.chromium.base.supplier.ObservableSuppliers;
 import org.chromium.base.supplier.SettableNonNullObservableSupplier;
+import org.chromium.bone.motion.MathCurves;
+import org.chromium.bone.motion.Spring1D;
+import org.chromium.bone.motion.VelocityEstimator;
+import org.chromium.bone.switcher.DeckGeometry;
+import org.chromium.bone.switcher.DeckGeometry.CardPose;
+import org.chromium.bone.switcher.DeckGeometry.FrameMetrics;
+import org.chromium.bone.ui.BoneFormatters;
+import org.chromium.bone.ui.BoneIconDrawable;
+import org.chromium.bone.ui.BoneSurfaces;
+import org.chromium.bone.ui.BoneTheme;
+import org.chromium.bone.ui.BoneUiKit;
 import org.chromium.build.annotations.NullMarked;
 import org.chromium.build.annotations.Nullable;
 import org.chromium.chrome.R;
@@ -97,14 +104,13 @@ import java.util.function.Consumer;
 import java.util.function.IntSupplier;
 
 /**
- * Bone v3's 3D Stacked Horizontal Cards tab switcher with Arc-desktop-style Pinned Dock and
- * 3-bucket switcher chrome ({@code Tabs | Private | Closed} + detached {@code +} with swipe-up
- * Scan QR).
+ * Bone's horizontal overlapping-stack tab switcher (iOS Recent Apps style) with 3-bucket switcher
+ * chrome ({@code Tabs | Private | Closed} + detached {@code +} with swipe-up Scan QR).
  *
- * <p>Cards are rendered by the Chromium compositor ({@link BoneSwitcherSceneLayer}) with strictly
- * 2D horizontal foreshortening ({@code scaleX = scaleY * cos(ry)}), depth dimming, strict
- * back-to-front ordering, and a C1 peel-out arc ({@code 92u * sin(pi*|d|)^1.35}) so cards never
- * clip into each other while scrolling.
+ * <p>Cards are rendered by the Chromium compositor ({@link BoneSwitcherSceneLayer}) using strictly
+ * 2D transforms computed by the host-JVM unit-tested {@link DeckGeometry} module, with monotonic
+ * z-order (older cards shingled left, newer cards spaced right) and physical continuity with the
+ * browsing dock.
  */
 @NullMarked
 public class BoneSwitcherLayout extends Layout {
@@ -145,11 +151,11 @@ public class BoneSwitcherLayout extends Layout {
     private @Nullable RecentlyClosedBridge mRecentlyClosedBridge;
     private final List<RecentlyClosedTab> mClosedTabs = new ArrayList<>();
 
-    private final BoneSpring mSw = new BoneSpring(0, 0.001f);
-    private final BoneSpring mPos = new BoneSpring(0, 0.001f);
-    private final BoneSpring mBucketPos = new BoneSpring(0, 0.002f);
-    private final BoneSpring mBarFollowX = new BoneSpring(0, 0.5f);
-    private final BoneSpring mQrPop = new BoneSpring(0, 0.001f);
+    private final Spring1D mSw = new Spring1D(0f, 0.001f);
+    private final Spring1D mPos = new Spring1D(0f, 0.001f);
+    private final Spring1D mBucketPos = new Spring1D(0f, 0.002f);
+    private final Spring1D mBarFollowX = new Spring1D(0f, 0.5f);
+    private final Spring1D mQrPop = new Spring1D(0f, 0.001f);
 
     private int mBucket = BUCKET_NORMAL;
     private int mCardBucket = BUCKET_NORMAL;
@@ -173,6 +179,7 @@ public class BoneSwitcherLayout extends Layout {
 
     // Bar swipe state (from page into switcher).
     private int mBarMode = MODE_NONE;
+    private boolean mPillDragging;
     private boolean mEntryPending;
     private boolean mBarFromPage;
     private boolean mBarCloseLocked;
@@ -182,8 +189,9 @@ public class BoneSwitcherLayout extends Layout {
     private float mBarP0;
     private float mBarS0;
     private float mBarLastTx;
-    private final float[] mBarSamples = new float[3 * 16];
-    private int mBarSampleCount;
+    private final VelocityEstimator.Windowed mBarVelX = new VelocityEstimator.Windowed(90L);
+    private final VelocityEstimator.Windowed mBarVelY = new VelocityEstimator.Windowed(90L);
+    private long mBarLastSampleMs;
     private float mBarFlingVx = Float.NaN;
     private float mBarFlingVy = Float.NaN;
 
@@ -208,10 +216,8 @@ public class BoneSwitcherLayout extends Layout {
     private @Nullable TextView mSegClosed;
     private @Nullable ImageButton mPlusBtn;
     private @Nullable GradientDrawable mPlusBg;
-    private @Nullable SwitcherPlusIcon mPlusIcon;
-    private @Nullable LinearLayout mQrBubble;
-    private @Nullable GradientDrawable mQrBubbleBg;
-    private @Nullable TextView mQrBubbleText;
+    private @Nullable BoneIconDrawable mPlusIcon;
+    private BoneUiKit.@Nullable QrBubble mQrBubble;
     private @Nullable BoneMenu mContextMenu;
     private boolean mQrArmed;
     private boolean mClosedDirty = true;
@@ -249,7 +255,7 @@ public class BoneSwitcherLayout extends Layout {
             title = new TextView(context);
             title.setTextColor(0xFFF5F5F8);
             title.setTextSize(TypedValue.COMPLEX_UNIT_PX, 14.5f * u);
-            title.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+            title.setTypeface(BoneTheme.TYPE_MEDIUM_BOLD);
             title.setSingleLine(true);
             title.setEllipsize(TextUtils.TruncateAt.END);
             title.setGravity(Gravity.CENTER_HORIZONTAL);
@@ -267,48 +273,14 @@ public class BoneSwitcherLayout extends Layout {
     private static final class Card {
         final int tabId;
         final boolean incognito;
-        final BoneSpring lift = new BoneSpring(0, 0.3f);
-        final BoneSpring shift = new BoneSpring(0, 0.3f);
+        final Spring1D lift = new Spring1D(0f, 0.3f);
+        final Spring1D shift = new Spring1D(0f, 0.3f);
         boolean closing;
         @Nullable LayoutTab layoutTab;
 
         Card(int tabId, boolean incognito) {
             this.tabId = tabId;
             this.incognito = incognito;
-        }
-    }
-
-    /** Pose for a single card in px for the current frame. */
-    private static final class CardPose {
-        final int index;
-        final float d;
-        final float ad;
-        final float x;
-        final float y;
-        final float scaleX;
-        final float scaleY;
-        final float alpha;
-        final float dimAlpha;
-
-        CardPose(
-                int index,
-                float d,
-                float ad,
-                float x,
-                float y,
-                float scaleX,
-                float scaleY,
-                float alpha,
-                float dimAlpha) {
-            this.index = index;
-            this.d = d;
-            this.ad = ad;
-            this.x = x;
-            this.y = y;
-            this.scaleX = scaleX;
-            this.scaleY = scaleY;
-            this.alpha = alpha;
-            this.dimAlpha = dimAlpha;
         }
     }
 
@@ -347,40 +319,19 @@ public class BoneSwitcherLayout extends Layout {
                 || layout.mCards.isEmpty()) {
             return null;
         }
-        int n = layout.mCards.size();
-        float pos = layout.mPos.x;
-        if (layout.mOpenTabId != Tab.INVALID_TAB_ID && layout.mBarMode == MODE_NONE) {
-            int openIdx = layout.indexOfTab(layout.mOpenTabId);
-            if (openIdx < 0
-                    || Math.abs(pos - openIdx) < 0.015f
-                    || (openIdx == 0 && pos <= 0f)
-                    || (openIdx == n - 1 && pos >= n - 1)) {
-                return new DomainSlide(layout.mOpenTabId, Tab.INVALID_TAB_ID, 0f);
-            }
-        }
-        if (pos < 0f) {
-            return new DomainSlide(
-                    layout.mCards.get(0).tabId,
-                    Tab.INVALID_TAB_ID,
-                    clamp(-pos, 0f, 1f));
-        }
-        if (pos > n - 1) {
-            return new DomainSlide(
-                    layout.mCards.get(n - 1).tabId,
-                    Tab.INVALID_TAB_ID,
-                    -clamp(pos - (n - 1), 0f, 1f));
-        }
-        int anchor = Math.max(0, Math.min(n - 1, Math.round(pos)));
-        float diff = pos - anchor;
-        if (Math.abs(diff) < 0.002f) {
-            return new DomainSlide(layout.mCards.get(anchor).tabId, Tab.INVALID_TAB_ID, 0f);
-        }
-        int neighbor = diff > 0f ? anchor + 1 : anchor - 1;
-        int incomingId =
-                (neighbor >= 0 && neighbor < n)
-                        ? layout.mCards.get(neighbor).tabId
-                        : Tab.INVALID_TAB_ID;
-        return new DomainSlide(layout.mCards.get(anchor).tabId, incomingId, -diff);
+        DeckGeometry.DomainSlideResult res =
+                DeckGeometry.computeDomainSlide(
+                        tabIdsOf(layout.mCards),
+                        layout.mPos.position(),
+                        layout.mOpenTabId,
+                        layout.mBarMode == MODE_NONE);
+        return res == null ? null : new DomainSlide(res.baseTabId, res.incomingTabId, res.progress);
+    }
+
+    private static int[] tabIdsOf(List<Card> deck) {
+        int[] ids = new int[deck.size()];
+        for (int i = 0; i < ids.length; i++) ids[i] = deck.get(i).tabId;
+        return ids;
     }
 
     /**
@@ -405,26 +356,21 @@ public class BoneSwitcherLayout extends Layout {
         WeakReference<BoneSwitcherLayout> ref = sByManager.get(manager);
         BoneSwitcherLayout layout = ref != null ? ref.get() : null;
         if (layout == null || !layout.isActive()) return null;
-        Frame f = layout.frame();
-        float s1 = clamp(f.s, 0f, 1f);
-        float cardScale = 1f - (1f - f.targetScale) * s1;
-        float cardH = f.pageHeight * cardScale;
-        float cardTop = lerp(f.pageTop, f.bandCenterY - 0.5f * cardH, s1);
-        float cardBottom = cardTop + cardH;
-        float restBottom = f.pageTop + f.pageHeight;
-        float liftPx = 0f;
+        FrameMetrics f = layout.frame();
+        float frontLift = 0f;
+        boolean frontClosing = false;
         if (!layout.mCards.isEmpty() && layout.mBucket != BUCKET_CLOSED) {
             int idx =
                     Math.max(
-                            0,
-                            Math.min(layout.mCards.size() - 1, Math.round(layout.mPos.x)));
+                            0, Math.min(layout.mCards.size() - 1, Math.round(layout.mPos.position())));
             Card front = layout.mCards.get(idx);
-            if (!front.closing) {
-                liftPx = front.lift.x * f.unit;
-            }
+            frontLift = front.lift.position();
+            frontClosing = front.closing;
         }
-        float deltaY = (cardBottom - restBottom) + liftPx;
-        return new DockMotion(s1, deltaY, cardScale, layout.mBarFollowX.x);
+        DeckGeometry.DockMotionResult m =
+                DeckGeometry.computeDockMotion(
+                        f, frontLift, frontClosing, layout.mBarFollowX.position());
+        return new DockMotion(m.sw, m.cardBottomDeltaY, m.cardScale, m.followX);
     }
 
     /**
@@ -702,7 +648,7 @@ public class BoneSwitcherLayout extends Layout {
         int current = indexOfTab(mLiveTabId);
         mPos.set(current >= 0 ? current : Math.max(0, mCards.size() - 1));
         if (entry) {
-            mBarP0 = mPos.x;
+            mBarP0 = mPos.position();
         }
         for (Card card : mCards) {
             card.lift.set(0);
@@ -824,7 +770,10 @@ public class BoneSwitcherLayout extends Layout {
         mBucketScrubbing = false;
         if (mCards.isEmpty()
                 || mBucket == BUCKET_CLOSED
-                || (mSw.atRest() && mSw.x <= 0.005f && mPos.atRest() && mBarFollowX.atRest())) {
+                || (mSw.atRest()
+                        && mSw.position() <= 0.005f
+                        && mPos.atRest()
+                        && mBarFollowX.atRest())) {
             mSw.set(0);
             notifyProgress(0f);
             doneHiding();
@@ -980,7 +929,12 @@ public class BoneSwitcherLayout extends Layout {
 
     @Override
     public boolean isRunningAnimations() {
-        if (mBarMode != MODE_NONE || mFilter.mMode != MODE_NONE || mBucketScrubbing) return true;
+        if (mBarMode != MODE_NONE
+                || mPillDragging
+                || mFilter.mMode != MODE_NONE
+                || mBucketScrubbing) {
+            return true;
+        }
         if (!mSw.atRest()
                 || !mPos.atRest()
                 || !mBucketPos.atRest()
@@ -1042,9 +996,9 @@ public class BoneSwitcherLayout extends Layout {
         closeFlyingCards();
         mDirectCloseReturnToPage = false;
         if (mCardBucket == BUCKET_NORMAL) {
-            mSavedNormalPos = mPos.x;
+            mSavedNormalPos = mPos.position();
         } else if (mCardBucket == BUCKET_PRIVATE) {
-            mSavedPrivatePos = mPos.x;
+            mSavedPrivatePos = mPos.position();
         }
         mBucket = bucket;
         mOpenTabId = Tab.INVALID_TAB_ID;
@@ -1055,7 +1009,7 @@ public class BoneSwitcherLayout extends Layout {
                 mPeerCards.clear();
                 mPeerCards.addAll(mCards);
                 mPeerBucket = mCardBucket;
-                mPeerPos = mPos.x;
+                mPeerPos = mPos.position();
                 mCardBucket = bucket;
                 syncCards();
                 if (!mCards.isEmpty()) {
@@ -1115,7 +1069,7 @@ public class BoneSwitcherLayout extends Layout {
     private void syncCards() {
         TabModelSelector selector = mTabModelSelector;
         if (selector == null) return;
-        int anchorIndex = Math.round(mPos.x);
+        int anchorIndex = Math.round(mPos.position());
         int anchorId =
                 anchorIndex >= 0 && anchorIndex < mCards.size()
                         ? mCards.get(anchorIndex).tabId
@@ -1124,23 +1078,16 @@ public class BoneSwitcherLayout extends Layout {
         for (Card card : mCards) old.put(card.tabId, card);
         mCards.clear();
 
-        if (mCardBucket == BUCKET_NORMAL) {
-            TabModel regular = selector.getModel(/* incognito= */ false);
-            for (int i = 0; i < regular.getCount(); i++) {
-                Tab tab = regular.getTabAt(i);
+        if (mCardBucket == BUCKET_NORMAL || mCardBucket == BUCKET_PRIVATE) {
+            boolean incognito = mCardBucket == BUCKET_PRIVATE;
+            TabModel model = selector.getModel(incognito);
+            for (int i = 0; i < model.getCount(); i++) {
+                Tab tab = model.getTabAt(i);
                 if (tab == null || tab.isClosing() || BoneBrowser.isEmptyState(tab)) continue;
-                // Keep all open regular tabs (including live pinned tabs) in the deck so swiping
-                // up from any tab preserves 1:1 spatial continuity into the front card.
+                // Keep all open tabs (including live pinned tabs) in the deck so swiping up from
+                // any tab preserves 1:1 spatial continuity into the front card.
                 Card card = old.get(tab.getId());
-                mCards.add(card != null ? card : new Card(tab.getId(), false));
-            }
-        } else if (mCardBucket == BUCKET_PRIVATE) {
-            TabModel incog = selector.getModel(/* incognito= */ true);
-            for (int i = 0; i < incog.getCount(); i++) {
-                Tab tab = incog.getTabAt(i);
-                if (tab == null || tab.isClosing() || BoneBrowser.isEmptyState(tab)) continue;
-                Card card = old.get(tab.getId());
-                mCards.add(card != null ? card : new Card(tab.getId(), true));
+                mCards.add(card != null ? card : new Card(tab.getId(), incognito));
             }
         }
 
@@ -1156,50 +1103,34 @@ public class BoneSwitcherLayout extends Layout {
 
         int newAnchor = indexOfTab(anchorId);
         if (newAnchor >= 0 && newAnchor != anchorIndex) {
-            float delta = newAnchor - anchorIndex;
-            mPos.x += delta;
-            mPos.t += delta;
+            mPos.shift(newAnchor - anchorIndex);
         }
         if (!mCards.isEmpty()) {
             float hi = mCards.size() - 1;
             int open = indexOfTab(mOpenTabId);
             if (open >= 0) {
-                if (mPos.t != open) mPos.to(open);
-            } else if (mPos.t > hi || mPos.t < 0) {
-                mPos.to(Math.max(0, Math.min(hi, Math.round(mPos.t))));
+                if (mPos.target() != open) mPos.to(open);
+            } else if (mPos.target() > hi || mPos.target() < 0) {
+                mPos.to(Math.max(0, Math.min(hi, Math.round(mPos.target()))));
             }
         }
     }
 
-    private int countRegularTabs() {
+    private int countBucketTabs(boolean incognito) {
         TabModelSelector selector = mTabModelSelector;
         if (selector == null) return 0;
-        TabModel regular = selector.getModel(/* incognito= */ false);
+        TabModel model = selector.getModel(incognito);
         int c = 0;
-        for (int i = 0; i < regular.getCount(); i++) {
-            Tab tab = regular.getTabAt(i);
-            if (tab != null && !tab.isClosing() && !BoneBrowser.isEmptyState(tab)) {
-                c++;
-            }
+        for (int i = 0; i < model.getCount(); i++) {
+            Tab tab = model.getTabAt(i);
+            if (tab != null && !tab.isClosing() && !BoneBrowser.isEmptyState(tab)) c++;
         }
         return c;
     }
 
     private int frontIndex() {
         if (mCards.isEmpty()) return -1;
-        return Math.max(0, Math.min(mCards.size() - 1, Math.round(mPos.x)));
-    }
-
-    private int countPrivateTabs() {
-        TabModelSelector selector = mTabModelSelector;
-        if (selector == null) return 0;
-        TabModel incog = selector.getModel(/* incognito= */ true);
-        int c = 0;
-        for (int i = 0; i < incog.getCount(); i++) {
-            Tab tab = incog.getTabAt(i);
-            if (tab != null && !tab.isClosing() && !BoneBrowser.isEmptyState(tab)) c++;
-        }
-        return c;
+        return Math.max(0, Math.min(mCards.size() - 1, Math.round(mPos.position())));
     }
 
     private int indexOfTab(int tabId) {
@@ -1223,12 +1154,13 @@ public class BoneSwitcherLayout extends Layout {
             return;
         }
         index = openableNear(Math.max(0, Math.min(mCards.size() - 1, index)));
-        if ((index == 0 && mPos.v < 0f) || (index == mCards.size() - 1 && mPos.v > 0f)) {
+        if ((index == 0 && mPos.velocity() < 0f)
+                || (index == mCards.size() - 1 && mPos.velocity() > 0f)) {
             mPos.to(index, 0f);
         } else {
             mPos.to(index);
         }
-        if (mSw.x <= 0.005f && sv <= 0f) {
+        if (mSw.position() <= 0.005f && sv <= 0f) {
             mSw.set(0f);
         } else {
             mSw.to(0, sv);
@@ -1263,7 +1195,7 @@ public class BoneSwitcherLayout extends Layout {
             }
         }
         if (!mCards.isEmpty() && mBucket != BUCKET_CLOSED) {
-            openCard(Math.round(mPos.t), 0);
+            openCard(Math.round(mPos.target()), 0);
         } else {
             openEmptyStateOnce();
         }
@@ -1284,7 +1216,7 @@ public class BoneSwitcherLayout extends Layout {
             return;
         }
         int open = indexOfTab(mOpenTabId);
-        Tab tab = tabAt(open >= 0 ? open : Math.round(mPos.x));
+        Tab tab = tabAt(open >= 0 ? open : Math.round(mPos.position()));
         if (tab != null
                 && mTabModelSelector != null
                 && tab.getId() != mTabModelSelector.getCurrentTabId()) {
@@ -1296,7 +1228,7 @@ public class BoneSwitcherLayout extends Layout {
     private void removeCard(Card card) {
         int i = mCards.indexOf(card);
         if (i < 0) return;
-        int c = Math.round(mPos.x);
+        int c = Math.round(mPos.position());
         mCards.remove(i);
         boolean keepSwitcherOpen =
                 mBucket != BUCKET_NORMAL || !isOnlyOpenTab(card.tabId);
@@ -1306,7 +1238,7 @@ public class BoneSwitcherLayout extends Layout {
         }
         if (!mCards.isEmpty()) {
             if (i < c) {
-                mPos.set(mPos.x - 1);
+                mPos.set(mPos.position() - 1);
                 for (int j = 0; j < i; j++) {
                     mCards.get(j).shift.set(-1);
                     mCards.get(j).shift.to(0);
@@ -1319,7 +1251,9 @@ public class BoneSwitcherLayout extends Layout {
             }
             int open = indexOfTab(mOpenTabId);
             int target =
-                    open >= 0 ? open : Math.max(0, Math.min(mCards.size() - 1, Math.round(mPos.x)));
+                    open >= 0
+                            ? open
+                            : Math.max(0, Math.min(mCards.size() - 1, Math.round(mPos.position())));
             mPos.to(target);
         } else {
             mPos.set(0);
@@ -1329,7 +1263,7 @@ public class BoneSwitcherLayout extends Layout {
         closeTab(card, /* emptyState= */ isOnlyOpenTab(card.tabId) && !keepSwitcherOpen);
         mClosedDirty = true;
         if (returnToPage && isActive() && !isStartingToHide() && !mCards.isEmpty()) {
-            openCard(Math.round(mPos.t), 0);
+            openCard(Math.round(mPos.target()), 0);
         }
     }
 
@@ -1381,16 +1315,12 @@ public class BoneSwitcherLayout extends Layout {
         return DECK_DRAG_PITCH * unit();
     }
 
-    private float clampedSw() {
-        return Math.max(-0.06f, Math.min(1.1f, mSw.x));
-    }
-
     private static float lerp(float a, float b, float t) {
-        return a + (b - a) * t;
+        return MathCurves.lerp(a, b, t);
     }
 
     private static float clamp(float v, float lo, float hi) {
-        return Math.max(lo, Math.min(hi, v));
+        return MathCurves.clamp(v, lo, hi);
     }
 
     private int navBarOverlapPx(View view) {
@@ -1407,134 +1337,61 @@ public class BoneSwitcherLayout extends Layout {
         float dp = mDpToPx;
         int lift = mOverlay != null ? BoneBar.gestureLiftFor(mOverlay) : Math.round(16 * dp);
         int nav = mOverlay != null ? navBarOverlapPx(mOverlay) : 0;
-        float barH = BoneBar.PILL_DP * dp + nav + lift;
-        return barH + 14f * dp;
+        return BoneBar.PILL_DP * dp + nav + lift + 14f * dp;
     }
 
-    private static final class Frame {
-        float width;
-        float height;
-        float pageTop;
-        float pageHeight;
-        float s;
-        float s1;
-        float targetScale;
-        float baseScale;
-        float radius;
-        float originX;
-        float bandCenterY;
-        float anchorX;
-        float unit;
-    }
-
-    private Frame frame() {
-        Frame f = new Frame();
+    private FrameMetrics frame() {
         BrowserControlsStateProvider controls = mHost.getBrowserControlsManager();
-        f.height = getHeight() * mDpToPx;
-        f.width = widthPx();
-        f.unit = unit();
-        f.pageTop = Math.max(0, controls.getContentOffset());
         float bar =
                 controls.getControlsPosition() == ControlsPosition.BOTTOM
                         ? controls.getBottomControlsHeight()
-                        : 0;
-        f.pageHeight = Math.max(1, f.height - f.pageTop - bar);
-        f.s = clampedSw();
-        f.s1 = clamp(f.s, 0f, 1f);
-
-        float bottomChrome = bottomChromeHeightPx();
-        float topChrome = f.pageTop + 52f * f.unit;
-        float availH = Math.max(96f * f.unit, f.height - topChrome - bottomChrome - 44f * f.unit);
-        float minScale = f.width > f.height ? 0.30f : 0.48f;
-        f.targetScale = clamp(availH / Math.max(1f, f.pageHeight), minScale, 0.72f);
-        f.baseScale = 1f - (1f - f.targetScale) * f.s;
-        f.radius = 28f * f.s1 * f.unit;
-        f.originX = f.width * 0.5f;
-        f.bandCenterY = topChrome + availH * 0.5f;
-        f.anchorX = 0f;
-        return f;
+                        : 0f;
+        return DeckGeometry.computeFrame(
+                widthPx(),
+                getHeight() * mDpToPx,
+                controls.getContentOffset(),
+                bar,
+                bottomChromeHeightPx(),
+                mSw.position());
     }
 
-    private @Nullable CardPose cardPose(Frame f, int i, Card card) {
-        return cardPose(
-                f,
-                i,
-                card,
-                mPos.x,
-                mCards.size(),
-                (mCardBucket - mBucketPos.x) * f.width + mBarFollowX.x);
-    }
-
-    /**
-     * iOS Recent Apps horizontal overlapping stack: monotonic z-order (0 back -> N-1 front),
-     * flat crisp rounded cards, older cards shingled cleanly to the left behind the focused card,
-     * newer cards spaced cleanly to the right. Cards never pop from behind to the front or swap
-     * z-order mid-scroll.
-     */
     private @Nullable CardPose cardPose(
-            Frame f, int i, Card card, float deckPos, int deckSize, float bucketOffsetX) {
-        float d = (i + card.shift.x) - deckPos;
-        float ad = Math.abs(d);
-        if (d < -5.2f || d > 2.6f) return null;
-
-        float stackX;
-        float depthScale;
-        float dimAlpha;
-        if (d >= 0f) {
-            // Newer cards to the right: clean side-by-side separation sliding in from right edge.
-            float rightPitch = f.width * f.targetScale * 0.88f + 16f * f.unit;
-            stackX = d * rightPitch;
-            depthScale = 1f;
-            dimAlpha = 0f;
-        } else {
-            // Older cards to the left: shingled iOS Recent Apps stack behind the focused card.
-            float leftD = -d;
-            stackX = -(float) (154f * (1.0 - Math.exp(-leftD * 0.76)) + 15f * leftD) * f.unit;
-            depthScale = (float) Math.pow(0.945, leftD);
-            dimAlpha = clamp(leftD * 0.14f, 0f, 0.48f) * f.s1;
-        }
-
-        float flatX = d * (f.width + 14f * f.unit);
-        float cx = lerp(flatX, stackX, f.s1);
-
-        float scale = lerp(1f, depthScale, f.s1) * f.baseScale;
-        float cardW = f.width * scale;
-        float cardH = f.pageHeight * scale;
-        float x = f.originX + cx - cardW * 0.5f + bucketOffsetX;
-
-        float y0 = f.pageTop;
-        float y1 = f.bandCenterY - cardH * 0.5f;
-        float y = lerp(y0, y1, f.s1) + card.lift.x * f.unit;
-
-        float liftAlpha = card.lift.x < 0 ? Math.max(0f, 1f + card.lift.x / 520f) : 1f;
-        float depthAlpha = d < -3.4f ? Math.max(0f, 1f - (-d - 3.4f) / 1.8f) : 1f;
-        float alpha = liftAlpha * depthAlpha;
-        if (alpha <= 0.01f) return null;
-
-        return new CardPose(i, d, ad, x, y, scale, scale, alpha, dimAlpha);
+            FrameMetrics f, int i, Card card, float deckPos, float bucketOffsetX) {
+        return DeckGeometry.computeCardPose(
+                f, i, card.shift.position(), card.lift.position(), deckPos, bucketOffsetX);
     }
 
     /** Front-to-back hit-testing matching monotonic stack z-order (newest/rightmost on top). */
     private int cardAt(float x, float y) {
-        if (mCards.isEmpty()) return -1;
-        Frame f = frame();
-        for (int i = mCards.size() - 1; i >= 0; i--) {
-            CardPose p = cardPose(f, i, mCards.get(i));
-            if (p == null) continue;
-            float w = f.width * p.scaleX;
-            float h = f.pageHeight * p.scaleY;
-            if (x >= p.x && x <= p.x + w && y >= p.y && y <= p.y + h) {
-                return p.index;
-            }
+        int n = mCards.size();
+        if (n == 0) return -1;
+        FrameMetrics f = frame();
+        float[] shifts = new float[n];
+        float[] lifts = new float[n];
+        for (int i = 0; i < n; i++) {
+            Card c = mCards.get(i);
+            shifts[i] = c.shift.position();
+            lifts[i] = c.lift.position();
         }
-        return frontIndex();
+        return DeckGeometry.hitTestCard(
+                f,
+                n,
+                shifts,
+                lifts,
+                mPos.position(),
+                (mCardBucket - mBucketPos.position()) * f.width + mBarFollowX.position(),
+                x,
+                y,
+                frontIndex());
     }
 
     // ---------------------------------------------------------------------------------------
     // Bar input (through wrapped swipe handler).
 
     private void barStart(@ScrollDirection int direction, MotionEvent e) {
-        mBarSampleCount = 0;
+        mBarVelX.reset();
+        mBarVelY.reset();
+        mBarLastSampleMs = 0L;
         mBarFlingVx = Float.NaN;
         mBarFlingVy = Float.NaN;
         addBarSample(e);
@@ -1554,7 +1411,7 @@ public class BoneSwitcherLayout extends Layout {
             mBarLastTx = 0f;
             mBarFollowX.set(0f);
             mManager.showLayout(LayoutType.BONE_SWITCHER, false);
-            mBarP0 = mPos.x;
+            mBarP0 = mPos.position();
             return;
         }
         mBarFromPage = false;
@@ -1564,13 +1421,13 @@ public class BoneSwitcherLayout extends Layout {
         if (horizontal && mBucket != BUCKET_CLOSED) {
             mBarMode = MODE_TABS;
             mOpenTabId = Tab.INVALID_TAB_ID;
-            mBarP0 = mPos.x;
-            mPos.set(mPos.x);
+            mBarP0 = mPos.position();
+            mPos.set(mPos.position());
         } else {
-            if (!mPos.atRest()) mPos.to(Math.round(mPos.x));
+            if (!mPos.atRest()) mPos.to(Math.round(mPos.position()));
             mBarMode = MODE_SW;
-            mBarS0 = mSw.x;
-            mSw.set(mSw.x);
+            mBarS0 = mSw.position();
+            mSw.set(mSw.position());
         }
         requestUpdate();
     }
@@ -1607,12 +1464,13 @@ public class BoneSwitcherLayout extends Layout {
                         && canCloseLive
                         && excess > 0f
                         && Math.abs(tx) < 56f * mDpToPx
-                        && Math.abs(mPos.x - mBarP0) < 0.35f) {
+                        && Math.abs(mPos.position() - mBarP0) < 0.35f) {
                     mBarCloseLocked = true;
                     mPos.to(Math.round(mBarP0));
                 } else if (mBarCloseLocked && excess <= -0.10f) {
                     mBarCloseLocked = false;
-                    if (liveCard != null && (liveCard.lift.x != 0f || liveCard.lift.t != 0f)) {
+                    if (liveCard != null
+                            && (liveCard.lift.position() != 0f || liveCard.lift.target() != 0f)) {
                         liveCard.lift.to(0f);
                     }
                     if (mBarLongCloseArmed) {
@@ -1642,7 +1500,7 @@ public class BoneSwitcherLayout extends Layout {
                     // horizontal deadzone while near the bottom bar so slight-up + sideways tab
                     // switching tracks the finger immediately, widening to 16dp higher up so
                     // straight-up close lifts never wobble sideways.
-                    float deadzone = (mSw.x < 0.35f ? 6f : 16f) * mDpToPx;
+                    float deadzone = (mSw.position() < 0.35f ? 6f : 16f) * mDpToPx;
                     float effTx =
                             Math.abs(tx) <= deadzone
                                     ? 0f
@@ -1650,9 +1508,10 @@ public class BoneSwitcherLayout extends Layout {
                     if (!mCards.isEmpty()) {
                         dragTabs(mBarP0, effTx);
                     }
-                    float followScale = 0.18f * (1f - 0.55f * clamp(mSw.x, 0f, 1f));
+                    float followScale = 0.18f * (1f - 0.55f * clamp(mSw.position(), 0f, 1f));
                     mBarFollowX.set(clamp(effTx * followScale, -84f * mDpToPx, 84f * mDpToPx));
-                    if (liveCard != null && (liveCard.lift.x != 0f || liveCard.lift.t != 0f)) {
+                    if (liveCard != null
+                            && (liveCard.lift.position() != 0f || liveCard.lift.target() != 0f)) {
                         liveCard.lift.to(0f);
                     }
                     if (mBarLongCloseArmed) {
@@ -1715,12 +1574,13 @@ public class BoneSwitcherLayout extends Layout {
                     int n = mCards.size();
                     int startIdx = Math.max(0, Math.min(n - 1, Math.round(mBarP0)));
                     float pv = clamp(-vx / dragPitch(), -8f, 8f);
-                    int targetIdx = Math.max(0, Math.min(n - 1, Math.round(mPos.x + pv * 0.22f)));
+                    int targetIdx =
+                            Math.max(0, Math.min(n - 1, Math.round(mPos.position() + pv * 0.22f)));
                     boolean switchedSideways =
                             targetIdx != startIdx
                                     && (Math.abs(lastTx) > 48f * mDpToPx
                                             || Math.abs(vx) > 380f * mDpToPx);
-                    if (switchedSideways && mSw.x < 0.88f && vy > -780f * mDpToPx) {
+                    if (switchedSideways && mSw.position() < 0.88f && vy > -780f * mDpToPx) {
                         // Fluid iOS up-then-sideways arc: commit straight into adjacent tab!
                         BoneHaptics.tick(hapticView());
                         float sv = clamp(-vy / unit() / SWITCH_TRAVEL, -8f, 8f);
@@ -1737,34 +1597,17 @@ public class BoneSwitcherLayout extends Layout {
     }
 
     private void addBarSample(MotionEvent e) {
-        if (mBarSampleCount == 16) {
-            System.arraycopy(mBarSamples, 3, mBarSamples, 0, 3 * 15);
-            mBarSampleCount = 15;
-        }
-        int k = 3 * mBarSampleCount++;
-        mBarSamples[k] = e.getEventTime();
-        mBarSamples[k + 1] = e.getRawX();
-        mBarSamples[k + 2] = e.getRawY();
+        long t = e.getEventTime();
+        mBarLastSampleMs = t;
+        mBarVelX.addSample(e.getRawX(), t);
+        mBarVelY.addSample(e.getRawY(), t);
     }
 
     private float[] barVelocity() {
-        if (mBarSampleCount < 2) return new float[] {0, 0};
-        int last = 3 * (mBarSampleCount - 1);
-        float tb = mBarSamples[last];
-        if (SystemClock.uptimeMillis() - tb > 80) return new float[] {0, 0};
-        int first = 0;
-        for (int i = 0; i < mBarSampleCount; i++) {
-            if (tb - mBarSamples[3 * i] <= 90) {
-                first = 3 * i;
-                break;
-            }
+        if (mBarLastSampleMs == 0L || SystemClock.uptimeMillis() - mBarLastSampleMs > 80L) {
+            return new float[] {0f, 0f};
         }
-        float dt = (tb - mBarSamples[first]) / 1000f;
-        if (dt < 0.008f) return new float[] {0, 0};
-        return new float[] {
-            (mBarSamples[last + 1] - mBarSamples[first + 1]) / dt,
-            (mBarSamples[last + 2] - mBarSamples[first + 2]) / dt
-        };
+        return new float[] {mBarVelX.velocity(), mBarVelY.velocity()};
     }
 
     // ---------------------------------------------------------------------------------------
@@ -1786,9 +1629,35 @@ public class BoneSwitcherLayout extends Layout {
         int n = mCards.size();
         if (n == 0) return;
         float pv = clamp(-vxPx / dragPitch(), -8f, 8f);
-        int target = Math.max(0, Math.min(n - 1, Math.round(mPos.x + pv * 0.22f)));
+        int target = Math.max(0, Math.min(n - 1, Math.round(mPos.position() + pv * 0.22f)));
         mPos.to(target, pv);
         if (target != Math.round(from)) BoneHaptics.tick(hapticView());
+    }
+
+    private void scrubBucket(float raw) {
+        if (raw < 0f) raw *= 0.25f;
+        else if (raw > 2f) raw = 2f + (raw - 2f) * 0.25f;
+        mBucketPos.set(raw);
+        int nearest = Math.max(BUCKET_NORMAL, Math.min(BUCKET_CLOSED, Math.round(raw)));
+        if (nearest != mBucket) switchBucketLive(nearest);
+        else updateSegmentLabelsAndThumb();
+    }
+
+    private void releaseBucket(float vBuckets, float leadSec, boolean cancelled) {
+        mBucketScrubbing = false;
+        int target =
+                cancelled
+                        ? mBucket
+                        : Math.max(
+                                BUCKET_NORMAL,
+                                Math.min(
+                                        BUCKET_CLOSED,
+                                        Math.round(
+                                                mBucketPos.position()
+                                                        + clamp(vBuckets * leadSec, -1.1f, 1.1f))));
+        switchBucketLive(target);
+        mBucketPos.to(target, cancelled ? 0f : vBuckets);
+        updateSegmentLabelsAndThumb();
     }
 
     private @Nullable View hapticView() {
@@ -1797,12 +1666,12 @@ public class BoneSwitcherLayout extends Layout {
 
     private void releaseSw(float vyPx) {
         float sv = clamp(-vyPx / unit() / SWITCH_TRAVEL, -8f, 8f);
-        boolean open = mSw.x + sv * 0.18f > 0.5f;
+        boolean open = mSw.position() + sv * 0.18f > 0.5f;
         if (open) {
             mOpenTabId = Tab.INVALID_TAB_ID;
             mSw.to(1, sv);
         } else if (!mCards.isEmpty() && mBucket != BUCKET_CLOSED) {
-            int target = Math.max(0, Math.min(mCards.size() - 1, Math.round(mPos.t)));
+            int target = Math.max(0, Math.min(mCards.size() - 1, Math.round(mPos.target())));
             openCard(target, sv);
         } else {
             backToCurrentTab();
@@ -1822,17 +1691,17 @@ public class BoneSwitcherLayout extends Layout {
         long now = System.nanoTime();
         float step = mLastUpdateNs == 0 ? 1f / 60 : (now - mLastUpdateNs) / 1e9f;
         mLastUpdateNs = now;
-        step = clamp(step, 0, 0.034f);
-        for (int i = 0; i < 3; i++) {
-            float h = step / 3;
-            mSw.step(h);
-            mPos.step(h);
-            mBucketPos.step(h);
-            mBarFollowX.step(h);
-            mQrPop.step(h);
+        step = Spring1D.clampDt(step);
+        for (int i = 0; i < Spring1D.DEFAULT_SUBSTEPS; i++) {
+            float h = step / Spring1D.DEFAULT_SUBSTEPS;
+            mSw.stepRaw(h);
+            mPos.stepRaw(h);
+            mBucketPos.stepRaw(h);
+            mBarFollowX.stepRaw(h);
+            mQrPop.stepRaw(h);
             for (Card card : mCards) {
-                card.lift.step(h);
-                card.shift.step(h);
+                card.lift.stepRaw(h);
+                card.shift.stepRaw(h);
             }
         }
         if (mBucketPos.atRest() && !mBucketScrubbing && !mPeerCards.isEmpty()) {
@@ -1842,31 +1711,34 @@ public class BoneSwitcherLayout extends Layout {
 
         float viewUnits = (getHeight() * mDpToPx) / unit();
         for (Card card : new ArrayList<>(mCards)) {
-            if (card.closing && card.lift.x < -viewUnits * 0.72f) removeCard(card);
+            if (card.closing && card.lift.position() < -viewUnits * 0.72f) removeCard(card);
         }
         if (!isActive()) return;
 
-        boolean fingerDown = mBarMode != MODE_NONE || mFilter.mMode != MODE_NONE;
-        boolean swSettled = mSw.atRest() || (mSw.x <= 0.005f && mSw.v <= 0f);
+        boolean fingerDown = mBarMode != MODE_NONE || mPillDragging || mFilter.mMode != MODE_NONE;
+        boolean swSettled = mSw.atRest() || (mSw.position() <= 0.005f && mSw.velocity() <= 0f);
         boolean posSettled =
                 mPos.atRest()
-                        || (Math.abs(mPos.x - mPos.t) <= 0.008f && Math.abs(mPos.v) <= 0.15f);
+                        || (Math.abs(mPos.position() - mPos.target()) <= 0.008f
+                                && Math.abs(mPos.velocity()) <= 0.15f);
         boolean followSettled =
                 mBarFollowX.atRest()
-                        || (Math.abs(mBarFollowX.x) <= 1.5f && Math.abs(mBarFollowX.v) <= 20f);
-        if (!fingerDown && mSw.t <= 0 && swSettled) {
+                        || (Math.abs(mBarFollowX.position()) <= 1.5f
+                                && Math.abs(mBarFollowX.velocity()) <= 20f);
+        if (!fingerDown && mSw.target() <= 0 && swSettled) {
             mSw.set(0f);
             if (posSettled && followSettled) {
-                mPos.set(mPos.t);
+                mPos.set(mPos.target());
                 mBarFollowX.set(0f);
                 mQrPop.set(0f);
                 if (!isStartingToHide()) {
                     finishToPage();
+                    if (!isActive()) return;
                 }
             }
         }
         updateViews();
-        notifyProgress(mSw.x);
+        notifyProgress(mSw.position());
         if (isRunningAnimations() || isStartingToHide()) requestUpdate();
     }
 
@@ -1885,8 +1757,8 @@ public class BoneSwitcherLayout extends Layout {
             requestUpdate();
         }
 
-        Frame f = frame();
-        float bp = mBucketPos.x;
+        FrameMetrics f = frame();
+        float bp = mBucketPos.position();
         boolean drawActive = !mCards.isEmpty() && Math.abs(mCardBucket - bp) < 1.08f;
         boolean drawPeer =
                 mPeerBucket >= 0
@@ -1903,10 +1775,9 @@ public class BoneSwitcherLayout extends Layout {
 
         List<CardPose> activePoses = new ArrayList<>();
         if (drawActive) {
-            float activeOffsetX = (mCardBucket - bp) * f.width + mBarFollowX.x;
-            // Monotonic z-order: index 0 (oldest/left) drawn first, index N-1 (newest/right) on top.
+            float activeOffsetX = (mCardBucket - bp) * f.width + mBarFollowX.position();
             for (int i = 0; i < mCards.size(); i++) {
-                CardPose p = cardPose(f, i, mCards.get(i), mPos.x, mCards.size(), activeOffsetX);
+                CardPose p = cardPose(f, i, mCards.get(i), mPos.position(), activeOffsetX);
                 if (p != null) activePoses.add(p);
             }
         }
@@ -1915,8 +1786,7 @@ public class BoneSwitcherLayout extends Layout {
         if (drawPeer) {
             float peerOffsetX = (mPeerBucket - bp) * f.width;
             for (int i = 0; i < mPeerCards.size(); i++) {
-                CardPose p =
-                        cardPose(f, i, mPeerCards.get(i), mPeerPos, mPeerCards.size(), peerOffsetX);
+                CardPose p = cardPose(f, i, mPeerCards.get(i), mPeerPos, peerOffsetX);
                 if (p != null) peerPoses.add(p);
             }
         }
@@ -1930,30 +1800,14 @@ public class BoneSwitcherLayout extends Layout {
             if (card.layoutTab == null) card.layoutTab = createLayoutTab(card.tabId);
         }
 
-        // Priority thumbnail cache ordering: closest to center in active deck first, then peer deck.
-        List<CardPose> byFocus = new ArrayList<>(activePoses);
-        byFocus.sort((a, b) -> Float.compare(a.ad, b.ad));
-        List<Integer> wanted = new ArrayList<>();
-        for (CardPose p : byFocus) wanted.add(mCards.get(p.index).tabId);
-        if (!peerPoses.isEmpty()) {
-            List<CardPose> peerFocus = new ArrayList<>(peerPoses);
-            peerFocus.sort((a, b) -> Float.compare(a.ad, b.ad));
-            for (CardPose p : peerFocus) {
-                int id = mPeerCards.get(p.index).tabId;
-                if (!wanted.contains(id)) wanted.add(id);
-            }
-        }
-        if (drawActive) {
-            int front = Math.max(0, Math.min(mCards.size() - 1, Math.round(mPos.x)));
-            for (int d = 1; d <= 2; d++) {
-                for (int j : new int[] {front - d, front + d}) {
-                    if (j >= 0 && j < mCards.size() && !wanted.contains(mCards.get(j).tabId)) {
-                        wanted.add(mCards.get(j).tabId);
-                    }
-                }
-            }
-        }
-        if (wanted.size() > mThumbnailSlots) wanted = wanted.subList(0, mThumbnailSlots);
+        List<Integer> wanted =
+                DeckGeometry.planThumbnails(
+                        drawActive ? tabIdsOf(mCards) : new int[0],
+                        activePoses,
+                        drawPeer ? tabIdsOf(mPeerCards) : new int[0],
+                        peerPoses,
+                        mPos.position(),
+                        mThumbnailSlots);
 
         int primary = Tab.INVALID_TAB_ID;
         for (Card card : mCards) {
@@ -1987,7 +1841,7 @@ public class BoneSwitcherLayout extends Layout {
 
     private void emitDeckCards(
             BoneSwitcherSceneLayer scene,
-            Frame f,
+            FrameMetrics f,
             List<Card> deck,
             List<CardPose> poses,
             List<Integer> wanted,
@@ -2046,7 +1900,7 @@ public class BoneSwitcherLayout extends Layout {
         TextView header = new TextView(context);
         header.setTextColor(0xDDF5F5F8);
         header.setTextSize(TypedValue.COMPLEX_UNIT_PX, 13.5f * u);
-        header.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        header.setTypeface(BoneTheme.TYPE_MEDIUM_BOLD);
         header.setGravity(Gravity.CENTER);
         header.setLetterSpacing(0.03f);
         FrameLayout.LayoutParams headerLp =
@@ -2129,19 +1983,14 @@ public class BoneSwitcherLayout extends Layout {
         int pad = Math.round(4 * dp);
         segPill.setPadding(pad, pad, pad, pad);
 
-        GradientDrawable segBase = new GradientDrawable();
-        segBase.setCornerRadius(pillRadius);
-        segBase.setColor(0xEE18181F);
-        segBase.setStroke(Math.max(1, Math.round(0.75f * dp)), 0x1EFFFFFF);
-        segPill.setBackground(segBase);
-        segPill.setElevation(8f * dp);
-        segPill.setOutlineProvider(
-                new ViewOutlineProvider() {
-                    @Override
-                    public void getOutline(View view, Outline outline) {
-                        outline.setRoundRect(0, 0, view.getWidth(), view.getHeight(), pillRadius);
-                    }
-                });
+        BoneSurfaces.applyRoundedCard(
+                segPill,
+                0xEE18181F,
+                0x1EFFFFFF,
+                Math.max(1, Math.round(0.75f * dp)),
+                pillRadius,
+                8f * dp);
+        segPill.setClipToOutline(false);
 
         mSegNormal =
                 makeSegmentTab(
@@ -2179,7 +2028,9 @@ public class BoneSwitcherLayout extends Layout {
         plusMask.setColor(Color.WHITE);
         plus.setBackground(
                 new RippleDrawable(ColorStateList.valueOf(0x38FFFFFF), plusBg, plusMask));
-        SwitcherPlusIcon plusIcon = new SwitcherPlusIcon(dp);
+        BoneIconDrawable plusIcon =
+                new BoneIconDrawable(dp, BoneIconDrawable.Glyph.PLUS, 22f, 2.3f)
+                        .setColor(Color.WHITE);
         plus.setImageDrawable(plusIcon);
         plus.setScaleType(ImageView.ScaleType.CENTER);
         plus.setElevation(8f * dp);
@@ -2209,41 +2060,13 @@ public class BoneSwitcherLayout extends Layout {
         mBottomStack = bottomStack;
 
         // Zero-delay Scan QR bubble above switcher "+".
-        LinearLayout qrBubble = new LinearLayout(context);
-        qrBubble.setOrientation(LinearLayout.HORIZONTAL);
-        qrBubble.setGravity(Gravity.CENTER_VERTICAL);
-        qrBubble.setPadding(
-                Math.round(15 * dp), Math.round(10 * dp), Math.round(16 * dp), Math.round(10 * dp));
-        GradientDrawable qrBg = new GradientDrawable();
-        qrBg.setCornerRadius(Math.round(23 * dp));
-        qrBg.setColor(0xF01C1C23);
-        qrBg.setStroke(Math.max(1, Math.round(0.85f * dp)), 0x2AFFFFFF);
-        qrBubble.setBackground(qrBg);
-        qrBubble.setElevation(14f * dp);
-        qrBubble.setOutlineProvider(
-                new ViewOutlineProvider() {
-                    @Override
-                    public void getOutline(View view, Outline outline) {
-                        outline.setRoundRect(
-                                0, 0, view.getWidth(), view.getHeight(), view.getHeight() * 0.5f);
-                    }
-                });
-        TextView qrTv = new TextView(context);
-        qrTv.setText("Scan QR");
-        qrTv.setTextColor(0xFFF5F5F8);
-        qrTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
-        qrTv.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
-        qrBubble.addView(qrTv);
-        qrBubble.setVisibility(View.INVISIBLE);
-        qrBubble.setAlpha(0f);
+        BoneUiKit.QrBubble qrBubble = new BoneUiKit.QrBubble(context, dp);
         FrameLayout.LayoutParams qrLp =
-                new FrameLayout.LayoutParams(-2, Math.round(44 * dp), Gravity.BOTTOM | Gravity.END);
+                new FrameLayout.LayoutParams(-2, Math.round(46 * dp), Gravity.BOTTOM | Gravity.END);
         qrLp.setMarginEnd(side);
         qrLp.bottomMargin = Math.round(86 * dp);
-        overlay.addView(qrBubble, qrLp);
+        overlay.addView(qrBubble.view, qrLp);
         mQrBubble = qrBubble;
-        mQrBubbleBg = qrBg;
-        mQrBubbleText = qrTv;
 
         mLastSegNormal = -1;
         mLastSegPrivate = -1;
@@ -2356,7 +2179,7 @@ public class BoneSwitcherLayout extends Layout {
         tv.setText(text);
         tv.setGravity(Gravity.CENTER);
         tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
-        tv.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        tv.setTypeface(BoneTheme.TYPE_MEDIUM_BOLD);
         tv.setSingleLine(true);
         tv.setClickable(true);
         tv.setOnClickListener(v -> onTap.run());
@@ -2370,8 +2193,8 @@ public class BoneSwitcherLayout extends Layout {
     }
 
     private void updateSegmentLabelsAndThumb() {
-        int normalCount = countRegularTabs();
-        int privateCount = countPrivateTabs();
+        int normalCount = countBucketTabs(false);
+        int privateCount = countBucketTabs(true);
         int closedCount = mClosedTabs.size();
         if (normalCount != mLastSegNormal) {
             mLastSegNormal = normalCount;
@@ -2392,7 +2215,7 @@ public class BoneSwitcherLayout extends Layout {
             }
         }
 
-        float bp = mBucketPos.x;
+        float bp = mBucketPos.position();
         if (!Float.isNaN(mLastPaintedBucketPos)
                 && Math.abs(bp - mLastPaintedBucketPos) < 0.0005f
                 && mBucketScrubbing == mLastPaintedScrubbing) {
@@ -2437,12 +2260,7 @@ public class BoneSwitcherLayout extends Layout {
     }
 
     private static int argbLerp(int a, int b, float t) {
-        float c = clamp(t, 0f, 1f);
-        int aa = Math.round(((a >>> 24) & 0xFF) + (((b >>> 24) & 0xFF) - ((a >>> 24) & 0xFF)) * c);
-        int ar = Math.round(((a >>> 16) & 0xFF) + (((b >>> 16) & 0xFF) - ((a >>> 16) & 0xFF)) * c);
-        int ag = Math.round(((a >>> 8) & 0xFF) + (((b >>> 8) & 0xFF) - ((a >>> 8) & 0xFF)) * c);
-        int ab = Math.round((a & 0xFF) + ((b & 0xFF) - (a & 0xFF)) * c);
-        return (aa << 24) | (ar << 16) | (ag << 8) | ab;
+        return MathCurves.argbLerp(a, b, t);
     }
 
     private void dismissContextMenu() {
@@ -2630,7 +2448,7 @@ public class BoneSwitcherLayout extends Layout {
                         BoneMenu.ICON_PRIVATE,
                         () -> BoneBrowser.openSearchFrom(selector, true));
             }
-            if (countPrivateTabs() > 0) {
+            if (countBucketTabs(true) > 0) {
                 menu.addDestructive(
                         "Close All Private",
                         BoneMenu.ICON_CLOSE,
@@ -2765,14 +2583,13 @@ public class BoneSwitcherLayout extends Layout {
         row.setPadding(
                 Math.round(14 * dp), Math.round(12 * dp), Math.round(14 * dp), Math.round(12 * dp));
 
-        GradientDrawable bg = new GradientDrawable();
-        bg.setCornerRadius(18f * dp);
-        bg.setColor(0x16FFFFFF);
-        bg.setStroke(Math.max(1, Math.round(0.75f * dp)), 0x1EFFFFFF);
-        GradientDrawable mask = new GradientDrawable();
-        mask.setCornerRadius(18f * dp);
-        mask.setColor(Color.WHITE);
-        row.setBackground(new RippleDrawable(ColorStateList.valueOf(0x28FFFFFF), bg, mask));
+        row.setBackground(
+                BoneSurfaces.rippleRoundedBordered(
+                        0x16FFFFFF,
+                        0x1EFFFFFF,
+                        Math.max(1, Math.round(0.75f * dp)),
+                        0x28FFFFFF,
+                        Math.round(18f * dp)));
         row.setClickable(true);
         row.setOnClickListener(v -> restoreClosedEntry(entry));
         row.setOnLongClickListener(
@@ -2782,20 +2599,16 @@ public class BoneSwitcherLayout extends Layout {
                     return true;
                 });
 
-        String host = entry.getUrl().getHost();
-        if (host.startsWith("www.")) host = host.substring(4);
+        String host = BoneFormatters.stripWww(entry.getUrl().getHost());
         String title = !TextUtils.isEmpty(entry.getTitle()) ? entry.getTitle() : host;
 
         TextView badge = new TextView(context);
         badge.setText(host.isEmpty() ? "•" : host.substring(0, 1).toUpperCase(Locale.US));
         badge.setTextColor(Color.WHITE);
         badge.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
-        badge.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        badge.setTypeface(BoneTheme.TYPE_MEDIUM_BOLD);
         badge.setGravity(Gravity.CENTER);
-        GradientDrawable badgeBg = new GradientDrawable();
-        badgeBg.setCornerRadius(10f * dp);
-        badgeBg.setColor(0xFF3F3F48);
-        badge.setBackground(badgeBg);
+        badge.setBackground(BoneSurfaces.roundedRect(0xFF3F3F48, Math.round(10f * dp)));
         LinearLayout.LayoutParams bLp =
                 new LinearLayout.LayoutParams(Math.round(34 * dp), Math.round(34 * dp));
         bLp.setMarginEnd(Math.round(11 * dp));
@@ -2807,7 +2620,7 @@ public class BoneSwitcherLayout extends Layout {
         tvTitle.setText(title);
         tvTitle.setTextColor(0xFFF5F5F8);
         tvTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.8f);
-        tvTitle.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        tvTitle.setTypeface(BoneTheme.TYPE_MEDIUM_BOLD);
         tvTitle.setSingleLine(true);
         tvTitle.setEllipsize(TextUtils.TruncateAt.END);
         TextView tvSub = new TextView(context);
@@ -2824,7 +2637,7 @@ public class BoneSwitcherLayout extends Layout {
         restore.setText("Restore");
         restore.setTextColor(BoneAccent.highlight(context, true, false));
         restore.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
-        restore.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        restore.setTypeface(BoneTheme.TYPE_MEDIUM_BOLD);
         row.addView(restore, new LinearLayout.LayoutParams(-2, -2));
 
         LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(-1, -2);
@@ -2848,7 +2661,7 @@ public class BoneSwitcherLayout extends Layout {
         ensureOverlay();
         FrameLayout overlay = mOverlay;
         if (overlay == null || overlay.getParent() == null) return;
-        Frame f = frame();
+        FrameMetrics f = frame();
 
         mViewportTop = 0;
         if (mHost instanceof View compositor && mContainer != null) {
@@ -2894,12 +2707,12 @@ public class BoneSwitcherLayout extends Layout {
             mBottomStack.setVisibility(barAlpha > 0.01f ? View.VISIBLE : View.INVISIBLE);
 
             if (mQrBubble != null
-                    && mQrBubble.getLayoutParams() instanceof FrameLayout.LayoutParams qlp) {
+                    && mQrBubble.view.getLayoutParams() instanceof FrameLayout.LayoutParams qlp) {
                 int qrBottom = bottom + Math.round((BoneBar.PILL_DP + 14f) * dp);
                 if (qlp.bottomMargin != qrBottom || qlp.rightMargin != sideR) {
                     qlp.bottomMargin = qrBottom;
                     qlp.rightMargin = sideR;
-                    mQrBubble.setLayoutParams(qlp);
+                    mQrBubble.view.setLayoutParams(qlp);
                 }
             }
             if (mClosedScroll != null
@@ -2920,35 +2733,11 @@ public class BoneSwitcherLayout extends Layout {
         }
 
         // Update Scan QR bubble in switcher.
-        if (mQrBubble != null && mQrBubbleBg != null) {
-            float qp = clamp(mQrPop.x, 0f, 1.15f);
-            if (qp > 0.02f) {
-                float t = Math.min(1f, qp);
-                mQrBubble.setVisibility(View.VISIBLE);
-                mQrBubble.setAlpha(Math.min(1f, t * 1.6f));
-                mQrBubble.setTranslationY((1f - t) * 24f * dp - (mQrArmed ? 6f * dp : 0f));
-                float sc = 0.78f + (mQrArmed ? 0.28f : 0.22f) * t;
-                mQrBubble.setScaleX(sc);
-                mQrBubble.setScaleY(sc);
-                Context ctx = overlay.getContext();
-                boolean privQr = mBucket == BUCKET_PRIVATE;
-                mQrBubbleBg.setColor(
-                        mQrArmed ? BoneAccent.armedBubbleFill(ctx, privQr) : 0xEB1A1A22);
-                mQrBubbleBg.setStroke(
-                        Math.max(1, Math.round(0.85f * dp)),
-                        mQrArmed ? BoneAccent.armedBubbleStroke(ctx, privQr) : 0x2AFFFFFF);
-                if (mQrBubbleText != null) {
-                    mQrBubbleText.setTextColor(
-                            mQrArmed ? BoneAccent.armedBubbleInk(ctx, privQr) : 0xFFF5F5F8);
-                }
-                mQrBubble.invalidate();
-            } else {
-                mQrBubble.setVisibility(View.INVISIBLE);
-                mQrBubble.setAlpha(0f);
-            }
+        if (mQrBubble != null) {
+            mQrBubble.render(mQrPop.position(), mQrArmed, mBucket == BUCKET_PRIVATE);
         }
 
-        float bp = mBucketPos.x;
+        float bp = mBucketPos.position();
 
         // Closed bucket list slides in smoothly from right as bp -> 2.
         if (mClosedScroll != null) {
@@ -2971,10 +2760,10 @@ public class BoneSwitcherLayout extends Layout {
             if (mBucket == BUCKET_CLOSED) {
                 headerText = "Recently Closed";
             } else if (mBucket == BUCKET_PRIVATE) {
-                int n = countPrivateTabs();
+                int n = countBucketTabs(true);
                 headerText = n == 0 ? "Private" : (n == 1 ? "1 private tab" : n + " private tabs");
             } else {
-                int n = countRegularTabs();
+                int n = countBucketTabs(false);
                 headerText = n == 0 ? "Tabs" : (n == 1 ? "1 tab" : n + " tabs");
             }
             if (!headerText.contentEquals(mHeader.getText())) mHeader.setText(headerText);
@@ -2984,7 +2773,7 @@ public class BoneSwitcherLayout extends Layout {
 
         // Empty-bucket hints slide horizontally with their respective buckets.
         if (mEmptyNormalHint != null) {
-            if (countRegularTabs() == 0 && bp < 1.05f) {
+            if (countBucketTabs(false) == 0 && bp < 1.05f) {
                 mEmptyNormalHint.setVisibility(View.VISIBLE);
                 mEmptyNormalHint.setTranslationX((BUCKET_NORMAL - bp) * f.width);
                 mEmptyNormalHint.setAlpha(uiAlpha);
@@ -2993,7 +2782,7 @@ public class BoneSwitcherLayout extends Layout {
             }
         }
         if (mEmptyPrivateHint != null) {
-            if (countPrivateTabs() == 0 && bp > -0.05f && bp < 2.05f) {
+            if (countBucketTabs(true) == 0 && bp > -0.05f && bp < 2.05f) {
                 mEmptyPrivateHint.setVisibility(View.VISIBLE);
                 mEmptyPrivateHint.setTranslationX((BUCKET_PRIVATE - bp) * f.width);
                 mEmptyPrivateHint.setAlpha(uiAlpha);
@@ -3002,7 +2791,7 @@ public class BoneSwitcherLayout extends Layout {
             }
         }
 
-        // 1:1 sliding title & domain deck beneath the cards (glides pixel-for-pixel with mPos.x,
+        // 1:1 sliding title & domain deck beneath the cards (glides pixel-for-pixel with mPos,
         // and cleanly yields while a BoneToast is visible so two strings never collide).
         if (mFocusDeck != null && mFocusSlotA != null && mFocusSlotB != null) {
             float bucketDelta = Math.abs(mCardBucket - bp);
@@ -3013,11 +2802,12 @@ public class BoneSwitcherLayout extends Layout {
                 mFocusDeck.setVisibility(View.GONE);
             } else {
                 int n = mCards.size();
-                int idx0 = Math.max(0, Math.min(n - 1, (int) Math.floor(mPos.x)));
+                float pos = mPos.position();
+                int idx0 = Math.max(0, Math.min(n - 1, (int) Math.floor(pos)));
                 int idx1 = Math.min(n - 1, idx0 + 1);
-                float frac = mPos.x - idx0;
+                float frac = pos - idx0;
                 float bucketFade = clamp(1f - bucketDelta * 0.9f, 0f, 1f);
-                float bucketOffsetX = (mCardBucket - bp) * f.width + mBarFollowX.x;
+                float bucketOffsetX = (mCardBucket - bp) * f.width + mBarFollowX.position();
                 float labelPitch = f.width * 0.72f;
                 float baseCardBottom =
                         lerp(f.pageTop, f.bandCenterY - f.pageHeight * f.baseScale * 0.5f, f.s1)
@@ -3027,27 +2817,27 @@ public class BoneSwitcherLayout extends Layout {
 
                 Card cardA = mCards.get(idx0);
                 bindFocusSlot(mFocusSlotA, cardA);
-                float liftFadeA =
-                        cardA.lift.x < 0 ? clamp(1f + cardA.lift.x / 220f, 0f, 1f) : 1f;
+                float liftA = cardA.lift.position();
+                float liftFadeA = liftA < 0 ? clamp(1f + liftA / 220f, 0f, 1f) : 1f;
                 float alphaA =
                         uiAlpha
                                 * bucketFade
                                 * liftFadeA
                                 * clamp(1f - Math.abs(frac) * 1.15f, 0f, 1f);
                 mFocusSlotA.setTranslationX(-frac * labelPitch + bucketOffsetX);
-                mFocusSlotA.setTranslationY(cardA.lift.x * f.unit * 0.22f);
+                mFocusSlotA.setTranslationY(liftA * f.unit * 0.22f);
                 mFocusSlotA.setAlpha(alphaA);
                 mFocusSlotA.setVisibility(alphaA > 0.01f ? View.VISIBLE : View.INVISIBLE);
 
                 if (idx1 != idx0 && frac > 0.001f) {
                     Card cardB = mCards.get(idx1);
                     bindFocusSlot(mFocusSlotB, cardB);
-                    float liftFadeB =
-                            cardB.lift.x < 0 ? clamp(1f + cardB.lift.x / 220f, 0f, 1f) : 1f;
+                    float liftB = cardB.lift.position();
+                    float liftFadeB = liftB < 0 ? clamp(1f + liftB / 220f, 0f, 1f) : 1f;
                     float alphaB =
                             uiAlpha * bucketFade * liftFadeB * clamp(frac * 1.15f, 0f, 1f);
                     mFocusSlotB.setTranslationX((1f - frac) * labelPitch + bucketOffsetX);
-                    mFocusSlotB.setTranslationY(cardB.lift.x * f.unit * 0.22f);
+                    mFocusSlotB.setTranslationY(liftB * f.unit * 0.22f);
                     mFocusSlotB.setAlpha(alphaB);
                     mFocusSlotB.setVisibility(alphaB > 0.01f ? View.VISIBLE : View.INVISIBLE);
                 } else {
@@ -3065,8 +2855,7 @@ public class BoneSwitcherLayout extends Layout {
             GURL url = tab.getUrl();
             title = tab.getTitle();
             if (!UrlUtilities.isNtpUrl(url)) {
-                domain = url.getHost();
-                if (domain.startsWith("www.")) domain = domain.substring(4);
+                domain = BoneFormatters.stripWww(url.getHost());
             }
             if (TextUtils.isEmpty(title)) title = domain;
         }
@@ -3200,14 +2989,14 @@ public class BoneSwitcherLayout extends Layout {
             mTracker.addMovement(e);
             if (!mPos.atRest()) {
                 mCaught = true;
-                mPos.set(mPos.x);
+                mPos.set(mPos.position());
             }
-            if (!mSw.atRest() && mSw.t < 0.5f) {
+            if (!mSw.atRest() && mSw.target() < 0.5f) {
                 // Only catch a closing zoom (1 -> 0) on touchdown; let an opening entrance (0 -> 1)
                 // finish smoothly into the switcher so touching cards mid-entrance never freezes
                 // the switcher half-open.
                 mCaughtSw = true;
-                mSw.set(mSw.x);
+                mSw.set(mSw.position());
             }
             if (!mCards.isEmpty()) {
                 ThreadUtils.getUiThreadHandler()
@@ -3222,30 +3011,30 @@ public class BoneSwitcherLayout extends Layout {
             if (horizontal && !mCards.isEmpty()) {
                 mMode = MODE_TABS;
                 mOpenTabId = Tab.INVALID_TAB_ID;
-                mP0 = mPos.x;
-                mPos.set(mPos.x);
-                if (mCaughtSw || mSw.x < 0.99f) mSw.to(1f);
+                mP0 = mPos.position();
+                mPos.set(mP0);
+                if (mCaughtSw || mSw.position() < 0.99f) mSw.to(1f);
             } else if (horizontal && mCards.isEmpty()) {
                 // Horizontal swipe on an empty bucket slides smoothly between buckets.
                 mMode = MODE_BUCKET;
                 mBucketScrubbing = true;
-                mB0 = mBucketPos.x;
-                mBucketPos.set(mBucketPos.x);
-                if (mCaughtSw || mSw.x < 0.99f) mSw.to(1f);
+                mB0 = mBucketPos.position();
+                mBucketPos.set(mB0);
+                if (mCaughtSw || mSw.position() < 0.99f) mSw.to(1f);
             } else if (dy < 0 && !mCards.isEmpty()) {
                 // Always lift/close the focused FRONT card — never grab a background card or drop
                 // the gesture into MODE_NONE.
-                if (mCaughtSw || mSw.x < 0.99f) mSw.to(1f);
+                if (mCaughtSw || mSw.position() < 0.99f) mSw.to(1f);
                 int front = openableNear(frontIndex());
                 if (front >= 0 && front < mCards.size() && !mCards.get(front).closing) {
                     mPos.to(front);
                     mMode = MODE_CLOSE;
                     mCard = mCards.get(front);
-                    mL0 = mCard.lift.x;
+                    mL0 = mCard.lift.position();
                 } else {
                     mMode = MODE_SW;
-                    mS0 = mSw.x;
-                    mSw.set(mSw.x);
+                    mS0 = mSw.position();
+                    mSw.set(mS0);
                 }
             } else {
                 // Dragging DOWN anywhere always zooms the focused FRONT card cleanly back into
@@ -3253,8 +3042,8 @@ public class BoneSwitcherLayout extends Layout {
                 int front = frontIndex();
                 if (front >= 0) mPos.to(front);
                 mMode = MODE_SW;
-                mS0 = mSw.x;
-                mSw.set(mSw.x);
+                mS0 = mSw.position();
+                mSw.set(mS0);
             }
         }
 
@@ -3275,18 +3064,9 @@ public class BoneSwitcherLayout extends Layout {
                 case MODE_TABS:
                     dragTabs(mP0, x - mBx);
                     break;
-                case MODE_BUCKET: {
-                    float w = Math.max(1f, widthPx());
-                    float raw = mB0 - (x - mBx) / w;
-                    if (raw < 0f) raw *= 0.25f;
-                    else if (raw > 2f) raw = 2f + (raw - 2f) * 0.25f;
-                    mBucketPos.set(raw);
-                    int nearest =
-                            Math.max(BUCKET_NORMAL, Math.min(BUCKET_CLOSED, Math.round(raw)));
-                    if (nearest != mBucket) switchBucketLive(nearest);
-                    else updateSegmentLabelsAndThumb();
+                case MODE_BUCKET:
+                    scrubBucket(mB0 - (x - mBx) / Math.max(1f, widthPx()));
                     break;
-                }
                 case MODE_SW:
                     mSw.set(clamp(mS0 - (y - mBy) / u / SWITCH_TRAVEL, -0.04f, 1.06f));
                     break;
@@ -3340,25 +3120,13 @@ public class BoneSwitcherLayout extends Layout {
             boolean longPressed = mLongPressFired;
             reset();
             if (longPressed) {
-                if (!mCards.isEmpty()
-                        && (caught || Math.abs(mPos.x - Math.round(mPos.x)) > 0.001f)) {
-                    mPos.to(Math.max(0, Math.min(mCards.size() - 1, Math.round(mPos.x))));
-                }
-                if (caughtSw || (mSw.t > 0.01f && mSw.t < 0.99f)) {
-                    mSw.to(mSw.x > 0.5f ? 1f : 0f);
-                }
+                settleCaughtSprings(caught, caughtSw);
                 return;
             }
             float u = unit();
             if (!mDecided) {
                 if (caught || caughtSw || cancelled) {
-                    if (!mCards.isEmpty()
-                            && (caught || Math.abs(mPos.x - Math.round(mPos.x)) > 0.001f)) {
-                        mPos.to(Math.max(0, Math.min(mCards.size() - 1, Math.round(mPos.x))));
-                    }
-                    if (caughtSw || (mSw.t > 0.01f && mSw.t < 0.99f)) {
-                        mSw.to(mSw.x > 0.5f ? 1f : 0f);
-                    }
+                    settleCaughtSprings(caught, caughtSw);
                 } else if (!mCards.isEmpty()) {
                     int front = frontIndex();
                     int hit = cardAt(x, y);
@@ -3377,28 +3145,9 @@ public class BoneSwitcherLayout extends Layout {
                 case MODE_TABS:
                     releaseTabs(vx, mP0);
                     break;
-                case MODE_BUCKET: {
-                    mBucketScrubbing = false;
-                    float w = Math.max(1f, widthPx());
-                    float vBuckets = clamp(-vx / w, -10f, 10f);
-                    int target =
-                            cancelled
-                                    ? mBucket
-                                    : Math.max(
-                                            BUCKET_NORMAL,
-                                            Math.min(
-                                                    BUCKET_CLOSED,
-                                                    Math.round(
-                                                            mBucketPos.x
-                                                                    + clamp(
-                                                                            vBuckets * 0.18f,
-                                                                            -1.1f,
-                                                                            1.1f))));
-                    switchBucketLive(target);
-                    mBucketPos.to(target, cancelled ? 0f : vBuckets);
-                    updateSegmentLabelsAndThumb();
+                case MODE_BUCKET:
+                    releaseBucket(clamp(-vx / Math.max(1f, widthPx()), -10f, 10f), 0.18f, cancelled);
                     break;
-                }
                 case MODE_SW:
                     releaseSw(vy);
                     break;
@@ -3407,7 +3156,7 @@ public class BoneSwitcherLayout extends Layout {
                         float vyU = vy / u;
                         if (!cancelled
                                 && !isCardPinned(card)
-                                && (card.lift.x < -CLOSE_LIFT || vyU < -700)) {
+                                && (card.lift.position() < -CLOSE_LIFT || vyU < -700)) {
                             card.closing = true;
                             float viewUnits = (getHeight() * mDpToPx) / u;
                             card.lift.to(-viewUnits, Math.min(vyU, -900));
@@ -3418,6 +3167,16 @@ public class BoneSwitcherLayout extends Layout {
                     break;
                 default:
                     break;
+            }
+        }
+
+        private void settleCaughtSprings(boolean caught, boolean caughtSw) {
+            float pos = mPos.position();
+            if (!mCards.isEmpty() && (caught || Math.abs(pos - Math.round(pos)) > 0.001f)) {
+                mPos.to(Math.max(0, Math.min(mCards.size() - 1, Math.round(pos))));
+            }
+            if (caughtSw || (mSw.target() > 0.01f && mSw.target() < 0.99f)) {
+                mSw.to(mSw.position() > 0.5f ? 1f : 0f);
             }
         }
     }
@@ -3455,9 +3214,7 @@ public class BoneSwitcherLayout extends Layout {
             if (mDragMode == MODE_BUCKET) {
                 mBucketPos.to(mBucket);
             }
-            if (mDragMode != MODE_NONE) {
-                mBarMode = MODE_NONE;
-            }
+            mPillDragging = false;
             mDragMode = MODE_NONE;
             mBucketScrubbing = false;
             if (mTracker != null) {
@@ -3476,7 +3233,7 @@ public class BoneSwitcherLayout extends Layout {
             float h = getHeight() - padT - padB;
             if (segW <= 1f || h <= 1f) return;
 
-            float bp = clamp(mBucketPos.x, -0.06f, 2.06f);
+            float bp = clamp(mBucketPos.position(), -0.06f, 2.06f);
             float inset = mBucketScrubbing ? 1.5f * mDp : 0f;
             float left = padL + bp * segW + inset;
             float right = padL + (bp + 1f) * segW - inset;
@@ -3484,7 +3241,7 @@ public class BoneSwitcherLayout extends Layout {
             float bottom = getHeight() - padB - inset;
             float radius = (bottom - top) * 0.5f;
 
-            float privMix = clamp(1f - Math.abs(mBucketPos.x - BUCKET_PRIVATE), 0f, 1f);
+            float privMix = clamp(1f - Math.abs(mBucketPos.position() - BUCKET_PRIVATE), 0f, 1f);
             mThumbPaint.setColor(argbLerp(0xFFF4F4F7, 0xFF8B5CF6, privMix));
             mThumbRect.set(left, top, right, bottom);
             canvas.drawRoundRect(mThumbRect, radius, radius, mThumbPaint);
@@ -3492,10 +3249,10 @@ public class BoneSwitcherLayout extends Layout {
 
         private void startHorizontalScrub(MotionEvent e) {
             mDragMode = MODE_BUCKET;
-            mBarMode = MODE_BUCKET;
+            mPillDragging = true;
             mBucketScrubbing = true;
-            mStartBucketPos = mBucketPos.x;
-            mBucketPos.set(mBucketPos.x);
+            mStartBucketPos = mBucketPos.position();
+            mBucketPos.set(mStartBucketPos);
             if (getParent() != null) getParent().requestDisallowInterceptTouchEvent(true);
             if (mTracker == null) mTracker = VelocityTracker.obtain();
             mTracker.addMovement(e);
@@ -3505,11 +3262,11 @@ public class BoneSwitcherLayout extends Layout {
 
         private void startVerticalZoom(MotionEvent e) {
             mDragMode = MODE_SW;
-            mBarMode = MODE_SW;
+            mPillDragging = true;
             int f = frontIndex();
             if (f >= 0) mPos.to(f);
-            mStartSw = mSw.x;
-            mSw.set(mSw.x);
+            mStartSw = mSw.position();
+            mSw.set(mStartSw);
             if (getParent() != null) getParent().requestDisallowInterceptTouchEvent(true);
             if (mTracker == null) mTracker = VelocityTracker.obtain();
             mTracker.addMovement(e);
@@ -3517,20 +3274,7 @@ public class BoneSwitcherLayout extends Layout {
         }
 
         private void updateScrub(float dx) {
-            float segW = segmentWidth();
-            float raw = mStartBucketPos + dx / segW;
-            if (raw < 0f) {
-                raw *= 0.25f;
-            } else if (raw > 2f) {
-                raw = 2f + (raw - 2f) * 0.25f;
-            }
-            mBucketPos.set(raw);
-            int nearest = Math.max(BUCKET_NORMAL, Math.min(BUCKET_CLOSED, Math.round(raw)));
-            if (nearest != mBucket) {
-                switchBucketLive(nearest);
-            } else {
-                updateSegmentLabelsAndThumb();
-            }
+            scrubBucket(mStartBucketPos + dx / segmentWidth());
             invalidate();
             requestUpdate();
         }
@@ -3604,27 +3348,12 @@ public class BoneSwitcherLayout extends Layout {
                     vy = mTracker.getYVelocity();
                 }
                 int mode = mDragMode;
-                mBarMode = MODE_NONE;
                 resetDrag();
                 if (mode == MODE_BUCKET) {
-                    float segW = segmentWidth();
-                    float vBuckets = clamp(vx / segW, -12f, 12f);
-                    int target =
-                            a == MotionEvent.ACTION_CANCEL
-                                    ? mBucket
-                                    : Math.max(
-                                            BUCKET_NORMAL,
-                                            Math.min(
-                                                    BUCKET_CLOSED,
-                                                    Math.round(
-                                                            mBucketPos.x
-                                                                    + clamp(
-                                                                            vBuckets * 0.14f,
-                                                                            -1.1f,
-                                                                            1.1f))));
-                    switchBucketLive(target);
-                    mBucketPos.to(target, a == MotionEvent.ACTION_CANCEL ? 0f : vBuckets);
-                    updateSegmentLabelsAndThumb();
+                    releaseBucket(
+                            clamp(vx / segmentWidth(), -12f, 12f),
+                            0.14f,
+                            a == MotionEvent.ACTION_CANCEL);
                     invalidate();
                     requestUpdate();
                     return true;
@@ -3654,59 +3383,4 @@ public class BoneSwitcherLayout extends Layout {
         }
     }
 
-    // ---------------------------------------------------------------------------------------
-    // Crisp vector "+" glyph for switcher detached action circle.
-
-    private static final class SwitcherPlusIcon extends Drawable {
-        private final float mDp;
-        private final Paint mPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-
-        SwitcherPlusIcon(float dp) {
-            mDp = dp;
-            mPaint.setStyle(Paint.Style.STROKE);
-            mPaint.setStrokeCap(Paint.Cap.ROUND);
-            mPaint.setStrokeWidth(2.3f * dp);
-            mPaint.setColor(Color.WHITE);
-        }
-
-        void setColor(int color) {
-            if (mPaint.getColor() == color) return;
-            mPaint.setColor(color);
-            invalidateSelf();
-        }
-
-        @Override
-        public void draw(Canvas canvas) {
-            float cx = getBounds().exactCenterX();
-            float cy = getBounds().exactCenterY();
-            float r = 7.5f * mDp;
-            canvas.drawLine(cx - r, cy, cx + r, cy, mPaint);
-            canvas.drawLine(cx, cy - r, cx, cy + r, mPaint);
-        }
-
-        @Override
-        public int getIntrinsicWidth() {
-            return Math.round(22 * mDp);
-        }
-
-        @Override
-        public int getIntrinsicHeight() {
-            return Math.round(22 * mDp);
-        }
-
-        @Override
-        public void setAlpha(int alpha) {
-            mPaint.setAlpha(alpha);
-        }
-
-        @Override
-        public void setColorFilter(@Nullable ColorFilter colorFilter) {
-            mPaint.setColorFilter(colorFilter);
-        }
-
-        @Override
-        public int getOpacity() {
-            return PixelFormat.TRANSLUCENT;
-        }
-    }
 }
