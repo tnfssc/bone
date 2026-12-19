@@ -163,10 +163,14 @@ public final class BoneDownloadsSheet implements BoneSheetHost.Page {
         active.sort((a, b) -> Long.compare(itemTime(b), itemTime(a)));
         done.sort((a, b) -> Long.compare(itemTime(b), itemTime(a)));
 
+        long totalBytes = 0L;
+        for (OfflineItem i : done) if (i.totalSizeBytes > 0L) totalBytes += i.totalSizeBytes;
+        String doneLabel = done.size() + (done.size() == 1 ? " file" : " files")
+                + (totalBytes > 0L ? " (" + BoneFormatters.formatBytes(totalBytes) + ")" : "");
         mSubtitle.setText(active.isEmpty() && done.isEmpty()
                 ? "Interrupted downloads resume automatically"
                 : (!active.isEmpty() ? active.size() + " active" + (done.isEmpty() ? "" : " · " + done.size() + " completed")
-                        : done.size() + (done.size() == 1 ? " file" : " files")));
+                        : doneLabel));
 
         mContent.removeAllViews();
         if (active.isEmpty() && done.isEmpty()) {
@@ -239,8 +243,13 @@ public final class BoneDownloadsSheet implements BoneSheetHost.Page {
         badge.setBackground(BoneUiKit.roundedRect(mTheme.surfaceBg, mTheme.surfaceBorder, mTheme.hairlinePx(), mTheme.dp(10)));
 
         String size = i.totalSizeBytes > 0L ? BoneFormatters.formatBytes(i.totalSizeBytes) : "";
+        String host = i.url != null && i.url.isValid() ? BoneFormatters.stripWww(i.url.getHost()) : "";
         String time = itemTime(i) > 0L ? DateFormat.getTimeFormat(mActivity).format(itemTime(i)) : "";
-        String meta = size.isEmpty() ? time : (time.isEmpty() ? size : size + " · " + time);
+        StringBuilder sb = new StringBuilder();
+        for (String p : new String[] {size, host, time}) {
+            if (!p.isEmpty()) { if (sb.length() > 0) sb.append(" · "); sb.append(p); }
+        }
+        String meta = sb.toString();
 
         return BoneUiKit.listRow(mActivity, mTheme, badge, titleOf(i), meta, () -> {
             if (mProvider == null) return;

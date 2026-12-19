@@ -252,6 +252,7 @@ public final class BoneHistorySheet implements BoneSheetHost.Page {
         mIconBridge.getLargeIconForUrl(url, mTheme.dp(24), (bmp, fallback, isFallback, type) -> {
             if (!mDestroyed && bmp != null) {
                 fav.setImageBitmap(bmp);
+                BoneUiKit.fixMonochromeIconContrast(fav, mTheme.dark);
                 fav.setVisibility(View.VISIBLE);
                 mono.setVisibility(View.GONE);
             }

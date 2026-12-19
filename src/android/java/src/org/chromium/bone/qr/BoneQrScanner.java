@@ -117,7 +117,7 @@ public final class BoneQrScanner {
         root.setBackgroundColor(Color.BLACK);
 
         mPreview = new SurfaceView(activity);
-        root.addView(mPreview, new FrameLayout.LayoutParams(-1, -1));
+        root.addView(mPreview, new FrameLayout.LayoutParams(-1, -1, Gravity.CENTER));
 
         View frame = new View(activity);
         frame.setBackground(BoneUiKit.roundedRect(0, 0xEBFFFFFF, t.dp(3), t.dp(28)));
@@ -170,6 +170,15 @@ public final class BoneQrScanner {
                     .setAutoFocusEnabled(true)
                     .build();
             mCamera.start(holder);
+            var sz = mCamera.getPreviewSize();
+            if (sz != null && mPreview.getParent() instanceof View p && p.getWidth() > 0 && p.getHeight() > 0) {
+                boolean portrait = p.getHeight() >= p.getWidth();
+                float cw = portrait ? Math.min(sz.getWidth(), sz.getHeight()) : Math.max(sz.getWidth(), sz.getHeight());
+                float ch = portrait ? Math.max(sz.getWidth(), sz.getHeight()) : Math.min(sz.getWidth(), sz.getHeight());
+                float scale = Math.max(p.getWidth() / cw, p.getHeight() / ch);
+                mPreview.setLayoutParams(new FrameLayout.LayoutParams(
+                        Math.round(cw * scale), Math.round(ch * scale), Gravity.CENTER));
+            }
         } catch (Throwable e) {
             Log.w(TAG, "Camera start failed", e);
             mMessage.setText("Camera unavailable");

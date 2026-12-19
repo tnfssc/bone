@@ -7,6 +7,7 @@ package org.chromium.bone.shell;
 import android.graphics.Color;
 import android.graphics.Outline;
 import android.graphics.drawable.InsetDrawable;
+import android.graphics.drawable.RippleDrawable;
 import android.os.SystemClock;
 import android.view.MotionEvent;
 import android.view.View;
@@ -14,6 +15,7 @@ import android.view.ViewConfiguration;
 import android.view.ViewGroup;
 import android.view.ViewOutlineProvider;
 import android.widget.FrameLayout;
+import android.widget.ImageView;
 
 import androidx.core.view.WindowInsetsAnimationCompat;
 import androidx.core.view.WindowInsetsCompat;
@@ -38,6 +40,7 @@ import org.chromium.chrome.browser.layouts.LayoutType;
 import org.chromium.chrome.browser.omnibox.OmniboxStub;
 import org.chromium.chrome.browser.omnibox.UrlFocusChangeListener;
 import org.chromium.chrome.browser.omnibox.suggestions.OmniboxSuggestionsContainer;
+import org.chromium.chrome.browser.omnibox.suggestions.base.BaseSuggestionView;
 import org.chromium.chrome.browser.tab.Tab;
 import org.chromium.chrome.browser.toolbar.ToolbarManager;
 import org.chromium.chrome.browser.toolbar.top.ToolbarPhone;
@@ -58,9 +61,13 @@ public final class BoneSearchController {
     private final @Nullable InsetObserver mInsetObserver;
     private final float mDp;
 
+    private static final int TAG_SUG_THEME = 0x5B0E0001;
+
     private boolean mOpen, mSawKeyboard, mOutlineInstalled;
     private long mOpenAtMs;
     private @Nullable View mScrim, mWiredSuggestions;
+    private @Nullable RecyclerView mStyledList;
+    private @Nullable ViewGroup mWatchedParent;
     private @Nullable LayoutStateObserver mPendingSearch;
     private @Nullable UrlFocusChangeListener mFocusListener;
     private @Nullable OmniboxStub mOmnibox;
@@ -131,6 +138,15 @@ public final class BoneSearchController {
             }
         };
         KeyboardVisibilityDelegate.getInstance().addKeyboardVisibilityListener(mKbListener);
+        if (mControls.getParent() instanceof ViewGroup parent) {
+            mWatchedParent = parent;
+            parent.setOnHierarchyChangeListener(new ViewGroup.OnHierarchyChangeListener() {
+                @Override public void onChildViewAdded(View p, View c) {
+                    if (mOpen) mToolbar.post(BoneSearchController.this::styleSearchPill);
+                }
+                @Override public void onChildViewRemoved(View p, View c) {}
+            });
+        }
         if (mOmnibox != null && mOmnibox.isUrlBarFocused()) onOmniboxFocusChanged(true);
         else BoneBar.setSearchVisible(mToolbar, false);
     }
@@ -138,6 +154,7 @@ public final class BoneSearchController {
     public void destroy() {
         cancelPendingSearch();
         mToolbar.removeCallbacks(mDismissIfKbHidden);
+        if (mWatchedParent != null) { mWatchedParent.setOnHierarchyChangeListener(null); mWatchedParent = null; }
         if (mScrim != null && mScrim.getParent() instanceof ViewGroup p) { p.removeView(mScrim); mScrim = null; }
         BoneImeSync.clearOverride(mControls);
         if (mOmnibox != null && mFocusListener != null) mOmnibox.removeUrlFocusChangeListener(mFocusListener);
@@ -331,7 +348,18 @@ public final class BoneSearchController {
         View locBg = mToolbar.findViewById(R.id.location_bar_background_view);
         if (locBg != null) { locBg.setAlpha(0f); locBg.setVisibility(View.GONE); }
         View locBar = mToolbar.findViewById(R.id.location_bar);
-        if (locBar != null) locBar.setBackgroundColor(Color.TRANSPARENT);
+        if (locBar != null) {
+            locBar.setBackgroundColor(Color.TRANSPARENT);
+            int tw = mToolbar.getWidth();
+            int ws = Math.max(0, Math.round(24f * mDp) - locBar.getLeft());
+            int we = Math.max(0, Math.round(16f * mDp) - (tw > 0 ? Math.max(0, tw - locBar.getRight()) : 0));
+            if (locBar.getPaddingStart() != ws || locBar.getPaddingEnd() != we) {
+                locBar.setPaddingRelative(ws, locBar.getPaddingTop(), we, locBar.getPaddingBottom());
+            }
+            if (locBar.findViewById(R.id.location_bar_status_icon) instanceof ImageView iv) {
+                BoneUiKit.fixMonochromeIconContrast(iv, dark);
+            }
+        }
 
         View sug = findSuggestions();
         if (sug != null) {
@@ -366,27 +394,87 @@ public final class BoneSearchController {
                 }
             }
         }
+        if (rv != null && mStyledList != rv) {
+            mStyledList = rv;
+            rv.addOnChildAttachStateChangeListener(new RecyclerView.OnChildAttachStateChangeListener() {
+                @Override public void onChildViewAttachedToWindow(View v) {
+                    styleSuggestionCard(v);
+                    v.post(() -> styleSuggestionCard(v));
+                }
+                @Override public void onChildViewDetachedFromWindow(View v) {}
+            });
+        }
+        if (mStyledList != null && mStyledList.isAttachedToWindow()) {
+            for (int i = 0; i < mStyledList.getChildCount(); i++) styleSuggestionCard(mStyledList.getChildAt(i));
+        }
         if (mWiredSuggestions == sug) return;
         mWiredSuggestions = sug;
         float slop = ViewConfiguration.get(mActivity).getScaledTouchSlop();
-        RecyclerView list = rv;
-        View.OnTouchListener tapDismiss = new View.OnTouchListener() {
+        sug.setOnTouchListener(makeBlankTapDismiss(slop, null));
+        if (rv != null) rv.setOnTouchListener(makeBlankTapDismiss(slop, rv));
+    }
+
+    private void styleSuggestionCard(View child) {
+        boolean isSug = child instanceof BaseSuggestionView;
+        if (!isSug && !(child instanceof RecyclerView)) return;
+        boolean inc = isIncognito(), night = BoneTheme.isNightMode(mActivity);
+        int key = inc ? 2 : (night ? 1 : 0);
+        if (child.getLayoutParams() instanceof ViewGroup.MarginLayoutParams lp) {
+            int s = Math.round(12f * mDp), v = Math.round(3f * mDp);
+            if (lp.leftMargin != s || lp.topMargin != v || lp.rightMargin != s || lp.bottomMargin != v) {
+                lp.setMargins(s, v, s, v);
+                child.setLayoutParams(lp);
+            }
+        }
+        if (isSug) {
+            int endP = Math.round(8f * mDp);
+            if (child.getPaddingStart() != 0 || child.getPaddingEnd() != endP) {
+                child.setPaddingRelative(0, child.getPaddingTop(), endP, child.getPaddingBottom());
+            }
+            if (child instanceof BaseSuggestionView<?> bsv) {
+                if (bsv.decorationIcon.getBackground() != null) bsv.decorationIcon.setBackground(null);
+                BoneUiKit.fixMonochromeIconContrast(bsv.decorationIcon, night || inc);
+            }
+        }
+        if (!(child.getTag(TAG_SUG_THEME) instanceof Integer t && t == key && child.getBackground() instanceof RippleDrawable)) {
+            int fill = inc ? 0xFF231A35 : (night ? 0xFF1C1C25 : 0xFFFFFFFF);
+            int stroke = inc ? 0x26C4A7FF : (night ? 0x1AFFFFFF : 0x14000000);
+            int ripple = (night || inc) ? 0x24FFFFFF : 0x14000000;
+            child.setClipToOutline(false);
+            child.setBackground(BoneUiKit.ripple(fill, stroke, Math.max(1, Math.round(mDp)), 16f * mDp, ripple));
+            child.setTag(TAG_SUG_THEME, key);
+        }
+    }
+
+    private View.OnTouchListener makeBlankTapDismiss(float slop, @Nullable RecyclerView list) {
+        return new View.OnTouchListener() {
             float dx, dy; boolean arm;
             @Override public boolean onTouch(View v, MotionEvent e) {
                 if (!mOpen) return false;
                 switch (e.getActionMasked()) {
                     case MotionEvent.ACTION_DOWN -> {
                         dx = e.getX(); dy = e.getY();
-                        arm = list == null || list.findChildViewUnder(dx, dy) == null;
+                        arm = list == null || isAboveSuggestionItems(list, dy);
                     }
                     case MotionEvent.ACTION_MOVE -> { if (arm && Math.hypot(e.getX() - dx, e.getY() - dy) > slop) arm = false; }
-                    case MotionEvent.ACTION_UP -> { if (arm) { arm = false; dismissSearch(); return true; } }
+                    case MotionEvent.ACTION_UP -> {
+                        boolean ok = arm && (list == null || isAboveSuggestionItems(list, e.getY()));
+                        arm = false;
+                        if (ok) { dismissSearch(); return true; }
+                    }
                     case MotionEvent.ACTION_CANCEL -> arm = false;
                 }
                 return false;
             }
         };
-        sug.setOnTouchListener(tapDismiss);
-        if (list != null) list.setOnTouchListener(tapDismiss);
+    }
+
+    private static boolean isAboveSuggestionItems(RecyclerView list, float y) {
+        int minTop = Integer.MAX_VALUE;
+        for (int i = 0; i < list.getChildCount(); i++) {
+            View c = list.getChildAt(i);
+            if (c.getVisibility() == View.VISIBLE) minTop = Math.min(minTop, c.getTop());
+        }
+        return minTop == Integer.MAX_VALUE || y < minTop;
     }
 }

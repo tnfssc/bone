@@ -382,7 +382,9 @@ public final class BoneControlCenter {
         mAdToggle.setActive(hasWeb && isAdShieldActive(mTab));
         mDarkToggle.setActive(base != null && WebContentsDarkModeController.isGlobalUserSettingsEnabled(base));
         mDesktopToggle.setActive(hasWeb && mTab != null && TabUtils.isUsingDesktopUserAgent(mTab.getWebContents()));
-        mPinToggle.setActive(hasWeb && mTab != null && BonePinStore.isTabPinned(mTab));
+        boolean pinned = hasWeb && mTab != null && BonePinStore.isTabPinned(mTab);
+        mPinToggle.setActive(pinned);
+        mPinToggle.setLabel(pinned ? "Pinned" : "Pin");
     }
 
     private final class QuickToggle extends LinearLayout {
@@ -409,8 +411,11 @@ public final class BoneControlCenter {
             iLp.bottomMargin = mTheme.dp(6);
             addView(iv, iLp);
             mLabel = BoneUiKit.singleLine(ctx, label, 11.5f, mTheme.subInk, BoneTheme.TYPE_MEDIUM);
-            addView(mLabel);
+            mLabel.setGravity(Gravity.CENTER_HORIZONTAL);
+            addView(mLabel, BoneUiKit.lp(-1, -2));
         }
+
+        void setLabel(String text) { mLabel.setText(text); }
 
         void setActive(boolean active) {
             int fill = active ? (mEmerald ? mTheme.emeraldFill : BoneTheme.activeTileFill(mActivity, mTheme.dark, mTheme.incognito)) : mTheme.surfaceBg;

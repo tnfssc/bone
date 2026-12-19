@@ -17,6 +17,8 @@ import org.chromium.bone.shell.BoneSearchController;
 import org.chromium.bone.switcher.BonePinStore;
 import org.chromium.bone.switcher.DeckGeometry;
 import org.chromium.bone.ui.BoneFormatters;
+import org.chromium.bone.ui.BoneIconDrawable.Glyph;
+import org.chromium.bone.ui.BoneMenu;
 import org.chromium.bone.ui.BoneTheme;
 import org.chromium.bone.ui.BoneUiKit;
 import org.chromium.build.annotations.NullMarked;
@@ -30,6 +32,7 @@ import org.chromium.chrome.browser.layouts.LayoutStateProvider.LayoutStateObserv
 import org.chromium.chrome.browser.layouts.LayoutType;
 import org.chromium.chrome.browser.lifecycle.DestroyObserver;
 import org.chromium.chrome.browser.profiles.Profile;
+import org.chromium.chrome.browser.share.ShareDelegate;
 import org.chromium.chrome.browser.tab.Tab;
 import org.chromium.chrome.browser.tab.TabCreationState;
 import org.chromium.chrome.browser.tab.TabLaunchType;
@@ -302,10 +305,38 @@ public final class BoneBrowser implements BoneChromeView.Host {
     @Override public void onDomainTap() { openSearch(false, null); }
     @Override public boolean onDomainLongPress(View anchor) {
         Tab t = currentTab();
-        if (t == null || t.isDestroyed() || isEmptyState(t) || !t.getUrl().isValid()) return false;
+        boolean hasWeb = t != null && !t.isDestroyed() && !isEmptyState(t) && t.getUrl().isValid() && !UrlUtilities.isNtpUrl(t.getUrl());
+        String clip = Clipboard.getInstance().getCoercedText();
+        boolean hasClip = clip != null && !clip.trim().isEmpty();
+        if (!hasWeb && !hasClip) return false;
         BoneUiKit.hapticTick(anchor);
-        Clipboard.getInstance().copyUrlToClipboard(t.getUrl());
-        showSnackbarFrom(mActivity, "Link copied");
+        BoneMenu menu = new BoneMenu(mActivity);
+        if (hasWeb && t != null) {
+            menu.header(BoneFormatters.stripWww(t.getUrl().getHost()));
+            menu.add(Glyph.COPY, "Copy Link", () -> {
+                if (t.isDestroyed()) return;
+                Clipboard.getInstance().copyUrlToClipboard(t.getUrl());
+                showSnackbarFrom(mActivity, "Link copied");
+            });
+            menu.add(Glyph.SHARE, "Share", () -> {
+                if (t.isDestroyed()) return;
+                ShareDelegate sd = mActivity.getShareDelegateSupplier().get();
+                if (sd != null) sd.share(t, false, ShareDelegate.ShareOrigin.OVERFLOW_MENU);
+            });
+            if (!t.isIncognitoBranded() && !t.isNativePage()) {
+                boolean pinned = BonePinStore.isTabPinned(t);
+                menu.add(Glyph.PIN, pinned ? "Unpin Tab" : "Pin Tab", () -> {
+                    if (t.isDestroyed()) return;
+                    BonePinStore.togglePin(t);
+                    updateChrome();
+                });
+            }
+        }
+        if (hasClip && clip != null) {
+            String query = clip.trim();
+            menu.add(Glyph.FIND, "Paste & Go", () -> openSearch(false, query));
+        }
+        menu.show(anchor);
         return true;
     }
     @Override public void onNav() { navigate(); }

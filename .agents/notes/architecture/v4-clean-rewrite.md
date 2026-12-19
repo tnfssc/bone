@@ -4,7 +4,7 @@
 Aggressively simplify and consolidate the ~21k-line flat Java UI layer (`org.chromium.bone`) accumulated across v3.0–v3.7 into a lean, cohesive, single-responsibility architecture with fast host-JVM unit tests — cutting maintained code by **>60%** while keeping **95–99% of v0.2.0 / v3.7's physical continuity, gestures, and visual design** and **zero upstream Chromium patch churn**.
 
 ## Verified Scorecard (`main` `1bb0075` → `refactor/bone-v4-architecture`)
-- **Production Bone Java LOC**: `21,044` → `15,496` (pass 1) → **`8,220`** across **32 files** in **6 packages** (**`-12,824` net lines / `-60.9%` vs `main`**).
+- **Production Bone Java LOC**: `21,044` → `15,496` (pass 1) → **`8,442`** across **32 files** in **6 packages** (**`-12,602` net lines / `-59.9%` vs `main`**).
 - **Unit tests**: `285` LOC across 3 files (`scripts/test_core.sh`: **12 passed, 0 failed in 71 ms**, zero Android/GN dependency).
 - **Upstream Chromium patches**: **`0` lines touched** (`git diff main -- patches/` is completely empty).
 - **Defaults check**: `python3 scripts/check_defaults.py` — `DEFAULTS_OK 21 features, 5 params`.
@@ -63,21 +63,17 @@ Aggressively simplify and consolidate the ~21k-line flat Java UI layer (`org.chr
   - Heavy per-frame Search overlay `PreDraw` DOM-thrash & async RenderEffect blur bitmap (clean dark/light scrim behind `OmniboxSuggestionsContainer` + `BoneImeSync`).
   - Synchronous UI-thread `PackageManager` "Open in App" IPC in Control Center.
 
-## Real Bugs Caught & Fixed During Rewrite + Emulator Audit
+## Real Bugs Caught & Fixed During Rewrite + Side-by-Side `v0.2.0` Audit
 1. **Stale domain flash on 2D slight-up+sideways settle** (`BoneSwitcherLayout.notifyProgress`): stopped clearing `slide` early while `sw == 0 && mBarMode == MODE_NONE` before `finishToPage()` switched tabs.
 2. **API 35 duplicate Back dismissal** (`BoneUiKit.createDialog` + `BoneSheetHost.PageStack.pop`): removed duplicate `OnKeyListener(KEYCODE_BACK)` alongside `OnBackInvokedDispatcher` and guarded `pop()` while `mPopping`, so System Back from History/Downloads returns to Control Center Home instead of dismissing the entire sheet.
-3. **Search scrim z-order dimming suggestions** (`BoneSearchController.showScrim`): inserted scrim strictly behind both `OmniboxSuggestionsContainer` and `mControls` (`scrimTargetIndex`) so suggestion cards render at full contrast.
-4. **Control Center `OnPreDrawListener` presentation & switcher settle tail** (`BoneSheetHost.show()`, `BoneSwitcherLayout.updateLayout()`): moved frame-0 presentation out of `onLayout()` into `OnPreDrawListener` and tightened switcher close tail (`0.015f`) so dock taps immediately after dragging down from Recent Tabs are never swallowed.
-5. **Settings root pruning ghost animation** (`BoneSettings`): added `list.setItemAnimator(null)`, `onFragmentStarted`, and `list.post(() -> prune(f))` so removed Google rows never flash or leave blank cards.
-6. **Orphan pin leak** (`BonePinStore`): replaced manual CSV prefs with `SharedPreferences.getStringSet` and pruned dead pin IDs on sync.
-7. **Jan-1 year-rollover History/Downloads date bucket bug** (`BoneFormatters.dateBucket`): uses `java.time.LocalDate` local midnight math instead of `dayOfYear` subtraction.
+3. **Search scrim z-order & lazy-inflation tap-to-dismiss** (`BoneSearchController`): inserted scrim behind both `OmniboxSuggestionsContainer` and `mControls`, added a zero-cost `OnHierarchyChangeListener` to wire lazily-inflated `OmniboxSuggestionsContainer` immediately, and used dedicated `isAboveSuggestionItems` blank-tap dismiss listeners.
+4. **Monochrome favicon contrast in Light/Dark Search & History** (`BoneUiKit.fixMonochromeIconContrast`): added luma + internal-contrast guard (`maxL - minL > 100`) so pure-white/black transparent glyphs (GitHub) tint cleanly without painting solid-white-tile favicons (Wikipedia) black.
+5. **Control Center `OnPreDrawListener` presentation, Quick Toggle centering & `"Pinned"` label, & switcher settle tail** (`BoneSheetHost.show`, `BoneControlCenter`, `BoneSwitcherLayout`).
+6. **Switcher card long-press menu anchoring & Recently Closed rows** (`BoneSwitcherLayout`): anchored `BoneMenu` to `mBottomStack` (above the bottom pill), restored `Share`/`Duplicate Tab`, and restored `"Recently Closed"` header, rounded monogram badge, relative time, and `"Restore"` cue.
+7. **Domain pill long-press `BoneMenu` & QR preview center-crop** (`BoneBrowser`, `BoneQrScanner`, `BoneDownloadsSheet`): restored floating domain long-press menu (`Copy Link`, `Share`, `Pin/Unpin Tab`, `Paste & Go`), center-cropped `CameraSource` `SurfaceView` aspect ratio, and restored Downloads total bytes + host metadata.
+8. **Settings root pruning ghost animation** (`BoneSettings`): added `list.setItemAnimator(null)`, `onFragmentStarted`, and `list.post(() -> prune(f))` so removed Google rows never flash or leave blank cards.
+9. **Orphan pin leak & Jan-1 date rollover** (`BonePinStore`, `BoneFormatters`).
 
-## Emulator Verification (`dev-x64` on `bone_audit` API 35 AVD)
-- Walkthrough video (Hoard): `https://hoard.sharath.page/t/s/f/424z7/bone-v5-lean-walkthrough.mp4`
-- Verified frame-by-frame with **zero logcat exceptions**:
-  - Horizontal swipe & 2D slight-up+sideways swipe with 1:1 domain slide and zero stale flash.
-  - Recent Tabs 3-bucket switcher (`Tabs | Private | Closed`) + drag-down return.
-  - Dark & Light Control Center: live dock handoff, History slide + `< Back`, Downloads slide + System Back, upward expand tray, single-motion dismiss.
-  - Search overlay: crisp high-contrast suggestion cards over dark scrim.
-  - Tab pinning: Control Center `Pin` → immediate dock pin badge → Recent Tabs `"Pinned · github.com"` continuity → swipe-up bounce-back protection.
-  - Settings: cleanly pruned Obsidian root (`Brave` search, zero Google clutter), `Appearance → Accent color` 8-swatch spring sheet, `Tabs and tab groups → Auto-close inactive tabs` spring sheet.
+## Side-by-Side Emulator Audit (`v0.2.0` vs `refactor/bone-v4-architecture` on `bone_audit` API 35 AVD)
+- Verified **38 screens/states side-by-side against `v0.2.0`** + 45s gesture animation recordings with **zero Bone/Chromium exceptions**:
+  - Browsing Dark/Light, scroll-collapse + restore, domain long-press `BoneMenu`, Search Dark/Light empty & typed suggestions + scrim tap-to-dismiss, Control Center Dark/Light/Incognito (live dock handoff, centered toggles + `"Pinned"`, Copy Link emerald feedback, History + live search + overflow `BoneMenu`, Downloads empty + live active download card + System Back, upward expand, single-motion dismiss), live QR scanner (center-cropped viewfinder), Pinning + Recent Tabs 3-bucket switcher + card long-press menu + Closed Tabs restore, Web link context menu, Settings Dark/Light root + Privacy (`Improve search suggestions`) + `Accent color` (live `Ocean` tinting) + `Auto-close inactive tabs`.

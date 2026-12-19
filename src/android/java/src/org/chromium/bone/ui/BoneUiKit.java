@@ -7,9 +7,12 @@ package org.chromium.bone.ui;
 import android.app.Dialog;
 import android.content.Context;
 import android.content.res.ColorStateList;
+import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.graphics.Outline;
+import android.graphics.PorterDuff;
 import android.graphics.Typeface;
+import android.graphics.drawable.BitmapDrawable;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
@@ -374,5 +377,34 @@ public final class BoneUiKit {
                 card.addView(rowFn.apply(item), lp(-1, -2));
             }
         }
+    }
+
+    /** Tints monochrome dark-on-dark or light-on-light bitmap favicons so they stay legible. */
+    public static void fixMonochromeIconContrast(ImageView iv, boolean darkBg) {
+        Drawable d = iv.getDrawable();
+        if (!(d instanceof BitmapDrawable bd)) { iv.clearColorFilter(); return; }
+        Bitmap bm = bd.getBitmap();
+        if (bm == null || bm.isRecycled() || bm.getWidth() < 4 || bm.getHeight() < 4) { iv.clearColorFilter(); return; }
+        int w = bm.getWidth(), h = bm.getHeight(), sx = Math.max(1, w / 16), sy = Math.max(1, h / 16);
+        int opaque = 0, colorful = 0, minL = 255, maxL = 0;
+        long lumaSum = 0;
+        for (int y = 0; y < h; y += sy) {
+            for (int x = 0; x < w; x += sx) {
+                int c = bm.getPixel(x, y);
+                if (((c >>> 24) & 0xFF) < 80) continue;
+                opaque++;
+                int r = (c >>> 16) & 0xFF, g = (c >>> 8) & 0xFF, b = c & 0xFF;
+                if (Math.max(r, Math.max(g, b)) - Math.min(r, Math.min(g, b)) > 36) colorful++;
+                int l = (r * 299 + g * 587 + b * 114) / 1000;
+                if (l < minL) minL = l;
+                if (l > maxL) maxL = l;
+                lumaSum += l;
+            }
+        }
+        if (opaque < 6 || colorful * 10 > opaque * 2 || maxL - minL > 100) { iv.clearColorFilter(); return; }
+        int avg = (int) (lumaSum / opaque);
+        if (darkBg && avg < 85) iv.setColorFilter(0xFFF0F0F5, PorterDuff.Mode.SRC_IN);
+        else if (!darkBg && avg > 185) iv.setColorFilter(0xFF1A1A22, PorterDuff.Mode.SRC_IN);
+        else iv.clearColorFilter();
     }
 }

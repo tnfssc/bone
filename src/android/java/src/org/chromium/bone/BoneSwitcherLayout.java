@@ -16,6 +16,7 @@ import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
 import android.os.SystemClock;
 import android.text.TextUtils;
+import android.text.format.DateUtils;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.MotionEvent;
@@ -51,6 +52,7 @@ import org.chromium.bone.ui.BoneUiKit;
 import org.chromium.build.annotations.NullMarked;
 import org.chromium.build.annotations.Nullable;
 import org.chromium.chrome.R;
+import org.chromium.chrome.browser.app.ChromeActivity;
 import org.chromium.chrome.browser.flags.ChromeSwitches;
 import org.chromium.chrome.browser.browser_controls.BrowserControlsStateProvider;
 import org.chromium.chrome.browser.browser_controls.BrowserControlsStateProvider.ControlsPosition;
@@ -66,7 +68,9 @@ import org.chromium.chrome.browser.recent_tabs.RecentlyClosedBridge;
 import org.chromium.chrome.browser.recent_tabs.RecentlyClosedEntry;
 import org.chromium.chrome.browser.recent_tabs.RecentlyClosedTab;
 import org.chromium.chrome.browser.profiles.Profile;
+import org.chromium.chrome.browser.share.ShareDelegate;
 import org.chromium.chrome.browser.tab.Tab;
+import org.chromium.chrome.browser.tab.TabLaunchType;
 import org.chromium.chrome.browser.tab.TabSelectionType;
 import org.chromium.chrome.browser.tab_ui.TabContentManager;
 import org.chromium.chrome.browser.tabmodel.TabClosingSource;
@@ -79,8 +83,10 @@ import org.chromium.components.browser_ui.widget.gesture.BackPressHandler.BackPr
 import org.chromium.components.browser_ui.widget.gesture.SwipeGestureListener.ScrollDirection;
 import org.chromium.components.browser_ui.widget.gesture.SwipeGestureListener.SwipeHandler;
 import org.chromium.components.embedder_support.util.UrlUtilities;
+import org.chromium.content_public.browser.LoadUrlParams;
 import org.chromium.ui.base.Clipboard;
 import org.chromium.ui.base.DeviceFormFactor;
+import org.chromium.ui.base.PageTransition;
 import org.chromium.ui.mojom.WindowOpenDisposition;
 import org.chromium.ui.resources.ResourceManager;
 import org.chromium.url.GURL;
@@ -1028,6 +1034,19 @@ public class BoneSwitcherLayout extends Layout {
                 Clipboard.getInstance().copyUrlToClipboard(tab.getUrl());
                 BoneBrowser.showSnackbarFrom(sel, "Link copied");
             });
+            if (a instanceof ChromeActivity ca) {
+                menu.add(Glyph.SHARE, "Share", () -> {
+                    if (tab.isDestroyed()) return;
+                    ShareDelegate sd = ca.getShareDelegateSupplier().get();
+                    if (sd != null) sd.share(tab, false, ShareDelegate.ShareOrigin.OVERFLOW_MENU);
+                });
+            }
+            menu.add(Glyph.PLUS, "Duplicate Tab", () -> {
+                if (tab.isDestroyed()) return;
+                sel.openNewTab(new LoadUrlParams(tab.getUrl().getSpec(), PageTransition.LINK),
+                        TabLaunchType.FROM_CHROME_UI, tab, card.incognito);
+                scheduleSync();
+            });
         }
         if (!pinned) {
             menu.add(Glyph.CLOSE, "Close Tab", () -> {
@@ -1047,11 +1066,12 @@ public class BoneSwitcherLayout extends Layout {
                 sel.getModel(card.incognito).getTabRemover()
                         .closeTabs(TabClosureParams.closeTabs(others).allowUndo(!card.incognito).build(), false);
                 scheduleSync();
-            }, true, false);
+            }, true, pinned);
         }
         if (mContextMenu != null) mContextMenu.dismiss();
         mContextMenu = menu;
-        if (mOverlay != null) menu.show(mOverlay);
+        View anchor = mBottomStack != null ? mBottomStack : mOverlay;
+        if (anchor != null) menu.show(anchor);
     }
 
     private void rebuildClosedListUi() {
@@ -1067,9 +1087,16 @@ public class BoneSwitcherLayout extends Layout {
             list.addView(none, BoneUiKit.lp(-1, -2));
             return;
         }
+        TextView hdr = BoneUiKit.text(ctx, "Recently Closed", 13.5f, 0xCCF5F5F8, BoneTheme.TYPE_MEDIUM_BOLD);
+        hdr.setGravity(Gravity.CENTER_HORIZONTAL);
+        LinearLayout.LayoutParams hLp = BoneUiKit.lp(-1, -2);
+        hLp.bottomMargin = Math.round(12 * dp);
+        list.addView(hdr, hLp);
+
+        long now = System.currentTimeMillis();
         for (RecentlyClosedTab entry : mClosedTabs) {
-            LinearLayout row = BoneUiKit.col(ctx);
-            row.setPadding(Math.round(14 * dp), Math.round(12 * dp), Math.round(14 * dp), Math.round(12 * dp));
+            LinearLayout row = BoneUiKit.row(ctx, Gravity.CENTER_VERTICAL);
+            row.setPadding(Math.round(12 * dp), Math.round(11 * dp), Math.round(14 * dp), Math.round(11 * dp));
             row.setBackground(BoneUiKit.ripple(0x16FFFFFF, 0x1EFFFFFF, Math.max(1, Math.round(0.75f * dp)), Math.round(16 * dp), 0x28FFFFFF));
             row.setClickable(true);
             row.setOnClickListener(v -> {
@@ -1083,8 +1110,28 @@ public class BoneSwitcherLayout extends Layout {
             });
             String host = BoneFormatters.stripWww(entry.getUrl().getHost());
             String title = !TextUtils.isEmpty(entry.getTitle()) ? entry.getTitle() : host;
-            row.addView(BoneUiKit.singleLine(ctx, title, 14f, 0xFFF5F5F8, BoneTheme.TYPE_MEDIUM_BOLD));
-            row.addView(BoneUiKit.singleLine(ctx, host, 12f, 0x8CF5F5F8, BoneTheme.TYPE_REGULAR));
+            String mono = host.isEmpty() ? "•" : host.substring(0, 1).toUpperCase(java.util.Locale.ROOT);
+            TextView badge = BoneUiKit.singleLine(ctx, mono, 13f, 0xEEF5F5F8, BoneTheme.TYPE_MEDIUM_BOLD);
+            badge.setGravity(Gravity.CENTER);
+            badge.setBackground(BoneUiKit.roundedRect(0x22FFFFFF, 0x1EFFFFFF, Math.max(1, Math.round(0.75f * dp)), Math.round(10 * dp)));
+            LinearLayout.LayoutParams bLp = BoneUiKit.lp(Math.round(34 * dp), Math.round(34 * dp));
+            bLp.setMarginEnd(Math.round(12 * dp));
+            row.addView(badge, bLp);
+
+            LinearLayout col = BoneUiKit.col(ctx);
+            col.addView(BoneUiKit.singleLine(ctx, title, 14f, 0xFFF5F5F8, BoneTheme.TYPE_MEDIUM_BOLD));
+            long tMs = entry.getTimestamp();
+            String rel = tMs <= 0L ? "" : (now - tMs < 60_000L ? "Just now"
+                    : DateUtils.getRelativeTimeSpanString(tMs, now, DateUtils.MINUTE_IN_MILLIS, DateUtils.FORMAT_ABBREV_RELATIVE).toString());
+            String sub = rel.isEmpty() ? host : (host.isEmpty() ? rel : host + " · " + rel);
+            col.addView(BoneUiKit.singleLine(ctx, sub, 12f, 0x8CF5F5F8, BoneTheme.TYPE_REGULAR));
+            row.addView(col, BoneUiKit.lpWeight(0, -2, 1f));
+
+            TextView restore = BoneUiKit.singleLine(ctx, "Restore", 12.5f, 0xDDF5F5F8, BoneTheme.TYPE_MEDIUM);
+            LinearLayout.LayoutParams rLp = BoneUiKit.lp(-2, -2);
+            rLp.setMarginStart(Math.round(10 * dp));
+            row.addView(restore, rLp);
+
             LinearLayout.LayoutParams lp = BoneUiKit.lp(-1, -2);
             lp.bottomMargin = Math.round(8 * dp);
             list.addView(row, lp);
