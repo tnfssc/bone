@@ -155,11 +155,23 @@ public final class BoneMotion {
 
     public static int resolveSheetRelease(
             float sheetY, float velY, float maxExpandPx, float dismissDistPx, float dp) {
-        if (velY > 900f * dp) return RELEASE_DISMISS;
-        if (maxExpandPx > 0f && (velY < -700f * dp || sheetY < -maxExpandPx * 0.4f)) {
+        return resolveSheetRelease(sheetY, velY, maxExpandPx, dismissDistPx, false, dp);
+    }
+
+    public static int resolveSheetRelease(
+            float sheetY, float velY, float maxExpandPx, float dismissDistPx,
+            boolean expanded, float dp) {
+        float projected = sheetY + velY * 0.14f;
+        if (expanded && maxExpandPx > 0f) {
+            if (projected > dismissDistPx * 0.85f || velY > 750f * dp) return RELEASE_DISMISS;
+            if (projected > -maxExpandPx * 0.65f || velY > 300f * dp) return RELEASE_REST;
             return RELEASE_EXPAND;
         }
-        return sheetY > dismissDistPx ? RELEASE_DISMISS : RELEASE_REST;
+        if (projected > dismissDistPx || velY > 450f * dp) return RELEASE_DISMISS;
+        if (maxExpandPx > 0f && (projected < -maxExpandPx * 0.35f || velY < -500f * dp)) {
+            return RELEASE_EXPAND;
+        }
+        return RELEASE_REST;
     }
 
     public static boolean isSheetDismissComplete(

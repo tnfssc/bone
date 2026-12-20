@@ -518,7 +518,7 @@ public final class BoneSheetHost {
                         float vy = mVel.velocity();
                         float maxE = mDelegate.maxExpandPx();
                         float dist = Math.max(mTheme.dp(100), (mSheet.getHeight() - maxE) * 0.24f);
-                        int act = BoneMotion.resolveSheetRelease(mSheetY.pos(), vy, maxE, dist, mTheme.dp);
+                        int act = BoneMotion.resolveSheetRelease(mSheetY.pos(), vy, maxE, dist, mExpanded, mTheme.dp);
                         if (act == BoneMotion.RELEASE_DISMISS) {
                             boolean anchored = mDockAnchoredMode && mDelegate.isDockAnchored();
                             startDismiss(null, anchored

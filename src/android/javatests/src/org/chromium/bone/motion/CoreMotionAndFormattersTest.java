@@ -63,7 +63,9 @@ public final class CoreMotionAndFormattersTest {
         assertFloatEquals(0f, rest.expandProgress(), 0.001f, "unexpanded at rest");
 
         assertEquals(BoneMotion.RELEASE_DISMISS,
-                BoneMotion.resolveSheetRelease(-120f, 4000f, 200f, 250f, 2.625f), "single-motion dismiss");
+                BoneMotion.resolveSheetRelease(-120f, 4000f, 200f, 250f, true, 2.625f), "single-motion dismiss");
+        assertEquals(BoneMotion.RELEASE_REST,
+                BoneMotion.resolveSheetRelease(-110f, 400f, 200f, 250f, true, 2.625f), "gentle drag from expanded collapses");
     }
 
     @Test

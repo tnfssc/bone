@@ -6,14 +6,15 @@ package org.chromium.bone.shell;
 
 import android.graphics.Color;
 import android.graphics.Outline;
+import android.graphics.drawable.Drawable;
 import android.graphics.drawable.InsetDrawable;
-import android.graphics.drawable.RippleDrawable;
 import android.os.SystemClock;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewConfiguration;
 import android.view.ViewGroup;
 import android.view.ViewOutlineProvider;
+import android.view.ViewTreeObserver;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 
@@ -62,8 +63,10 @@ public final class BoneSearchController {
     private final float mDp;
 
     private static final int TAG_SUG_THEME = 0x5B0E0001;
+    private static final int TAG_SUG_BG = 0x5B0E0002;
 
-    private boolean mOpen, mSawKeyboard, mOutlineInstalled;
+    private boolean mOpen, mSawKeyboard, mOutlineInstalled, mHoldingNewTabVeil, mImeHiding;
+    private int mImeAnimUpper;
     private long mOpenAtMs;
     private @Nullable View mScrim, mWiredSuggestions;
     private @Nullable RecyclerView mStyledList;
@@ -74,6 +77,15 @@ public final class BoneSearchController {
     private KeyboardVisibilityDelegate.@Nullable KeyboardVisibilityListener mKbListener;
 
     private final Runnable mDismissIfKbHidden = this::dismissIfKbHidden;
+    private final Runnable mReleaseVeil = this::fadeOutNewTabVeil;
+    private final ViewTreeObserver.OnPreDrawListener mSuggestionsPreDraw = () -> {
+        if (mOpen && mStyledList != null && mStyledList.isAttachedToWindow()) {
+            for (int i = 0; i < mStyledList.getChildCount(); i++) {
+                styleSuggestionCard(mStyledList.getChildAt(i));
+            }
+        }
+        return true;
+    };
 
     private void dismissIfKbHidden() {
         if (mOpen && mSawKeyboard && !kbShowing() && mChromeView.hasWindowFocus()
@@ -85,17 +97,33 @@ public final class BoneSearchController {
 
     private final InsetObserver.WindowInsetsAnimationListener mImeAnim =
             new InsetObserver.WindowInsetsAnimationListener() {
-                @Override public void onPrepare(WindowInsetsAnimationCompat anim) {}
-                @Override public void onStart(WindowInsetsAnimationCompat anim, WindowInsetsAnimationCompat.BoundsCompat b) {}
+                @Override public void onPrepare(WindowInsetsAnimationCompat anim) {
+                    if ((anim.getTypeMask() & WindowInsetsCompat.Type.ime()) != 0) mImeHiding = kbShowing();
+                }
+                @Override public void onStart(WindowInsetsAnimationCompat anim, WindowInsetsAnimationCompat.BoundsCompat b) {
+                    if ((anim.getTypeMask() & WindowInsetsCompat.Type.ime()) == 0) return;
+                    mImeAnimUpper = b.getUpperBound().bottom;
+                }
                 @Override public void onProgress(WindowInsetsCompat in, List<WindowInsetsAnimationCompat> running) {
                     if (!mOpen) return;
                     int ime = in.getInsets(WindowInsetsCompat.Type.ime()).bottom;
-                    int nav = in.getInsets(WindowInsetsCompat.Type.navigationBars()).bottom;
-                    BoneImeSync.setOverrideHeight(mControls, Math.max(nav, ime));
+                    int dockBot = BoneBar.dockInsets(mControls).totalBottom();
+                    int lift = Math.max(dockBot, ime);
+                    BoneImeSync.setOverrideHeight(mControls, lift);
+                    View sug = findSuggestions();
+                    if (sug != null && mImeAnimUpper > dockBot) {
+                        sug.setTranslationY(mImeHiding ? Math.max(0, mImeAnimUpper - lift) : 0f);
+                    }
                 }
                 @Override public void onEnd(WindowInsetsAnimationCompat anim) {
                     if ((anim.getTypeMask() & WindowInsetsCompat.Type.ime()) == 0) return;
-                    BoneImeSync.clearOverride(mControls);
+                    View sug = findSuggestions();
+                    if (sug != null) sug.setTranslationY(0f);
+                    if (mOpen && !kbShowing() && BoneSuggestions.isKeyboardHiddenByScroll()) {
+                        BoneImeSync.setOverrideHeight(mControls, BoneBar.dockInsets(mControls).totalBottom());
+                    } else {
+                        BoneImeSync.clearOverride(mControls);
+                    }
                     if (mOpen && mSawKeyboard && !kbShowing() && !BoneSuggestions.isKeyboardHiddenByScroll()) {
                         mToolbar.postDelayed(mDismissIfKbHidden, 120L);
                     }
@@ -129,9 +157,13 @@ public final class BoneSearchController {
                 if (showing) {
                     mSawKeyboard = true;
                     BoneSuggestions.clearKeyboardHiddenByScroll();
+                    BoneImeSync.clearOverride(mControls);
                     mToolbar.removeCallbacks(mDismissIfKbHidden);
                     BoneImeSync.refresh(mControls);
                 } else if (mSawKeyboard) {
+                    if (BoneSuggestions.isKeyboardHiddenByScroll()) {
+                        BoneImeSync.setOverrideHeight(mControls, BoneBar.dockInsets(mControls).totalBottom());
+                    }
                     mToolbar.removeCallbacks(mDismissIfKbHidden);
                     mToolbar.postDelayed(mDismissIfKbHidden, 150L);
                 }
@@ -147,6 +179,7 @@ public final class BoneSearchController {
                 @Override public void onChildViewRemoved(View p, View c) {}
             });
         }
+        mToolbar.getViewTreeObserver().addOnPreDrawListener(mSuggestionsPreDraw);
         if (mOmnibox != null && mOmnibox.isUrlBarFocused()) onOmniboxFocusChanged(true);
         else BoneBar.setSearchVisible(mToolbar, false);
     }
@@ -154,6 +187,8 @@ public final class BoneSearchController {
     public void destroy() {
         cancelPendingSearch();
         mToolbar.removeCallbacks(mDismissIfKbHidden);
+        mToolbar.removeCallbacks(mReleaseVeil);
+        mToolbar.getViewTreeObserver().removeOnPreDrawListener(mSuggestionsPreDraw);
         if (mWatchedParent != null) { mWatchedParent.setOnHierarchyChangeListener(null); mWatchedParent = null; }
         if (mScrim != null && mScrim.getParent() instanceof ViewGroup p) { p.removeView(mScrim); mScrim = null; }
         BoneImeSync.clearOverride(mControls);
@@ -199,6 +234,7 @@ public final class BoneSearchController {
         ToolbarManager tm = mActivity.getToolbarManager();
         if (tm == null || !mActivity.areTabModelsInitialized()) { hideScrim(); return; }
         var sel = mActivity.getTabModelSelector();
+        sel.getModel(false).commitAllTabClosures();
         Tab tab = sel.getCurrentTab();
         if (tab == null) {
             if (sel.getCurrentModel().isIncognito() && sel.getModel(false).getCount() > 0) {
@@ -250,6 +286,8 @@ public final class BoneSearchController {
         BoneSuggestions.clearKeyboardHiddenByScroll();
         if (hasFocus) {
             mOpen = true;
+            mHoldingNewTabVeil = false;
+            mToolbar.removeCallbacks(mReleaseVeil);
             mSawKeyboard = kbShowing();
             showScrim();
             BoneBar.setSearchVisible(mToolbar, true);
@@ -262,13 +300,48 @@ public final class BoneSearchController {
             BoneImeSync.refresh(mControls);
             mToolbar.post(() -> { BoneImeSync.refresh(mControls); styleSearchPill(); });
         } else {
+            boolean holdVeil = BoneOmnibox.consumeRecentNewTabLoad();
             mOpen = mSawKeyboard = false;
             BoneOmnibox.setNewTabSearch(false);
             BoneImeSync.clearOverride(mControls);
+            View sug = findSuggestions();
+            if (sug != null) sug.setTranslationY(0f);
             BoneBar.setSearchVisible(mToolbar, false);
             mChromeView.setSearchActive(false);
-            hideScrim();
+            if (holdVeil && mScrim != null) {
+                mHoldingNewTabVeil = true;
+                mScrim.animate().cancel();
+                mScrim.setClickable(false);
+                mScrim.setBackgroundColor(isIncognito() ? 0xFF120B20
+                        : (BoneTheme.isNightMode(mActivity) ? 0xFF0E0E12 : 0xFFF5F5F8));
+                mScrim.setVisibility(View.VISIBLE);
+                mScrim.setAlpha(1f);
+                mToolbar.removeCallbacks(mReleaseVeil);
+                mToolbar.postDelayed(mReleaseVeil, 360L);
+            } else {
+                hideScrim();
+            }
         }
+    }
+
+    public void onNewTabPainted() {
+        if (!mHoldingNewTabVeil) return;
+        mToolbar.removeCallbacks(mReleaseVeil);
+        mToolbar.post(mReleaseVeil);
+    }
+
+    private void fadeOutNewTabVeil() {
+        if (!mHoldingNewTabVeil) return;
+        mHoldingNewTabVeil = false;
+        View scrim = mScrim;
+        if (scrim == null) return;
+        scrim.animate().cancel();
+        scrim.animate().alpha(0f).setDuration(110L).withEndAction(() -> {
+            if (!mOpen && !mHoldingNewTabVeil) {
+                scrim.setVisibility(View.GONE);
+                scrim.setAlpha(0f);
+            }
+        }).start();
     }
 
     private boolean kbShowing() {
@@ -290,6 +363,8 @@ public final class BoneSearchController {
         } else {
             ensureScrimBehind(parent);
         }
+        mScrim.animate().cancel();
+        mScrim.setClickable(true);
         mScrim.setBackgroundColor(isIncognito() ? 0xDC120B20 : 0xCC0A0A10);
         mScrim.setVisibility(View.VISIBLE);
         mScrim.setAlpha(1f);
@@ -316,7 +391,9 @@ public final class BoneSearchController {
     }
 
     private void hideScrim() {
-        if (mScrim != null) { mScrim.setVisibility(View.GONE); mScrim.setAlpha(0f); }
+        mHoldingNewTabVeil = false;
+        mToolbar.removeCallbacks(mReleaseVeil);
+        if (mScrim != null) { mScrim.animate().cancel(); mScrim.setVisibility(View.GONE); mScrim.setAlpha(0f); }
     }
 
     private void styleSearchPill() {
@@ -396,12 +473,34 @@ public final class BoneSearchController {
         }
         if (rv != null && mStyledList != rv) {
             mStyledList = rv;
+            rv.setClipToPadding(false);
+            rv.setVerticalFadingEdgeEnabled(true);
+            rv.setFadingEdgeLength(Math.round(24f * mDp));
             rv.addOnChildAttachStateChangeListener(new RecyclerView.OnChildAttachStateChangeListener() {
                 @Override public void onChildViewAttachedToWindow(View v) {
                     styleSuggestionCard(v);
                     v.post(() -> styleSuggestionCard(v));
                 }
                 @Override public void onChildViewDetachedFromWindow(View v) {}
+            });
+        }
+        if (rv != null) {
+            int wantBot = Math.round(6f * mDp);
+            if (rv.getPaddingBottom() < wantBot) {
+                rv.setPaddingRelative(rv.getPaddingStart(), rv.getPaddingTop(), rv.getPaddingEnd(), wantBot);
+            }
+        }
+        View del = mToolbar.findViewById(R.id.delete_button);
+        if (del != null && del.getTag(TAG_SUG_THEME) == null) {
+            del.setTag(TAG_SUG_THEME, Boolean.TRUE);
+            del.setOnTouchListener((v, e) -> {
+                if (e.getActionMasked() == MotionEvent.ACTION_UP && mOpen && !kbShowing()) {
+                    BoneSuggestions.clearKeyboardHiddenByScroll();
+                    BoneImeSync.clearOverride(mControls);
+                    mUrlBar.requestFocus();
+                    KeyboardVisibilityDelegate.getInstance().showKeyboard(mUrlBar);
+                }
+                return false;
             });
         }
         if (mStyledList != null && mStyledList.isAttachedToWindow()) {
@@ -436,13 +535,15 @@ public final class BoneSearchController {
                 BoneUiKit.fixMonochromeIconContrast(bsv.decorationIcon, night || inc);
             }
         }
-        if (!(child.getTag(TAG_SUG_THEME) instanceof Integer t && t == key && child.getBackground() instanceof RippleDrawable)) {
+        if (!(child.getTag(TAG_SUG_THEME) instanceof Integer t && t == key && child.getBackground() == child.getTag(TAG_SUG_BG))) {
             int fill = inc ? 0xFF231A35 : (night ? 0xFF1C1C25 : 0xFFFFFFFF);
             int stroke = inc ? 0x26C4A7FF : (night ? 0x1AFFFFFF : 0x14000000);
             int ripple = (night || inc) ? 0x24FFFFFF : 0x14000000;
             child.setClipToOutline(false);
-            child.setBackground(BoneUiKit.ripple(fill, stroke, Math.max(1, Math.round(mDp)), 16f * mDp, ripple));
+            Drawable bg = BoneUiKit.ripple(fill, stroke, Math.max(1, Math.round(mDp)), 16f * mDp, ripple);
+            child.setBackground(bg);
             child.setTag(TAG_SUG_THEME, key);
+            child.setTag(TAG_SUG_BG, bg);
         }
     }
 

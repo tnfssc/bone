@@ -36,6 +36,7 @@ import org.chromium.chrome.browser.share.ShareDelegate;
 import org.chromium.chrome.browser.tab.Tab;
 import org.chromium.chrome.browser.tab.TabCreationState;
 import org.chromium.chrome.browser.tab.TabLaunchType;
+import org.chromium.chrome.browser.tabmodel.TabClosingSource;
 import org.chromium.chrome.browser.tabmodel.TabClosureParams;
 import org.chromium.chrome.browser.tabmodel.TabModel;
 import org.chromium.chrome.browser.tabmodel.TabModelObserver;
@@ -197,8 +198,12 @@ public final class BoneBrowser implements BoneChromeView.Host {
                     if (tab != null && mLayouts.getActiveLayoutType() != LayoutType.TOOLBAR_SWIPE) mChromeView.clearTabSwipe();
                     mChromeView.resetScrollCollapse();
                 }
+                if (mSearch != null && tab != null && !tab.isLoading()) mSearch.onNewTabPainted();
                 syncLoadProgress(tab);
                 refreshAll(true, true);
+            }
+            @Override public void didFirstVisuallyNonEmptyPaint(Tab tab) {
+                if (mSearch != null) mSearch.onNewTabPainted();
             }
             @Override public void onContentChanged(Tab tab) {
                 attachScrollListener(tab);
@@ -215,9 +220,11 @@ public final class BoneBrowser implements BoneChromeView.Host {
             }
             @Override public void onLoadProgressChanged(Tab tab, float p) {
                 if (mChromeView != null) mChromeView.setLoadProgress(tab.isLoading(), p);
+                if (mSearch != null && p >= 0.35f) mSearch.onNewTabPainted();
             }
             @Override public void onLoadStopped(Tab tab, boolean diffDoc) {
                 if (mChromeView != null) mChromeView.setLoadProgress(false, 1f);
+                if (mSearch != null) mSearch.onNewTabPainted();
                 refreshAll(false, true);
             }
             @Override public void onUrlUpdated(Tab tab) { refreshAll(false, false); }
@@ -268,6 +275,9 @@ public final class BoneBrowser implements BoneChromeView.Host {
                     if (type == TabLaunchType.FROM_RESTORE) return;
                     Tab prev = m.getTabAt(m.index());
                     mToolbar.post(() -> TabModelUtils.runOnTabStateInitialized(sel, u -> settleAddedTab(m, t, type, prev)));
+                }
+                @Override public void onTabClosePending(List<Tab> tabs, boolean isAll, @TabClosingSource int src) {
+                    mToolbar.post(BoneBrowser.this::updateTabCount);
                 }
                 @Override public void tabClosureUndone(Tab t) {
                     mToolbar.post(() -> { if (!mActivity.isActivityFinishingOrDestroyed()) { closeEmptyStates(m, t); updateTabCount(); } });
@@ -374,8 +384,7 @@ public final class BoneBrowser implements BoneChromeView.Host {
             mChromeView.dock().setThemeColors(BoneDockView.PRIVATE_GLASS, true);
             return;
         }
-        int up = tab == mTabProvider.get() && mLayouts.getActiveLayoutType() == LayoutType.BROWSING
-                ? BoneBar.pillColor(mToolbar) : Color.TRANSPARENT;
+        int up = tab == mTabProvider.get() ? BoneBar.pillColor(mToolbar) : Color.TRANSPARENT;
         int col = Color.alpha(up) >= 220 && (tab == null || !isEmptyState(tab)) ? up
                 : (BoneTheme.isNightMode(mActivity) ? BoneDockView.DARK_GLASS : BoneDockView.LIGHT_GLASS);
         mChromeView.dock().setThemeColors(col, false);

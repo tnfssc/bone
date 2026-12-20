@@ -84,6 +84,7 @@ public final class BoneDockView extends LinearLayout {
 
         int hPx = Math.round(BoneBar.PILL_DP * mDp);
         mGlassPill = new LinearLayout(ctx) {
+            @Override public boolean shouldDelayChildPressedState() { return true; }
             @Override protected void dispatchDraw(Canvas c) {
                 super.dispatchDraw(c);
                 if (mLoadAlpha > 0.01f && mLoadProgress > 0.005f) {
@@ -111,9 +112,8 @@ public final class BoneDockView extends LinearLayout {
         mPlusIc = new BoneIconDrawable(mDp, Glyph.PLUS, 22f, 2.1f);
 
         int btnW = Math.round(42 * mDp);
-        RippleDrawable tabsR = pillRipple(true), navR = pillRipple(true),
-                menuR = pillRipple(true), domR = pillRipple(false);
-        mRipples = new RippleDrawable[] {tabsR, navR, menuR, domR};
+        RippleDrawable tabsR = pillRipple(true), navR = pillRipple(true), menuR = pillRipple(true);
+        mRipples = new RippleDrawable[] {tabsR, navR, menuR};
 
         FrameLayout tabsBtn = new FrameLayout(ctx);
         tabsBtn.setBackground(tabsR);
@@ -141,7 +141,7 @@ public final class BoneDockView extends LinearLayout {
         mDomainSlot.setPadding(Math.round(4 * mDp), 0, Math.round(4 * mDp), 0);
         mDomainSlot.setClickable(true);
         mDomainSlot.setContentDescription("Search or enter address");
-        mDomainSlot.setBackground(domR);
+        mDomainSlot.setBackground(null);
         mDomainSlot.setOnClickListener(v -> l.onDomainTap());
         mDomainSlot.setOnLongClickListener(v -> l.onDomainLongPress(mGlassPill));
 
@@ -192,6 +192,19 @@ public final class BoneDockView extends LinearLayout {
                 ? BoneUiKit.oval(Color.WHITE, 0, 0)
                 : BoneUiKit.roundedRect(Color.WHITE, 0, 0, 100f * mDp);
         return new RippleDrawable(ColorStateList.valueOf(0x28FFFFFF), null, mask);
+    }
+
+    @Override public boolean shouldDelayChildPressedState() { return true; }
+
+    public void clearPressedRipples() {
+        mGlassPill.setPressed(false);
+        for (int i = 0; i < mGlassPill.getChildCount(); i++) {
+            View c = mGlassPill.getChildAt(i);
+            c.setPressed(false);
+            c.jumpDrawablesToCurrentState();
+        }
+        mPlusBtn.setPressed(false);
+        mPlusBtn.jumpDrawablesToCurrentState();
     }
 
     public boolean isIncognito() { return mIncognito; }

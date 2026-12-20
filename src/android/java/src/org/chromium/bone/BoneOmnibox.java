@@ -4,6 +4,8 @@
 
 package org.chromium.bone;
 
+import android.os.SystemClock;
+
 import org.chromium.build.annotations.NullMarked;
 import org.chromium.build.annotations.Nullable;
 import org.chromium.chrome.browser.omnibox.FuseboxSessionState;
@@ -15,11 +17,20 @@ import org.chromium.chrome.browser.tab.Tab;
 @NullMarked
 public final class BoneOmnibox {
     private static boolean sNewTabSearch;
+    private static long sNewTabLoadMs;
 
     private BoneOmnibox() {}
 
-    public static void setNewTabSearch(boolean newTab) { sNewTabSearch = newTab; }
+    public static void setNewTabSearch(boolean newTab) {
+        sNewTabSearch = newTab;
+        if (newTab) sNewTabLoadMs = 0L;
+    }
     public static boolean isNewTabSearch() { return sNewTabSearch; }
+    public static boolean consumeRecentNewTabLoad() {
+        boolean recent = sNewTabLoadMs != 0L && SystemClock.uptimeMillis() - sNewTabLoadMs <= 700L;
+        sNewTabLoadMs = 0L;
+        return recent;
+    }
     public static boolean disallowsUnanimatedFocus(boolean isTablet) { return !isTablet; }
     public static boolean usesTransparentFocusScrim(boolean isTablet) { return !isTablet; }
 
@@ -36,8 +47,12 @@ public final class BoneOmnibox {
     }
 
     public static OmniboxLoadUrlParams route(OmniboxLoadUrlParams p) {
-        if (!sNewTabSearch) return p;
+        if (!sNewTabSearch) {
+            if (p.openInNewTab && !p.openInBackground) sNewTabLoadMs = SystemClock.uptimeMillis();
+            return p;
+        }
         sNewTabSearch = false;
+        if (!p.openInBackground) sNewTabLoadMs = SystemClock.uptimeMillis();
         if (p.openInNewTab || p.openInNewWindow) return p;
         OmniboxLoadUrlParams.Builder b = new OmniboxLoadUrlParams.Builder(p.url, p.transitionType)
                 .setInputStartTimestamp(p.inputStartTimestamp)

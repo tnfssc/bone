@@ -11,6 +11,7 @@ import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowInsets;
+import android.widget.Button;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
@@ -19,14 +20,46 @@ import org.chromium.bone.ui.BoneTheme;
 import org.chromium.bone.ui.BoneUiKit;
 import org.chromium.build.annotations.NullMarked;
 
+import java.util.WeakHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
+
 /** Floating frosted-glass snackbar pill anchored above Bone's floating dock or keyboard. */
 @NullMarked
 public final class BoneToast {
+    private static final WeakHashMap<ViewGroup, Boolean> sWired = new WeakHashMap<>();
+    private static final WeakHashMap<ViewGroup, Boolean> sAttached = new WeakHashMap<>();
+    private static final CopyOnWriteArrayList<Runnable> sListeners = new CopyOnWriteArrayList<>();
+
     private BoneToast() {}
+
+    public static boolean isAnyShowing() {
+        for (ViewGroup v : sAttached.keySet()) {
+            if (v != null && v.isAttachedToWindow() && v.getVisibility() == View.VISIBLE) return true;
+        }
+        return false;
+    }
+
+    public static void addVisibilityListener(Runnable l) { sListeners.addIfAbsent(l); }
+    public static void removeVisibilityListener(Runnable l) { sListeners.remove(l); }
+    private static void notifyListeners() { for (Runnable l : sListeners) l.run(); }
+
+    private static void track(ViewGroup container) {
+        if (sWired.containsKey(container)) {
+            if (container.isAttachedToWindow()) { sAttached.put(container, Boolean.TRUE); notifyListeners(); }
+            return;
+        }
+        sWired.put(container, Boolean.TRUE);
+        if (container.isAttachedToWindow()) { sAttached.put(container, Boolean.TRUE); notifyListeners(); }
+        container.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
+            @Override public void onViewAttachedToWindow(View v) { sAttached.put(container, Boolean.TRUE); notifyListeners(); }
+            @Override public void onViewDetachedFromWindow(View v) { sAttached.remove(container); notifyListeners(); }
+        });
+    }
 
     public static void style(ViewGroup container, ViewGroup card, TextView msg, TextView action) {
         Context ctx = container.getContext();
         if (!BoneBar.isInstalledIn(ctx)) return;
+        track(container);
         float dp = ctx.getResources().getDisplayMetrics().density;
         boolean hasAct = action.getVisibility() == View.VISIBLE;
 
@@ -46,7 +79,6 @@ public final class BoneToast {
         msg.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
         msg.setTypeface(BoneTheme.TYPE_MEDIUM);
         msg.setMaxLines(2);
-        msg.setMaxWidth(Math.round(280f * dp));
         msg.setEllipsize(TextUtils.TruncateAt.END);
         msg.setPaddingRelative(0, 0, hasAct ? Math.round(10f * dp) : 0, 0);
         if (msg.getLayoutParams() instanceof LinearLayout.LayoutParams lp) {
@@ -60,6 +92,7 @@ public final class BoneToast {
             action.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
             action.setTypeface(BoneTheme.TYPE_MEDIUM_BOLD);
             action.setAllCaps(false);
+            action.setSingleLine(true);
             int ah = Math.round(14f * dp), av = Math.round(6f * dp), mh = Math.round(32f * dp);
             action.setPaddingRelative(ah, av, ah, av);
             action.setMinWidth(0); action.setMinimumWidth(0);
@@ -69,6 +102,7 @@ public final class BoneToast {
                 action.setLayoutParams(lp);
             }
         }
+        applyMaxMessageWidth(card, ctx.getResources().getDisplayMetrics().widthPixels, dp);
         if (container != card) { container.setBackground(null); container.setPadding(0, 0, 0, 0); }
     }
 
@@ -94,6 +128,9 @@ public final class BoneToast {
         parent.setClipChildren(false);
         parent.setClipToPadding(false);
         int side = Math.round(20f * dp);
+        int availW = parent.getWidth() > 0 ? parent.getWidth() : ctx.getResources().getDisplayMetrics().widthPixels;
+        ViewGroup card = container.getChildCount() > 0 && container.getChildAt(0) instanceof ViewGroup vg ? vg : container;
+        applyMaxMessageWidth(card, availW, dp);
         int grav = Gravity.CENTER_HORIZONTAL | Gravity.BOTTOM;
         if (lp.width != -2 || lp.gravity != grav || lp.bottomMargin != botM || lp.leftMargin != side) {
             lp.width = -2;
@@ -104,5 +141,32 @@ public final class BoneToast {
             container.setLayoutParams(lp);
         }
         return true;
+    }
+
+    private static void applyMaxMessageWidth(ViewGroup card, int availW, float dp) {
+        if (availW <= 0) return;
+        int side = Math.round(20f * dp);
+        int maxPillW = Math.min(Math.round(380f * dp), Math.max(0, availW - 2 * side));
+        int chromeW = card.getPaddingStart() + card.getPaddingEnd();
+        TextView msg = null;
+        for (int i = 0; i < card.getChildCount(); i++) {
+            View c = card.getChildAt(i);
+            if (c.getVisibility() == View.GONE) continue;
+            if (c instanceof TextView tv && !(c instanceof Button)) { msg = tv; continue; }
+            int unspec = View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED);
+            c.measure(unspec, unspec);
+            int w = c.getMeasuredWidth();
+            if (c instanceof Button b && w > 0) b.setMinimumWidth(w);
+            chromeW += w;
+            if (c.getLayoutParams() instanceof ViewGroup.MarginLayoutParams mlp) {
+                chromeW += mlp.getMarginStart() + mlp.getMarginEnd();
+            }
+        }
+        if (msg != null) {
+            int msgMargins = msg.getLayoutParams() instanceof ViewGroup.MarginLayoutParams mlp
+                    ? mlp.getMarginStart() + mlp.getMarginEnd() : 0;
+            msg.setMaxWidth(Math.max(Math.round(96f * dp),
+                    maxPillW - chromeW - msgMargins - msg.getPaddingStart() - msg.getPaddingEnd() - Math.round(8f * dp)));
+        }
     }
 }

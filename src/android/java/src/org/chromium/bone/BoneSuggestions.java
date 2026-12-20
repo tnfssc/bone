@@ -37,7 +37,9 @@ public final class BoneSuggestions {
     public static boolean isKeyboardHiddenByScroll() { return sKeyboardHiddenByScroll; }
     public static void setKeyboardHiddenByScroll(boolean hidden) { sKeyboardHiddenByScroll = hidden; }
     public static void clearKeyboardHiddenByScroll() { sKeyboardHiddenByScroll = false; }
-    public static boolean scrolledToStart(boolean rev, int resDy, int reqDy) { return rev ? resDy < reqDy : resDy > reqDy; }
+    public static boolean scrolledToStart(boolean rev, int resDy, int reqDy) {
+        return rev ? (resDy < reqDy || (resDy == 0 && reqDy < 0)) : resDy > reqDy;
+    }
 
     public static void attach(RecyclerView list, ModelList items, BooleanSupplier bottomAnchored) {
         Runnable run = () -> update(list, items, bottomAnchored.getAsBoolean());
@@ -102,7 +104,7 @@ public final class BoneSuggestions {
                 }
             }
             if (rev && prevEnd >= 0) {
-                int sep = orig[s].sep == GroupSeparatorType.NONE && orig[s].header != null ? GroupSeparatorType.GAP : orig[s].sep;
+                int sep = orig[s].header != null ? GroupSeparatorType.GAP : GroupSeparatorType.NONE;
                 PropertyModel pm = items.get(prevEnd).model;
                 if (pm.containsKey(SuggestionCommonProperties.GROUP_SEPARATOR_TYPE)
                         && pm.get(SuggestionCommonProperties.GROUP_SEPARATOR_TYPE) != sep) {
