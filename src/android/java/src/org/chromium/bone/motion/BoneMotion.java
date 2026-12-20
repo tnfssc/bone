@@ -143,7 +143,7 @@ public final class BoneMotion {
             float sheetY, float maxExpandPx, float closedY, float restHeightPx,
             boolean dockAnchored, boolean dismissPending) {
         float y = sheetY;
-        if (y < -maxExpandPx) y = -maxExpandPx + (y + maxExpandPx) * 0.2f;
+        if (y < -maxExpandPx) y = -maxExpandPx;
         else if (!dismissPending && y > closedY) y = closedY + (y - closedY) * 0.12f;
 
         float expand = maxExpandPx > 0f ? clamp01(-y / maxExpandPx) : 0f;

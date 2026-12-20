@@ -70,10 +70,10 @@ public final class BoneControlCenter {
     private final BoneSheetHost mSheetHost;
     private final BoneSheetHost.PageStack mPageStack;
     private final ScrollView mBodyScroll;
-    private final LinearLayout mBody, mHomeContent, mExtraWrap;
+    private final LinearLayout mBody, mHomeContent;
     private final BoneDockView mHomeDock;
     private final QuickToggle mAdToggle, mDarkToggle, mDesktopToggle, mPinToggle;
-    private int mExtraHeightPx, mNavBottomPx, mImeBottomPx;
+    private int mNavBottomPx, mImeBottomPx;
 
     public static @Nullable BoneControlCenter show(
             ChromeActivity ca, @Nullable Tab tab, @Nullable BoneDockView sourceDock, Host host) {
@@ -199,34 +199,29 @@ public final class BoneControlCenter {
         rows.add(new RowSpec(Glyph.HISTORY, "History", true, this::openHistory));
         rows.add(new RowSpec(Glyph.DOWNLOADS, "Downloads", true, this::openDownloads));
         rows.add(new RowSpec(Glyph.SETTINGS, "Settings", true, this::openSettings));
-        mHomeContent.addView(buildList(ca, rows), BoneUiKit.lp(-1, -2));
+        LinearLayout listCard = buildList(ca, rows);
+        LinearLayout.LayoutParams lLp = BoneUiKit.lp(-1, -2);
+        lLp.bottomMargin = mTheme.dp(10);
+        mHomeContent.addView(listCard, lLp);
 
-        // 5. Upward-expandable tray.
-        mExtraWrap = BoneUiKit.col(ca);
-        mExtraWrap.setPadding(0, mTheme.dp(10), 0, 0);
-        mExtraWrap.setAlpha(0f);
-        List<RowSpec> extra = new ArrayList<>();
-        extra.add(new RowSpec(Glyph.PRIVATE, "New Private Tab", false,
-                () -> dismissAnimated(() -> mActivity.onOptionsItemSelected(R.id.new_incognito_tab_menu_id, null))));
-        extra.add(new RowSpec(Glyph.QR, "Scan QR Code", false, () -> dismissAnimated(mHost::onScanQr)));
-        if (hasWeb && tab != null) {
-            extra.add(new RowSpec(Glyph.RELOAD, "Reload Page", false,
-                    () -> dismissAnimated(() -> { if (!tab.isDestroyed()) tab.reload(); })));
-        }
-        mExtraWrap.addView(buildList(ca, extra), BoneUiKit.lp(-1, -2));
-        mHomeContent.addView(mExtraWrap, BoneUiKit.lp(-1, -2));
+        // 5. Compact utility pills: New Private | Scan QR (always visible — no hidden overscroll tray).
+        LinearLayout util = BoneUiKit.row(ca, Gravity.CENTER_VERTICAL);
+        LinearLayout privPill = actionPill(ca, Glyph.PRIVATE, "New Private", null,
+                () -> dismissAnimated(() -> mActivity.onOptionsItemSelected(R.id.new_incognito_tab_menu_id, null)));
+        LinearLayout.LayoutParams pLp = BoneUiKit.lpWeight(0, mTheme.dp(44), 1f);
+        pLp.setMarginEnd(mTheme.dp(8));
+        util.addView(privPill, pLp);
+        util.addView(actionPill(ca, Glyph.QR, "Scan QR", null, () -> dismissAnimated(mHost::onScanQr)),
+                BoneUiKit.lpWeight(0, mTheme.dp(44), 1f));
+        mHomeContent.addView(util, BoneUiKit.lp(-1, -2));
 
         mPageStack = new BoneSheetHost.PageStack(ca, mBodyScroll, this::onStackChanged);
         mSheetHost = new BoneSheetHost(ca, mTheme, true, false, true, buildDelegate());
         mSheetHost.sheetContainer().addView(mPageStack, BoneUiKit.lp(-1, -2));
 
-        View.OnLayoutChangeListener relayout = (v, l, t, r, b, ol, ot, or2, ob) -> {
-            int eh = mExtraWrap.getHeight();
-            if (eh > 0 && eh != mExtraHeightPx) { mExtraHeightPx = eh; mSheetHost.refreshPose(); }
-            else if (b - t != ob - ot) mSheetHost.refreshPose();
-        };
-        mExtraWrap.addOnLayoutChangeListener(relayout);
-        mBody.addOnLayoutChangeListener(relayout);
+        mBody.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or2, ob) -> {
+            if (b - t != ob - ot) mSheetHost.refreshPose();
+        });
         syncToggles();
     }
 
@@ -278,20 +273,9 @@ public final class BoneControlCenter {
                 return mPageStack.getTop() + mBodyScroll.getTop() + mBody.getPaddingTop() - mBodyScroll.getScrollY();
             }
             @Override public boolean isDockAnchored() { return mPageStack.isAtHome(); }
-            @Override public boolean allowExpandDrag() { return mPageStack.isAtHome(); }
-            @Override public float maxExpandPx() {
-                if (!mPageStack.isAtHome() && mImeBottomPx > 0) return 0f;
-                return Math.max(0f, mExtraHeightPx - Math.max(0, mBody.getHeight() - mPageStack.getHeight()));
-            }
+            @Override public boolean allowExpandDrag() { return false; }
+            @Override public float maxExpandPx() { return 0f; }
             @Override public void onPoseChanged(BoneMotion.SheetPose p, float sheetY, float maxE) {
-                if (maxE <= 0.5f) {
-                    mExtraWrap.setAlpha(1f);
-                    mExtraWrap.setVisibility(View.VISIBLE);
-                } else {
-                    float ep = p.expandProgress();
-                    mExtraWrap.setAlpha(ep);
-                    mExtraWrap.setVisibility(ep > 0.04f ? View.VISIBLE : View.INVISIBLE);
-                }
                 mHomeContent.setAlpha(p.contentAlpha());
                 mPageStack.setActiveBottomPadding(subBottomPad());
             }

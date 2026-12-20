@@ -18,6 +18,8 @@ import android.text.SpannableStringBuilder;
 import android.text.Spanned;
 import android.text.TextUtils;
 import android.text.TextWatcher;
+import android.text.style.BackgroundColorSpan;
+import android.text.style.ForegroundColorSpan;
 import android.text.style.StyleSpan;
 import android.util.LruCache;
 import android.util.TypedValue;
@@ -124,10 +126,13 @@ public final class BoneSearchController implements AutocompleteController.OnSugg
 
     private BoneTheme mTheme;
     private boolean mOpen, mNewTab, mSawKeyboard, mKbHiddenByScroll, mHoldingNewTabVeil, mSuppressText, mBackRegistered;
-    private boolean mShowCurrentPageCard;
+    private boolean mShowCurrentPageCard, mAllowInlineAutocomplete;
     private long mOpenAtMs, mLastEditMs;
     private int mImeBottomPx;
     private String mLastQuery = "";
+    private final Object mInlineMarker = new Object();
+    private @Nullable ForegroundColorSpan mInlineFgSpan;
+    private @Nullable BackgroundColorSpan mInlineBgSpan;
     private @Nullable Tab mCurrentPageTab;
     private @Nullable Profile mBoundProfile;
     private @Nullable AutocompleteController mAutocomplete;
@@ -292,6 +297,7 @@ public final class BoneSearchController implements AutocompleteController.OnSugg
         mLastEditMs = mOpenAtMs;
         mCurrentPageTab = (!inNewTab && BoneControlCenter.isWebPage(tab)) ? tab : null;
         mShowCurrentPageCard = mCurrentPageTab != null && TextUtils.isEmpty(initialText);
+        mAllowInlineAutocomplete = false;
 
         applyTheme(inc);
         bindProfile(tab.getProfile());
@@ -525,16 +531,35 @@ public final class BoneSearchController implements AutocompleteController.OnSugg
         input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
         input.setImeOptions(EditorInfo.IME_ACTION_GO | EditorInfo.IME_FLAG_NO_EXTRACT_UI);
         input.addTextChangedListener(new TextWatcher() {
-            @Override public void beforeTextChanged(CharSequence s, int st, int c, int a) {}
+            @Override public void beforeTextChanged(CharSequence s, int st, int c, int a) {
+                if (mSuppressText || !mOpen) return;
+                int inlineStart = s instanceof Spanned sp ? sp.getSpanStart(mInlineMarker) : -1;
+                int userEnd = inlineStart >= 0 ? inlineStart : s.length();
+                mAllowInlineAutocomplete = (a > c) && (st + c >= userEnd);
+            }
             @Override public void onTextChanged(CharSequence s, int st, int b, int c) {}
             @Override public void afterTextChanged(Editable s) {
                 if (mSuppressText || !mOpen) return;
+                stripInlineCompletion(s);
                 String q = s.toString();
                 mLastEditMs = SystemClock.uptimeMillis();
                 mShowCurrentPageCard = mCurrentPageTab != null && q.isEmpty();
                 updateClearVisibility(q);
                 runAutocomplete(q);
             }
+        });
+        input.setOnKeyListener((v, keyCode, event) -> {
+            if (keyCode == KeyEvent.KEYCODE_DEL && event.getAction() == KeyEvent.ACTION_DOWN
+                    && mInput != null && hasInlineCompletion(mInput.getText())) {
+                mAllowInlineAutocomplete = false;
+                Editable ed = mInput.getText();
+                stripInlineCompletion(ed);
+                String q = ed.toString();
+                updateClearVisibility(q);
+                runAutocomplete(q);
+                return true;
+            }
+            return false;
         });
         input.setOnEditorActionListener((v, actionId, event) -> {
             if (actionId == EditorInfo.IME_ACTION_GO || actionId == EditorInfo.IME_ACTION_SEARCH
@@ -546,6 +571,18 @@ public final class BoneSearchController implements AutocompleteController.OnSugg
             return false;
         });
         input.setOnClickListener(v -> {
+            if (mOpen && mInput != null && hasInlineCompletion(mInput.getText())) {
+                Editable ed = mInput.getText();
+                int st = ed.getSpanStart(mInlineMarker);
+                if (st >= 0 && mInput.getSelectionStart() > st) {
+                    // User tapped inside the autocompleted suffix -> accept it as editable text.
+                    mAllowInlineAutocomplete = false;
+                    clearInlineSpansOnly(ed);
+                    String q = ed.toString();
+                    updateClearVisibility(q);
+                    runAutocomplete(q);
+                }
+            }
             if (mOpen && !kbShowing()) {
                 mKbHiddenByScroll = false;
                 requestKeyboardNow();
@@ -740,8 +777,8 @@ public final class BoneSearchController implements AutocompleteController.OnSugg
         if (query.isEmpty()) {
             mAutocomplete.startZeroSuggest(wc, input);
         } else {
-            int cursor = mInput != null ? mInput.getSelectionEnd() : query.length();
-            mAutocomplete.start(wc, input, cursor, false);
+            int cursor = mInput != null ? Math.min(mInput.getSelectionEnd(), query.length()) : query.length();
+            mAutocomplete.start(wc, input, Math.max(0, cursor), !mAllowInlineAutocomplete);
         }
     }
 
@@ -764,11 +801,80 @@ public final class BoneSearchController implements AutocompleteController.OnSugg
             if (currentUrl != null && !currentUrl.isEmpty() && currentUrl.equals(m.getUrl())) continue;
             mMatches.add(m);
         }
+        applyInlineAutocomplete(result);
         if (mAdapter != null) mAdapter.notifyDataSetChanged();
     }
 
+    private boolean hasInlineCompletion(@Nullable Editable ed) {
+        return ed != null && ed.getSpanStart(mInlineMarker) >= 0;
+    }
+
+    private void clearInlineSpansOnly(Editable ed) {
+        ed.removeSpan(mInlineMarker);
+        if (mInlineFgSpan != null) ed.removeSpan(mInlineFgSpan);
+        if (mInlineBgSpan != null) ed.removeSpan(mInlineBgSpan);
+    }
+
+    private void stripInlineCompletion(Editable ed) {
+        int st = ed.getSpanStart(mInlineMarker);
+        int en = ed.getSpanEnd(mInlineMarker);
+        clearInlineSpansOnly(ed);
+        if (st >= 0 && en > st && en <= ed.length()) {
+            boolean prev = mSuppressText;
+            mSuppressText = true;
+            ed.delete(st, en);
+            mSuppressText = prev;
+        }
+    }
+
+    private String pureUserText() {
+        if (mInput == null) return "";
+        Editable ed = mInput.getText();
+        int st = ed.getSpanStart(mInlineMarker);
+        return st >= 0 ? ed.subSequence(0, st).toString() : ed.toString();
+    }
+
+    private void applyInlineAutocomplete(AutocompleteResult result) {
+        if (mInput == null || !mOpen) return;
+        Editable ed = mInput.getText();
+        String userText = pureUserText();
+        if (!mAllowInlineAutocomplete || userText.isEmpty() || !userText.equals(mLastQuery)) {
+            if (hasInlineCompletion(ed)) stripInlineCompletion(ed);
+            return;
+        }
+        int selStart = mInput.getSelectionStart();
+        int selEnd = mInput.getSelectionEnd();
+        if (selStart != selEnd || selStart != userText.length()) return;
+
+        AutocompleteMatch def = result.getDefaultMatch();
+        String auto = def != null ? def.getInlineAutocompletion() : "";
+        if (TextUtils.isEmpty(auto)) {
+            if (hasInlineCompletion(ed)) stripInlineCompletion(ed);
+            return;
+        }
+        int curSt = ed.getSpanStart(mInlineMarker);
+        int curEn = ed.getSpanEnd(mInlineMarker);
+        if (curSt == userText.length() && curEn == ed.length()
+                && TextUtils.equals(ed.subSequence(curSt, curEn), auto)) {
+            return;
+        }
+        boolean prev = mSuppressText;
+        mSuppressText = true;
+        stripInlineCompletion(ed);
+        int st = ed.length();
+        ed.append(auto);
+        int en = ed.length();
+        mInlineFgSpan = new ForegroundColorSpan(mTheme.subInk);
+        mInlineBgSpan = new BackgroundColorSpan(mTheme.dark ? 0x2EFFFFFF : 0x1A000000);
+        ed.setSpan(mInlineMarker, st, en, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        ed.setSpan(mInlineFgSpan, st, en, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        ed.setSpan(mInlineBgSpan, st, en, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        mInput.setSelection(st);
+        mSuppressText = prev;
+    }
+
     private void submitCurrentInput() {
-        String raw = mInput != null ? mInput.getText().toString().trim() : "";
+        String raw = pureUserText().trim();
         if (raw.isEmpty()) { dismissSearch(); return; }
         AutocompleteMatch match = null;
         int idx = 0;
@@ -958,6 +1064,13 @@ public final class BoneSearchController implements AutocompleteController.OnSugg
             int matchIdx = position - (mShowCurrentPageCard ? 1 : 0);
             if (matchIdx < 0 || matchIdx >= mMatches.size()) return;
             AutocompleteMatch match = mMatches.get(matchIdx);
+            boolean isDefaultEnter = !mLastQuery.isEmpty() && matchIdx == 0 && match.allowedToBeDefaultMatch();
+            if (isDefaultEnter) {
+                int defBg = t.incognito ? 0xFF2D2144 : (t.dark ? 0xFF262634 : 0xFFF3F5FA);
+                int defRim = t.incognito ? 0x66A78BFA : (t.dark ? 0x48FFFFFF : 0x33000000);
+                h.card.setBackground(BoneUiKit.ripple(defBg, defRim, Math.max(1, t.dp(1.2f)),
+                        t.dp(BoneTheme.CONTROL_RADIUS_DP), t.ripple));
+            }
 
             boolean swap = match.shouldSwapContentsAndDescription();
             CharSequence primary = swap
@@ -989,6 +1102,7 @@ public final class BoneSearchController implements AutocompleteController.OnSugg
             } else if (match.isSearchSuggestion() && !match.isWhatYouTyped()) {
                 h.actions.addView(actionBtn(Glyph.REFINE, "Refine query", () -> {
                     if (mInput == null) return;
+                    mAllowInlineAutocomplete = false;
                     String fill = match.getFillIntoEdit();
                     if (!fill.endsWith(" ")) fill = fill + " ";
                     mInput.setText(fill);
@@ -996,6 +1110,9 @@ public final class BoneSearchController implements AutocompleteController.OnSugg
                     mKbHiddenByScroll = false;
                     requestKeyboardNow();
                 }));
+            } else if (isDefaultEnter) {
+                h.actions.addView(BoneUiKit.iconView(mActivity, t, Glyph.CHEVRON_RIGHT, 15f, 1.9f, t.subInk),
+                        BoneUiKit.lp(t.dp(34), t.dp(40)));
             }
 
             h.card.setOnClickListener(v -> openMatch(match, matchIdx));

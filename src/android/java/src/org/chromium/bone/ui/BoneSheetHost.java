@@ -9,7 +9,9 @@ import android.app.Dialog;
 import android.content.Context;
 import android.graphics.Insets;
 import android.graphics.Outline;
+import android.graphics.RectF;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.InsetDrawable;
 import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
@@ -239,6 +241,9 @@ public final class BoneSheetHost {
     private final BoneMotion.Spring mSheetY = new BoneMotion.Spring(0f, 0.5f);
     private final BoneUiKit.SpringDriver mSpringDriver;
     private final int[] mLoc = new int[2];
+    private final RectF mMorphRect = new RectF();
+    private float mMorphRadius;
+    private boolean mMorphActive;
 
     private int mNavBottomPx, mImeBottomPx;
     private boolean mExpanded, mDismissing, mDismissPending, mDockHandedOff, mPresented;
@@ -267,17 +272,27 @@ public final class BoneSheetHost {
         mSheet.setOrientation(LinearLayout.VERTICAL);
         mSheet.setClickable(true);
         float r = (floating ? 26f : BoneTheme.SHEET_TOP_RADIUS_DP) * t.dp;
+        int st = t.hairlinePx();
         mSheetBg = new GradientDrawable();
         mSheetBg.setColor(t.sheetBg);
         mSheetBg.setCornerRadii(floating
                 ? new float[] {r, r, r, r, r, r, r, r}
                 : new float[] {r, r, r, r, 0, 0, 0, 0});
-        mSheetBg.setStroke(t.hairlinePx(), t.sheetRim);
-        mSheet.setBackground(mSheetBg);
+        mSheetBg.setStroke(st, t.sheetRim);
+        // For docked full-width sheets, push left/right/bottom stroke outside bounds so ONLY the top edge
+        // has a rim — zero light leaking along left, right, or bottom screen edges.
+        mSheet.setBackground(floating ? mSheetBg : new InsetDrawable(mSheetBg, -st, 0, -st, -st));
         mSheet.setElevation(t.dp(floating ? 16f : BoneTheme.SHEET_ELEVATION_DP));
         mSheet.setOutlineProvider(new ViewOutlineProvider() {
             @Override public void getOutline(View v, Outline o) {
-                o.setRoundRect(0, 0, v.getWidth(), v.getHeight() + (floating ? 0 : Math.round(r)), r);
+                if (mMorphActive && mMorphRect.width() > 1f && mMorphRect.height() > 1f) {
+                    o.setRoundRect(
+                            Math.round(mMorphRect.left), Math.round(mMorphRect.top),
+                            Math.round(mMorphRect.right), Math.round(mMorphRect.bottom),
+                            mMorphRadius);
+                } else {
+                    o.setRoundRect(0, 0, v.getWidth(), v.getHeight() + (floating ? 0 : Math.round(r)), r);
+                }
             }
         });
         mSheet.setClipToOutline(true);
@@ -451,10 +466,42 @@ public final class BoneSheetHost {
                 mSheetY.pos(), maxExpand, closedY(), restH, anchored, mDismissPending);
         mSheet.setTranslationY(pose.translationY());
         mScrim.setAlpha(pose.scrimAlpha());
-        float cardA = anchored ? pose.cardAlpha() : 1f;
-        mSheetBg.setAlpha(Math.round(255f * cardA));
-        mSheet.setElevation((mFloating ? 16f : BoneTheme.SHEET_ELEVATION_DP) * mTheme.dp * cardA);
-        if (mHandleHit != null) mHandleHit.setAlpha(cardA);
+
+        if (anchored && mSheet.getWidth() > 0 && mSheet.getHeight() > 0 && pose.scrimAlpha() < 0.995f) {
+            // Physically contract the solid card frame smoothly into the dock pill's bounds instead of
+            // ghost-fading a full-size rectangle into nothingness.
+            float morph = BoneMotion.smoothstep(0.05f, 0.96f, pose.scrimAlpha());
+            float openR = BoneTheme.SHEET_TOP_RADIUS_DP * mTheme.dp;
+            float pillR = (BoneBar.PILL_DP * 0.5f) * mTheme.dp;
+            float w = mSheet.getWidth();
+            float h = mSheet.getHeight();
+            float dockPadX = mTheme.dp(10);
+            float dockT = Math.max(0f, mDelegate.dockTopInSheetPx() - mTheme.dp(2));
+            float dockB = Math.min(h, dockT + mTheme.dp(BoneBar.PILL_DP + 4));
+
+            mMorphRect.set(
+                    BoneMotion.lerp(dockPadX, 0f, morph),
+                    BoneMotion.lerp(dockT, 0f, morph),
+                    BoneMotion.lerp(w - dockPadX, w, morph),
+                    BoneMotion.lerp(dockB, h + openR, morph));
+            mMorphRadius = BoneMotion.lerp(pillR, openR, morph);
+            mMorphActive = true;
+            mSheet.invalidateOutline();
+
+            // Keep sheet background SOLID until it has nearly finished tucking behind the dock pill.
+            float tailFade = BoneMotion.smoothstep(0.01f, 0.16f, pose.scrimAlpha());
+            mSheetBg.setAlpha(Math.round(255f * tailFade));
+            mSheet.setElevation(BoneTheme.SHEET_ELEVATION_DP * mTheme.dp * tailFade);
+            if (mHandleHit != null) mHandleHit.setAlpha(BoneMotion.smoothstep(0.55f, 0.92f, pose.scrimAlpha()));
+        } else {
+            if (mMorphActive) {
+                mMorphActive = false;
+                mSheet.invalidateOutline();
+            }
+            mSheetBg.setAlpha(255);
+            mSheet.setElevation((mFloating ? 16f : BoneTheme.SHEET_ELEVATION_DP) * mTheme.dp);
+            if (mHandleHit != null) mHandleHit.setAlpha(1f);
+        }
         mDelegate.onPoseChanged(pose, mSheetY.pos(), maxExpand);
     }
 
@@ -541,7 +588,8 @@ public final class BoneSheetHost {
                     if (!mDragging && Math.abs(dy) > mSlop) { startDrag(ev); dy = 0f; }
                     if (mDragging) {
                         mVel.add(ev.getRawY(), ev.getEventTime());
-                        mSheetY.set(mStartY + dy);
+                        float minY = mDelegate.allowExpandDrag() ? -mDelegate.maxExpandPx() : 0f;
+                        mSheetY.set(Math.max(minY, mStartY + dy));
                         applyPose();
                     }
                     return true;
