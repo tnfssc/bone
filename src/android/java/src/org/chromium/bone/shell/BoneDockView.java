@@ -5,14 +5,12 @@
 package org.chromium.bone.shell;
 
 import android.content.Context;
-import android.content.res.ColorStateList;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.Rect;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
-import android.graphics.drawable.RippleDrawable;
 import android.text.TextUtils;
 import android.util.TypedValue;
 import android.view.Gravity;
@@ -63,8 +61,6 @@ public final class BoneDockView extends LinearLayout {
     private final ImageButton mNavBtn, mMenuBtn, mPlusBtn;
     private final FrameLayout mDomainSlot;
     private final DomainRow mCurRow, mIncRow;
-    private final RippleDrawable mPlusRipple;
-    private final RippleDrawable[] mRipples;
     private final BoneIconDrawable mReloadIc, mStopIc, mFwdIc, mMenuIc, mPlusIc;
 
     private int mNavState = BoneBar.NAV_RELOAD, mTabCount;
@@ -114,11 +110,9 @@ public final class BoneDockView extends LinearLayout {
         mPlusIc = new BoneIconDrawable(mDp, Glyph.PLUS, 22f, 2.1f);
 
         int btnW = Math.round(42 * mDp);
-        RippleDrawable tabsR = pillRipple(true), navR = pillRipple(true), menuR = pillRipple(true);
-        mRipples = new RippleDrawable[] {tabsR, navR, menuR};
 
         FrameLayout tabsBtn = new FrameLayout(ctx);
-        tabsBtn.setBackground(tabsR);
+        tabsBtn.setBackground(null);
         tabsBtn.setClickable(true);
         tabsBtn.setContentDescription("Tabs");
         tabsBtn.setOnClickListener(v -> l.onTabs());
@@ -133,9 +127,9 @@ public final class BoneDockView extends LinearLayout {
         tabsBtn.addView(mTabsLabel, new FrameLayout.LayoutParams(box, box, Gravity.CENTER));
         tabsBtn.setLayoutParams(BoneUiKit.lp(btnW, -1));
 
-        mNavBtn = iconBtn(ctx, mReloadIc, "Reload", btnW, navR);
+        mNavBtn = iconBtn(ctx, mReloadIc, "Reload", btnW, null);
         mNavBtn.setOnClickListener(v -> l.onNav());
-        mMenuBtn = iconBtn(ctx, mMenuIc, "Control Center", btnW, menuR);
+        mMenuBtn = iconBtn(ctx, mMenuIc, "Control Center", btnW, null);
         mMenuBtn.setOnClickListener(l::onMenu);
 
         mDomainSlot = new FrameLayout(ctx);
@@ -165,8 +159,7 @@ public final class BoneDockView extends LinearLayout {
         glassLp.setMarginEnd(Math.round(8 * mDp));
         addView(mGlassPill, glassLp);
 
-        mPlusRipple = new RippleDrawable(ColorStateList.valueOf(0x33FFFFFF), mPlusBg, BoneUiKit.oval(Color.WHITE, 0, 0));
-        mPlusBtn = iconBtn(ctx, mPlusIc, "New tab", hPx, mPlusRipple);
+        mPlusBtn = iconBtn(ctx, mPlusIc, "New tab", hPx, mPlusBg);
         mPlusBtn.setElevation(8f * mDp);
         mPlusBtn.setOutlineProvider(BoneUiKit.OVAL_OUTLINE);
         mPlusBtn.setOnClickListener(v -> l.onPlus());
@@ -178,7 +171,7 @@ public final class BoneDockView extends LinearLayout {
         mCurRow.bind(mCurrent);
     }
 
-    private ImageButton iconBtn(Context ctx, Drawable ic, String desc, int w, Drawable bg) {
+    private ImageButton iconBtn(Context ctx, Drawable ic, String desc, int w, @Nullable Drawable bg) {
         ImageButton b = new ImageButton(ctx);
         b.setImageDrawable(ic);
         b.setScaleType(ImageView.ScaleType.CENTER);
@@ -187,13 +180,6 @@ public final class BoneDockView extends LinearLayout {
         b.setBackground(bg);
         b.setLayoutParams(BoneUiKit.lp(w, -1));
         return b;
-    }
-
-    private RippleDrawable pillRipple(boolean circle) {
-        GradientDrawable mask = circle
-                ? BoneUiKit.oval(Color.WHITE, 0, 0)
-                : BoneUiKit.roundedRect(Color.WHITE, 0, 0, 100f * mDp);
-        return new RippleDrawable(ColorStateList.valueOf(0x28FFFFFF), null, mask);
     }
 
     @Override public boolean shouldDelayChildPressedState() { return true; }
@@ -313,15 +299,11 @@ public final class BoneDockView extends LinearLayout {
         mCurRow.setTextColor(mIconColor);
         mIncRow.setTextColor(mIconColor);
 
-        ColorStateList rip = ColorStateList.valueOf(mDarkPill ? 0x26FFFFFF : 0x1A000000);
-        for (RippleDrawable r : mRipples) r.setColor(rip);
-
         Context ctx = getContext();
         mPlusBg.setColor(BoneTheme.buttonFill(ctx, mDarkPill, mIncognito));
         mPlusBg.setStroke(Math.max(1, Math.round(0.75f * mDp)), BoneTheme.buttonStroke(ctx, mDarkPill, mIncognito));
         int plusInk = BoneTheme.iconOnButton(ctx, mDarkPill, mIncognito);
         mPlusIc.setColor(plusInk);
-        mPlusRipple.setColor(ColorStateList.valueOf(plusInk == Color.WHITE ? 0x33FFFFFF : 0x1A000000));
         invalidate();
     }
 

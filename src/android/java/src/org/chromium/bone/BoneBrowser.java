@@ -388,14 +388,9 @@ public final class BoneBrowser implements BoneChromeView.Host {
                 || (tab == null && mActivity.areTabModelsInitialized()
                         && mActivity.getTabModelSelector().isIncognitoSelected());
         BoneBar.setIncognito(mToolbar, inc);
-        if (inc) {
-            mChromeView.dock().setThemeColors(BoneDockView.PRIVATE_GLASS, true);
-            return;
-        }
-        int up = tab == mTabProvider.get() ? BoneBar.pillColor(mToolbar) : Color.TRANSPARENT;
-        int col = Color.alpha(up) >= 220 && (tab == null || !isEmptyState(tab)) ? up
+        int col = inc ? BoneDockView.PRIVATE_GLASS
                 : (BoneTheme.isNightMode(mActivity) ? BoneDockView.DARK_GLASS : BoneDockView.LIGHT_GLASS);
-        mChromeView.dock().setThemeColors(col, false);
+        mChromeView.dock().setThemeColors(col, inc);
     }
 
     private BoneDockView.@Nullable TabPreview previewFor(@Nullable Tab tab) {

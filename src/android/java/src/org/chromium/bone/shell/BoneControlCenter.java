@@ -19,6 +19,7 @@ import org.chromium.bone.BoneBar;
 import org.chromium.bone.BoneBrowser;
 import org.chromium.bone.BoneDownloadsSheet;
 import org.chromium.bone.BoneHistorySheet;
+import org.chromium.bone.BoneSettings;
 import org.chromium.bone.motion.BoneMotion;
 import org.chromium.bone.switcher.BonePinStore;
 import org.chromium.bone.ui.BoneIconDrawable;
@@ -33,7 +34,6 @@ import org.chromium.chrome.browser.app.ChromeActivity;
 import org.chromium.chrome.browser.desktop_site.DesktopSiteUtils;
 import org.chromium.chrome.browser.night_mode.WebContentsDarkModeController;
 import org.chromium.chrome.browser.profiles.Profile;
-import org.chromium.chrome.browser.settings.SettingsNavigationFactory;
 import org.chromium.chrome.browser.share.ShareDelegate;
 import org.chromium.chrome.browser.tab.Tab;
 import org.chromium.chrome.browser.tab.TabUtils;
@@ -198,8 +198,7 @@ public final class BoneControlCenter {
                 () -> dismissAnimated(() -> mActivity.onOptionsItemSelected(R.id.find_in_page_id, null))));
         rows.add(new RowSpec(Glyph.HISTORY, "History", true, this::openHistory));
         rows.add(new RowSpec(Glyph.DOWNLOADS, "Downloads", true, this::openDownloads));
-        rows.add(new RowSpec(Glyph.SETTINGS, "Settings", true,
-                () -> dismissAnimated(() -> SettingsNavigationFactory.createSettingsNavigation().startSettings(mActivity))));
+        rows.add(new RowSpec(Glyph.SETTINGS, "Settings", true, this::openSettings));
         mHomeContent.addView(buildList(ca, rows), BoneUiKit.lp(-1, -2));
 
         // 5. Upward-expandable tray.
@@ -252,6 +251,11 @@ public final class BoneControlCenter {
         mPageStack.push(BoneDownloadsSheet.createPage(mActivity, resolveProfile(mActivity, mTab), mPageStack::pop));
     }
 
+    private void openSettings() {
+        mPageStack.push(BoneSettings.createPage(
+                mActivity, resolveProfile(mActivity, mTab), mPageStack::pop, this::dismissAnimated));
+    }
+
     private void runIfHome(@Nullable Runnable after) {
         if (!mSheetHost.isDismissing() && !mPageStack.hasSubPage()) dismissAnimated(after);
     }
@@ -274,8 +278,9 @@ public final class BoneControlCenter {
                 return mPageStack.getTop() + mBodyScroll.getTop() + mBody.getPaddingTop() - mBodyScroll.getScrollY();
             }
             @Override public boolean isDockAnchored() { return mPageStack.isAtHome(); }
+            @Override public boolean allowExpandDrag() { return mPageStack.isAtHome(); }
             @Override public float maxExpandPx() {
-                if (!mPageStack.isAtHome()) return 0f;
+                if (!mPageStack.isAtHome() && mImeBottomPx > 0) return 0f;
                 return Math.max(0f, mExtraHeightPx - Math.max(0, mBody.getHeight() - mPageStack.getHeight()));
             }
             @Override public void onPoseChanged(BoneMotion.SheetPose p, float sheetY, float maxE) {

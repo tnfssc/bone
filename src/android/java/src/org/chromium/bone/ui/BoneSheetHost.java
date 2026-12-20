@@ -52,6 +52,7 @@ public final class BoneSheetHost {
         default int sourceDockScreenY() { return -1; }
         default int dockTopInSheetPx() { return 0; }
         default boolean isDockAnchored() { return false; }
+        default boolean allowExpandDrag() { return true; }
         default float maxExpandPx() { return 0f; }
         default void onPoseChanged(BoneMotion.SheetPose pose, float sheetY, float maxExpandPx) {}
         default void onInsetsChanged(int sideL, int sideR, int navB, int imeB) {}
@@ -287,7 +288,7 @@ public final class BoneSheetHost {
             pill.setBackground(BoneUiKit.roundedRect(t.handle, 0, 0, t.dp(2)));
             mHandleHit.addView(pill, new FrameLayout.LayoutParams(t.dp(36), t.dp(4), Gravity.CENTER));
             mHandleHit.setOnClickListener(v -> {
-                if (dockAnchoredMode) setExpanded(!mExpanded);
+                if (dockAnchoredMode && mDelegate.allowExpandDrag()) setExpanded(!mExpanded);
                 else dismissAnimated(null);
             });
             LinearLayout.LayoutParams hLp = BoneUiKit.lp(t.dp(96), t.dp(18));
@@ -517,11 +518,11 @@ public final class BoneSheetHost {
                 case MotionEvent.ACTION_MOVE -> {
                     float dx = ev.getRawX() - mDownX, dy = ev.getRawY() - mDownY;
                     mVel.add(ev.getRawY(), ev.getEventTime());
-                    float maxE = mDelegate.maxExpandPx();
+                    float maxE = mDelegate.allowExpandDrag() ? mDelegate.maxExpandPx() : 0f;
                     if (Math.abs(dy) > mSlop && Math.abs(dy) > Math.abs(dx) * 1.15f
                             && ((dy > 0f && !canScroll(-1))
                                     || (dy < 0f && maxE > 0f && mSheetY.pos() > -maxE)
-                                    || (dy < 0f && !canScroll(1)))) {
+                                    || (dy < 0f && !canScroll(1) && mDelegate.allowExpandDrag()))) {
                         startDrag(ev);
                         return true;
                     }
@@ -556,12 +557,17 @@ public final class BoneSheetHost {
                             return true;
                         }
                         float dist = Math.max(mTheme.dp(100), (mSheet.getHeight() - maxE) * 0.24f);
-                        int act = BoneMotion.resolveSheetRelease(mSheetY.pos(), vy, maxE, dist, mExpanded, mTheme.dp);
+                        int act = BoneMotion.resolveSheetRelease(
+                                mSheetY.pos(), vy, mDelegate.allowExpandDrag() ? maxE : 0f, dist,
+                                mDelegate.allowExpandDrag() && mExpanded, mTheme.dp);
                         if (act == BoneMotion.RELEASE_DISMISS) {
                             boolean anchored = mDockAnchoredMode && mDelegate.isDockAnchored();
                             startDismiss(null, anchored
                                     ? Math.max(0f, Math.min(vy, mTheme.dp(1600)))
                                     : Math.max(vy, mTheme.dp(900)));
+                        } else if (!mDelegate.allowExpandDrag()) {
+                            mSheetY.to(mExpanded ? -maxE : 0f, vy);
+                            mSpringDriver.start();
                         } else {
                             mExpanded = act == BoneMotion.RELEASE_EXPAND;
                             mSheetY.to(mExpanded ? -maxE : 0f, vy);
