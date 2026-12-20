@@ -5,6 +5,7 @@
 package org.chromium.bone;
 
 import android.app.Activity;
+import android.content.Context;
 import android.graphics.Color;
 import android.view.View;
 
@@ -69,7 +70,7 @@ import java.util.WeakHashMap;
 /** Activity shell coordinator wiring Bone's floating dock, search, Control Center, QR, & empty state. */
 @NullMarked
 public final class BoneBrowser implements BoneChromeView.Host {
-    private static final String EMPTY_STATE_URL = "chrome-native://newtab/";
+    public static final String EMPTY_STATE_URL = "chrome-native://newtab/";
     private static final WeakHashMap<Activity, BoneBrowser> sBrowsers = new WeakHashMap<>();
 
     private final ChromeActivity mActivity;
@@ -118,11 +119,11 @@ public final class BoneBrowser implements BoneChromeView.Host {
     private final GestureStateListener mScrollListener = new GestureStateListener() {
         @Override public void onScrollStarted(int y, int extentY, boolean up) {
             if (mChromeView == null) return;
-            if (!up && y > 0) mChromeView.setScrollCollapsed(true);
+            if (!up && extentY > 0) mChromeView.setScrollCollapsed(true);
             else if (up) mChromeView.setScrollCollapsed(false);
         }
         @Override public void onVerticalScrollDirectionChanged(boolean up, float ratio) {
-            if (mChromeView != null) mChromeView.setScrollCollapsed(!up && ratio > 0.01f);
+            if (mChromeView != null) mChromeView.setScrollCollapsed(!up);
         }
         @Override public void onScrollEnded(int y, int extentY) {
             if (mChromeView != null && y <= 24) mChromeView.setScrollCollapsed(false);
@@ -248,7 +249,10 @@ public final class BoneBrowser implements BoneChromeView.Host {
             @Override public void onStartedShowing(@LayoutType int type) {
                 if (type != LayoutType.BROWSING) {
                     dismissControlCenter();
-                    if (mSearch != null) mSearch.cancelPendingSearch();
+                    if (mSearch != null) {
+                        if (mSearch.isOpen()) mSearch.dismissSearch();
+                        else mSearch.cancelPendingSearch();
+                    }
                 }
                 if (type == LayoutType.TOOLBAR_SWIPE) {
                     BoneThumbnails.capture(mActivity.getTabContentManager(), currentTab());
@@ -320,7 +324,7 @@ public final class BoneBrowser implements BoneChromeView.Host {
         boolean hasClip = clip != null && !clip.trim().isEmpty();
         if (!hasWeb && !hasClip) return false;
         BoneUiKit.hapticTick(anchor);
-        BoneMenu menu = new BoneMenu(mActivity);
+        BoneMenu menu = new BoneMenu(mActivity).incognito(t != null && t.isIncognitoBranded());
         if (hasWeb && t != null) {
             menu.header(BoneFormatters.stripWww(t.getUrl().getHost()));
             menu.add(Glyph.COPY, "Copy Link", () -> {
@@ -333,8 +337,8 @@ public final class BoneBrowser implements BoneChromeView.Host {
                 ShareDelegate sd = mActivity.getShareDelegateSupplier().get();
                 if (sd != null) sd.share(t, false, ShareDelegate.ShareOrigin.OVERFLOW_MENU);
             });
-            if (!t.isIncognitoBranded() && !t.isNativePage()) {
-                boolean pinned = BonePinStore.isTabPinned(t);
+            boolean pinned = BonePinStore.isTabPinned(t);
+            if (!t.isIncognitoBranded() && (!t.isNativePage() || pinned)) {
                 menu.add(Glyph.PIN, pinned ? "Unpin Tab" : "Pin Tab", () -> {
                     if (t.isDestroyed()) return;
                     BonePinStore.togglePin(t);
@@ -344,7 +348,7 @@ public final class BoneBrowser implements BoneChromeView.Host {
         }
         if (hasClip && clip != null) {
             String query = clip.trim();
-            menu.add(Glyph.FIND, "Paste & Go", () -> openSearch(false, query));
+            menu.add(Glyph.PASTE, "Paste & Go", () -> openSearch(false, query));
         }
         menu.show(anchor);
         return true;
@@ -380,7 +384,11 @@ public final class BoneBrowser implements BoneChromeView.Host {
     private void syncDockTheme() {
         if (mChromeView == null) return;
         Tab tab = displayTab();
-        if (tab != null && tab.isIncognitoBranded()) {
+        boolean inc = (tab != null && tab.isIncognitoBranded())
+                || (tab == null && mActivity.areTabModelsInitialized()
+                        && mActivity.getTabModelSelector().isIncognitoSelected());
+        BoneBar.setIncognito(mToolbar, inc);
+        if (inc) {
             mChromeView.dock().setThemeColors(BoneDockView.PRIVATE_GLASS, true);
             return;
         }
@@ -393,14 +401,15 @@ public final class BoneBrowser implements BoneChromeView.Host {
     private BoneDockView.@Nullable TabPreview previewFor(@Nullable Tab tab) {
         if (tab == null || tab.isDestroyed() || tab.isClosing()) return null;
         String lbl = labelForTab(tab);
+        boolean hasPage = !lbl.isEmpty() && BoneControlCenter.isWebPage(tab);
         int sec = BoneChromeView.SECURITY_OK;
-        if (!lbl.isEmpty() && !tab.isNativePage() && tab.getWebContents() != null) {
+        if (hasPage && tab.getWebContents() != null) {
             int lv = SecurityStateModel.getSecurityLevelForWebContents(tab.getWebContents());
             sec = lv == ConnectionSecurityLevel.DANGEROUS ? BoneChromeView.SECURITY_DANGEROUS
                     : (lv == ConnectionSecurityLevel.WARNING ? BoneChromeView.SECURITY_WARNING : BoneChromeView.SECURITY_OK);
         }
         return new BoneDockView.TabPreview(
-                lbl, true, sec, BoneControlCenter.isAdShieldActive(tab), BonePinStore.isTabPinned(tab));
+                lbl, hasPage, sec, BoneControlCenter.isAdShieldActive(tab), BonePinStore.isTabPinned(tab));
     }
 
     private void onSwitcherProgress(
@@ -542,10 +551,11 @@ public final class BoneBrowser implements BoneChromeView.Host {
     private void openControlCenter() {
         if (mActivity.isActivityFinishingOrDestroyed()) return;
         dismissControlCenter();
-        mControlCenter = BoneControlCenter.show(
+        BoneControlCenter[] ref = new BoneControlCenter[1];
+        ref[0] = BoneControlCenter.show(
                 mActivity, currentTab(), mChromeView != null ? mChromeView.dock() : null,
                 new BoneControlCenter.Host() {
-                    @Override public void onDockHandoff(boolean t) { if (mChromeView != null) mChromeView.setControlCenterOpen(t); }
+                    @Override public void onDockHandoff(boolean t) { if (mControlCenter == ref[0] && mChromeView != null) mChromeView.setControlCenterOpen(t); }
                     @Override public void onPinsChanged() { updateChrome(); updateTabCount(); }
                     @Override public void onTabs() { toggleSwitcher(); }
                     @Override public void onDomainTap() { openSearch(false, null); }
@@ -553,8 +563,14 @@ public final class BoneBrowser implements BoneChromeView.Host {
                     @Override public void onPlus() { openSearch(true, null); }
                     @Override public void onMenu(View a) {}
                     @Override public void onScanQr() { openQrScanner(); }
-                    @Override public void onDismissed() { mControlCenter = null; if (mChromeView != null) mChromeView.setControlCenterOpen(false); }
+                    @Override public void onDismissed() {
+                        if (mControlCenter == ref[0]) {
+                            mControlCenter = null;
+                            if (mChromeView != null) mChromeView.setControlCenterOpen(false);
+                        }
+                    }
                 });
+        mControlCenter = ref[0];
     }
 
     private void openQrScanner() { BoneQrScanner.open(mActivity, mActivity.getWindowAndroid(), this::openScanned); }
@@ -609,6 +625,12 @@ public final class BoneBrowser implements BoneChromeView.Host {
     static boolean isIncognitoEnabled(TabModelSelector sel) {
         Profile p = sel.getModel(false).getProfile();
         return p != null && IncognitoUtils.isIncognitoModeEnabled(p);
+    }
+
+    public static void openSearchFromContext(Context ctx) {
+        Activity a = org.chromium.base.ContextUtils.activityFromContext(ctx);
+        BoneBrowser b = a != null ? sBrowsers.get(a) : null;
+        if (b != null) b.openSearch(false, null);
     }
 
     public static void openSearchFrom(TabModelSelector sel, boolean inc) {
@@ -698,7 +720,8 @@ public final class BoneBrowser implements BoneChromeView.Host {
             m.getTabRemover().closeTabs(TabClosureParams.closeTab(tab).allowUndo(false).recommendedNextTab(next).build(), false);
             openSearch(true, null);
         } else if ((type == TabLaunchType.FROM_LAUNCHER_SHORTCUT || type == TabLaunchType.FROM_CHROME_UI)
-                && currentTab() == tab && mLayouts.getActiveLayoutType() != LayoutType.BONE_SWITCHER) {
+                && currentTab() == tab && mLayouts.getActiveLayoutType() != LayoutType.BONE_SWITCHER
+                && (mSearch == null || !mSearch.isOpen())) {
             openSearch(true, null);
         }
         updateTabCount();

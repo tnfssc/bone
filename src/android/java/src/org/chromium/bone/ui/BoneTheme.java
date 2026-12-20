@@ -19,7 +19,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
 public final class BoneTheme {
     private static final String PREFS = "bone_prefs_v1";
     private static final String KEY_ACCENT = "accent_id";
-    private static final int PRIVATE_GLASS = 0xD8352552;
+    private static final int PRIVATE_GLASS = 0xF01E162C;
     private static final int PRIVATE_TINT = 0xFF8B5CF6;
     private static final int PRIVATE_HI = 0xFFA78BFA;
 
@@ -47,30 +47,39 @@ public final class BoneTheme {
     public static final float CARD_RADIUS_DP = 20f;
     public static final float CONTROL_RADIUS_DP = 16f;
     public static final float SHEET_ELEVATION_DP = 20f;
+    public static final float PILL_ELEVATION_DP = 8f;
 
     // [canvasBg, sheetBg, sheetRim, menuBg, cardBg, surfaceBg, surfaceBorder, hairline,
-    //  ink, subInk, ripple, scrim, handle, destructive, emerald, emeraldFill, emeraldStroke]
+    //  ink, subInk, ripple, scrim, scrimMenu, handle, destructive, emerald, emeraldFill,
+    //  emeraldStroke, warning, warningFill, dockGlass, dockRim, toastBg, toastRim, toastActionBg]
     private static final int[] PRIVATE = {
-        0xFF120D1C, 0xFF1A1426, 0x26C4B5FD, 0xFA201830, 0xFF231B33, 0xFF271F3A,
+        0xFF120D1C, 0xFF1A1426, 0x26C4B5FD, 0xFA201830, 0xFF231B33, 0xFF2B2140,
         0x24C4B5FD, 0x1CC4B5FD, 0xFFF5F5F8, 0xFFAFA4C8, 0x22FFFFFF, 0x7A000000,
-        0x42C4B5FD, 0xFFF87171, 0xFF34D399, 0x2222C55E, 0x5522C55E,
+        0x52000000, 0x42C4B5FD, 0xFFF87171, 0xFF34D399, 0x2222C55E,
+        0x5522C55E, 0xFFFBBF24, 0x24FBBF24, 0xF01E162C, 0x2EA78BFA,
+        0xF2201732, 0x2EC4B5FD, 0x28C4B5FD,
     };
     private static final int[] DARK = {
-        0xFF0D0D11, 0xFF15151A, 0x20FFFFFF, 0xFA1B1B22, 0xFF1E1E26, 0xFF23232C,
+        0xFF0D0D11, 0xFF15151A, 0x20FFFFFF, 0xFA1B1B22, 0xFF1E1E26, 0xFF252530,
         0x1AFFFFFF, 0x14FFFFFF, 0xFFF4F4F7, 0xFF9898A6, 0x20FFFFFF, 0x7A000000,
-        0x3AFFFFFF, 0xFFF87171, 0xFF34D399, 0x2222C55E, 0x5522C55E,
+        0x52000000, 0x3AFFFFFF, 0xFFF87171, 0xFF34D399, 0x2222C55E,
+        0x5522C55E, 0xFFFBBF24, 0x24FBBF24, 0xF018181E, 0x1FFFFFFF,
+        0xF218181F, 0x22FFFFFF, 0x22FFFFFF,
     };
     private static final int[] LIGHT = {
-        0xFFF2F2F6, 0xFFF5F5F8, 0x1A000000, 0xFAFFFFFF, 0xFFFFFFFF, 0xFFFFFFFF,
+        0xFFF2F2F6, 0xFFF5F5F8, 0x1A000000, 0xFAFFFFFF, 0xFFFFFFFF, 0xFFF1F1F6,
         0x14000000, 0x12000000, 0xFF151519, 0xFF6B6B76, 0x14000000, 0x52000000,
-        0x28000000, 0xFFDC2626, 0xFF15803D, 0x1816A34A, 0x4416A34A,
+        0x33000000, 0x28000000, 0xFFDC2626, 0xFF15803D, 0x1816A34A,
+        0x4416A34A, 0xFFB45309, 0x1AD97706, 0xF4F6F6FA, 0x18000000,
+        0xF218181F, 0x22FFFFFF, 0x22FFFFFF,
     };
 
     public final float dp;
     public final boolean dark, incognito;
     public final int canvasBg, sheetBg, sheetRim, menuBg, cardBg, surfaceBg, surfaceBorder;
-    public final int hairline, ink, subInk, ripple, scrim, handle, destructive;
-    public final int emerald, emeraldFill, emeraldStroke;
+    public final int hairline, ink, subInk, ripple, scrim, scrimMenu, handle, destructive;
+    public final int emerald, emeraldFill, emeraldStroke, warning, warningFill;
+    public final int dockGlass, dockRim, toastBg, toastRim, toastActionBg;
 
     private BoneTheme(float dp, boolean dark, boolean incognito) {
         this.dp = dp;
@@ -80,8 +89,10 @@ public final class BoneTheme {
         canvasBg = p[0]; sheetBg = p[1]; sheetRim = p[2]; menuBg = p[3];
         cardBg = p[4]; surfaceBg = p[5]; surfaceBorder = p[6]; hairline = p[7];
         ink = p[8]; subInk = p[9]; ripple = p[10]; scrim = p[11];
-        handle = p[12]; destructive = p[13]; emerald = p[14]; emeraldFill = p[15];
-        emeraldStroke = p[16];
+        scrimMenu = p[12]; handle = p[13]; destructive = p[14]; emerald = p[15];
+        emeraldFill = p[16]; emeraldStroke = p[17]; warning = p[18]; warningFill = p[19];
+        dockGlass = p[20]; dockRim = p[21]; toastBg = p[22]; toastRim = p[23];
+        toastActionBg = p[24];
     }
 
     public static BoneTheme resolve(Context ctx, boolean incognito) {
@@ -128,13 +139,13 @@ public final class BoneTheme {
     public static int buttonFill(Context ctx, boolean dark, boolean incognito) {
         Preset p = accent(ctx);
         if (incognito) return p.isGlass ? PRIVATE_GLASS : PRIVATE_TINT;
-        return p.isGlass ? (dark ? 0xEE1A1A20 : 0xF5F6F6FA) : p.color;
+        return p.isGlass ? (dark ? 0xF018181E : 0xF4F6F6FA) : p.color;
     }
 
     public static int buttonStroke(Context ctx, boolean dark, boolean incognito) {
         Preset p = accent(ctx);
-        if (incognito) return p.isGlass ? 0x44A78BFA : 0x28FFFFFF;
-        return p.isGlass ? (dark ? 0x22FFFFFF : 0x1A000000) : 0x26FFFFFF;
+        if (incognito) return p.isGlass ? 0x2EA78BFA : 0x28FFFFFF;
+        return p.isGlass ? (dark ? 0x1FFFFFFF : 0x18000000) : 0x26FFFFFF;
     }
 
     public static int iconOnButton(Context ctx, boolean dark, boolean incognito) {

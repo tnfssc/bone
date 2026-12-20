@@ -270,14 +270,23 @@ public final class BoneControlCenter {
         return new BoneSheetHost.Delegate() {
             @Override public @Nullable ScrollView activeScrollView() { return mPageStack.activeScrollView(mBodyScroll); }
             @Override public int sourceDockScreenY() { return mSourceDockScreenY; }
-            @Override public int dockTopInSheetPx() { return mPageStack.getTop() + mBodyScroll.getTop() + mBody.getPaddingTop(); }
+            @Override public int dockTopInSheetPx() {
+                return mPageStack.getTop() + mBodyScroll.getTop() + mBody.getPaddingTop() - mBodyScroll.getScrollY();
+            }
             @Override public boolean isDockAnchored() { return mPageStack.isAtHome(); }
             @Override public float maxExpandPx() {
+                if (!mPageStack.isAtHome()) return 0f;
                 return Math.max(0f, mExtraHeightPx - Math.max(0, mBody.getHeight() - mPageStack.getHeight()));
             }
             @Override public void onPoseChanged(BoneMotion.SheetPose p, float sheetY, float maxE) {
-                mExtraWrap.setAlpha(p.expandProgress());
-                mExtraWrap.setClickable(p.expandProgress() > 0.25f);
+                if (maxE <= 0.5f) {
+                    mExtraWrap.setAlpha(1f);
+                    mExtraWrap.setVisibility(View.VISIBLE);
+                } else {
+                    float ep = p.expandProgress();
+                    mExtraWrap.setAlpha(ep);
+                    mExtraWrap.setVisibility(ep > 0.04f ? View.VISIBLE : View.INVISIBLE);
+                }
                 mHomeContent.setAlpha(p.contentAlpha());
                 mPageStack.setActiveBottomPadding(subBottomPad());
             }
@@ -307,6 +316,7 @@ public final class BoneControlCenter {
 
     private LinearLayout actionPill(Context ctx, Glyph g, String label, TextView @Nullable [] outLabel, Runnable onClick) {
         LinearLayout p = BoneUiKit.row(ctx, Gravity.CENTER);
+        p.setPaddingRelative(mTheme.dp(10), 0, mTheme.dp(10), 0);
         p.setBackground(BoneUiKit.ripple(mTheme.surfaceBg, mTheme.surfaceBorder, mTheme.hairlinePx(), mTheme.dp(14), mTheme.ripple));
         p.setClickable(true);
         p.setOnClickListener(v -> { BoneUiKit.hapticTick(v); onClick.run(); });
@@ -325,7 +335,7 @@ public final class BoneControlCenter {
             if (i > 0) card.addView(BoneUiKit.divider(ctx, mTheme, mTheme.dp(50)));
             RowSpec s = specs.get(i);
             LinearLayout r = BoneUiKit.row(ctx, Gravity.CENTER_VERTICAL);
-            r.setPadding(mTheme.dp(16), 0, mTheme.dp(14), 0);
+            r.setPaddingRelative(mTheme.dp(16), 0, mTheme.dp(14), 0);
             r.setBackground(BoneUiKit.rippleRow(mTheme.ripple));
             r.setClickable(true);
             r.setOnClickListener(v -> { BoneUiKit.hapticTick(v); s.onClick().run(); });

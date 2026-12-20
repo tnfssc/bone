@@ -23,48 +23,51 @@ public final class BoneIconDrawable extends Drawable {
      * Commands (space-separated tokens, coords in hundredths of radius):
      * M x y (move), L x y (line), Q cx cy x y (quad), B c1x c1y c2x c2y x y (cubic),
      * Z (close & stroke), F (close & fill), S (stroke path),
-     * R l t r b radDp (roundRect), C x y rad (stroke circle), D x y rad (fill dot),
-     * A rad startDeg sweepDeg (arc).
+     * R l t r b rad (roundRect, rad in coord units), C x y rad (stroke circle),
+     * D x y rad (fill dot), A rad startDeg sweepDeg (arc).
      */
     public enum Glyph {
-        COPY("R -18 -22 86 86 2.2 M -34 26 L -84 26 -84 -84 26 -84 26 -42 S"),
-        SHARE("M 0 15 L 0 -85 S M -48 -38 L 0 -88 48 -38 S M -82 12 L -82 82 82 82 82 12 S"),
-        PIN("M -52 -78 L 52 -78 S M 0 10 L 0 88 S M -38 -78 L -54 10 54 10 38 -78 S"),
-        PIN_FILLED("M -54 -80 L 54 -80 40 -52 54 10 12 10 0 88 -12 10 -54 10 -40 -52 F"),
-        PASTE("M -42 -60 L -78 -60 -78 86 78 86 78 -60 42 -60 S R -38 -86 38 -42 1.6"),
-        RELOAD("A 76 18 312 M 66 -84 L 66 -38 20 -38 S"),
-        RESTORE("A 76 162 -312 M -66 -84 L -66 -38 -20 -38 S"),
-        BACK_CHEVRON("M 32 -65 L -38 0 32 65 S"),
-        CHEVRON_RIGHT("M -28 -56 L 32 0 -28 56 S"),
-        PLUS("M -78 0 L 78 0 S M 0 -78 L 0 78 S"),
-        CLOSE("M -62 -62 L 62 62 S M 62 -62 L -62 62 S"),
-        PRIVATE("M -90 -10 L 90 -10 S M -62 -10 L -42 -72 0 -58 42 -72 62 -10 S C -42 46 28 C 42 46 28 M -14 46 L 14 46 S"),
-        QR("R -82 -82 -20 -20 1.5 R 20 -82 82 -20 1.5 R -82 20 -20 82 1.5 M 24 24 L 80 24 S M 24 80 L 54 80 S M 80 54 L 80 80 S"),
-        FIND("C -18 -18 60 M 26 26 L 84 84 S"),
-        HISTORY("C 0 0 82 M 0 -44 L 0 4 38 26 S"),
-        DOWNLOADS("M 0 -84 L 0 28 S M -46 -14 L 0 34 46 -14 S M -82 42 L -82 82 82 82 82 42 S"),
-        SETTINGS("M -85 -48 L 85 -48 S M -85 48 L 85 48 S D -25 -48 24 D 28 48 24"),
-        SHIELD("M 0 -88 L 76 -56 72 12 Q 56 68 0 90 Q -56 68 -72 12 L -76 -56 Z M -30 4 L -6 28 36 -20 S"),
-        MOON("M 18 -82 B -62 -74 -92 12 -32 68 B 14 102 74 74 84 22 B 26 42 -26 -8 18 -82 Z"),
-        DESKTOP("R -88 -70 88 38 2.2 M 0 38 L 0 78 S M -44 78 L 44 78 S"),
-        DOTS_VERTICAL("D 0 -62 20 D 0 0 20 D 0 62 20"),
-        DOTS_HORIZONTAL("D -64 0 21 D 0 0 21 D 64 0 21"),
-        CHECK("M -65 4 L -16 54 68 -46 S");
+        COPY("R -22 -22 82 82 22 M -38 22 L -66 22 Q -82 22 -82 6 L -82 -66 Q -82 -82 -66 -82 L 6 -82 Q 22 -82 22 -66 L 22 -38 S"),
+        SHARE("M 0 12 L 0 -82 S M -46 -36 L 0 -84 46 -36 S M -80 18 L -80 82 80 82 80 18 S"),
+        PIN("M -52 -82 L 52 -82 S M 0 6 L 0 84 S M -38 -82 L -52 6 52 6 38 -82 Z"),
+        PIN_FILLED("M -52 -82 L 52 -82 38 -54 52 6 12 6 0 84 -12 6 -52 6 -38 -54 F"),
+        PASTE("R -76 -58 76 84 20 R -36 -84 36 -42 16"),
+        RELOAD("A 74 16 314 M 64 -80 L 64 -34 18 -34 S"),
+        RESTORE("A 74 164 -314 M -64 -80 L -64 -34 -18 -34 S"),
+        BACK_CHEVRON("M 30 -60 L -30 0 30 60 S"),
+        CHEVRON_RIGHT("M -30 -60 L 30 0 -30 60 S"),
+        PLUS("M -76 0 L 76 0 S M 0 -76 L 0 76 S"),
+        CLOSE("M -68 -68 L 68 68 S M 68 -68 L -68 68 S"),
+        PRIVATE("M -88 -10 L 88 -10 S M -60 -10 L -42 -72 0 -58 42 -72 60 -10 S C -42 46 28 C 42 46 28 M -14 46 L 14 46 S"),
+        QR("R -82 -82 -20 -20 14 R 20 -82 82 -20 14 R -82 20 -20 82 14 M 20 20 L 82 20 S M 20 82 L 54 82 S M 82 52 L 82 82 S"),
+        FIND("C -16 -16 58 M 26 26 L 80 80 S"),
+        HISTORY("C 0 0 80 M 0 -46 L 0 0 38 22 S"),
+        DOWNLOADS("M 0 -82 L 0 26 S M -46 -18 L 0 30 46 -18 S M -80 34 L -80 82 80 82 80 34 S"),
+        SETTINGS("M -82 -46 L 82 -46 S M -82 46 L 82 46 S D -30 -46 22 D 30 46 22"),
+        SHIELD("M 0 -86 L 74 -54 70 10 Q 54 66 0 88 Q -54 66 -70 10 L -74 -54 Z M -32 0 L -8 24 34 -22 S"),
+        MOON("M 8 -82 B -72 -74 -100 12 -42 68 B 4 102 64 74 74 22 B 16 42 -36 -8 8 -82 Z"),
+        DESKTOP("R -86 -72 86 32 20 M 0 32 L 0 72 S M -44 72 L 44 72 S"),
+        DOTS_VERTICAL("D 0 -62 19 D 0 0 19 D 0 62 19"),
+        DOTS_HORIZONTAL("D -62 0 19 D 0 0 19 D 62 0 19"),
+        CHECK("M -66 2 L -18 48 68 -44 S"),
+        REFINE("M 56 56 L -56 -56 S M -56 16 L -56 -56 16 -56 S"),
+        EDIT("M -74 74 L -62 24 36 -74 74 -36 -24 62 Z M 18 -56 L 56 -18 S"),
+        GLOBE("C 0 0 78 M -78 0 L 78 0 S M 0 -78 Q 42 0 0 78 S M 0 -78 Q -42 0 0 78 S"),
+        TAB_SWITCH("M -72 0 L 72 0 S M 24 -48 L 72 0 24 48 S");
 
         final String[] tokens;
         Glyph(String dsl) { tokens = dsl.split(" "); }
     }
 
     private final Glyph mGlyph;
-    private final float mDp;
     private final int mSizePx;
     private final Paint mStroke = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint mFill = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Path mPath = new Path();
     private final RectF mRect = new RectF();
+    private int mAlpha = 255;
 
     public BoneIconDrawable(float dp, Glyph glyph, float sizeDp, float strokeDp) {
-        mDp = dp;
         mGlyph = glyph;
         mSizePx = Math.round(sizeDp * dp);
         mStroke.setStyle(Paint.Style.STROKE);
@@ -77,6 +80,11 @@ public final class BoneIconDrawable extends Drawable {
     public BoneIconDrawable setColor(int color) {
         mStroke.setColor(color);
         mFill.setColor(color);
+        if (mAlpha != 255) {
+            int eff = (mStroke.getAlpha() * mAlpha) / 255;
+            mStroke.setAlpha(eff);
+            mFill.setAlpha(eff);
+        }
         invalidateSelf();
         return this;
     }
@@ -121,7 +129,7 @@ public final class BoneIconDrawable extends Drawable {
                     mRect.set(
                             cx + r * f(t[i++]), cy + r * f(t[i++]),
                             cx + r * f(t[i++]), cy + r * f(t[i++]));
-                    float rad = f(t[i++]) * mDp;
+                    float rad = r * f(t[i++]);
                     c.drawRoundRect(mRect, rad, rad, mStroke);
                     break;
                 }
@@ -130,7 +138,7 @@ public final class BoneIconDrawable extends Drawable {
                     break;
                 case "D": {
                     float x = cx + r * f(t[i++]), y = cy + r * f(t[i++]);
-                    c.drawCircle(x, y, Math.max(1.3f * mDp, r * f(t[i++])), mFill);
+                    c.drawCircle(x, y, Math.max(1f, r * f(t[i++])), mFill);
                     break;
                 }
                 case "A": {
@@ -146,7 +154,14 @@ public final class BoneIconDrawable extends Drawable {
     private static float f(String s) { return Float.parseFloat(s); }
     private static boolean isNum(String s) { char c = s.charAt(0); return c == '-' || (c >= '0' && c <= '9'); }
 
-    @Override public void setAlpha(int a) { mStroke.setAlpha(a); mFill.setAlpha(a); invalidateSelf(); }
+    @Override
+    public void setAlpha(int a) {
+        mAlpha = Math.max(0, Math.min(255, a));
+        mStroke.setAlpha(mAlpha);
+        mFill.setAlpha(mAlpha);
+        invalidateSelf();
+    }
+
     @Override public void setColorFilter(@Nullable ColorFilter cf) {
         mStroke.setColorFilter(cf); mFill.setColorFilter(cf); invalidateSelf();
     }

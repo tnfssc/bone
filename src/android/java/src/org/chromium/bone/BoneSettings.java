@@ -35,6 +35,7 @@ import org.chromium.build.annotations.Nullable;
 import org.chromium.chrome.R;
 import org.chromium.chrome.browser.preferences.Pref;
 import org.chromium.chrome.browser.settings.ChromeBaseSettingsFragment;
+import org.chromium.chrome.browser.settings.SettingsActivity;
 import org.chromium.components.browser_ui.settings.ChromeSwitchPreference;
 import org.chromium.components.browser_ui.settings.search.SettingsIndexData;
 import org.chromium.components.prefs.PrefService;
@@ -92,7 +93,13 @@ public final class BoneSettings {
         Activity a = f.getActivity();
         if (a == null || a.isFinishing() || a.isDestroyed()) return;
         boolean dark = BoneTheme.isNightMode(a);
-        int canvas = dark ? 0xFF0D0D11 : 0xFFF2F2F6;
+        int canvas = BoneTheme.of(a, dark, false).canvasBg;
+        if (a instanceof SettingsActivity sa && sa.getEdgeToEdgeManager() != null) {
+            var helper = sa.getEdgeToEdgeManager().getEdgeToEdgeSystemBarColorHelper();
+            helper.setStatusBarColor(canvas);
+            helper.setNavigationBarColor(canvas);
+            helper.setNavigationBarDividerColor(canvas);
+        }
         Window w = a.getWindow();
         if (w != null) {
             w.setBackgroundDrawable(new ColorDrawable(canvas));
@@ -135,31 +142,35 @@ public final class BoneSettings {
             return;
         }
         if (!(f instanceof PreferenceFragmentCompat page)) return;
+        boolean changed = false;
         String[] keys = HIDDEN.get(name);
         if (keys != null) {
             for (String k : keys) {
                 Preference p = page.findPreference(k);
-                if (p != null && p.isVisible()) p.setVisible(false);
+                if (p != null && p.isVisible()) { p.setVisible(false); changed = true; }
             }
         }
-        if (PRIVACY.equals(name) && f instanceof ChromeBaseSettingsFragment s) addSearchSuggestions(s);
+        if (PRIVACY.equals(name) && f instanceof ChromeBaseSettingsFragment s) changed |= addSearchSuggestions(s);
         if (TABS.equals(name)) {
-            addActionPref(page, AUTO_CLOSE_TABS, "Auto-close inactive tabs",
+            changed |= addActionPref(page, AUTO_CLOSE_TABS, "Auto-close inactive tabs",
                     BonePinStore.autoCloseSummary(BonePinStore.getAutoCloseDays(page.getPreferenceManager().getContext())),
                     (a, row) -> showAutoCloseSheet(a, row));
         }
         if (APPEARANCE.equals(name)) {
-            addActionPref(page, ACCENT_COLOR, "Accent color",
+            changed |= addActionPref(page, ACCENT_COLOR, "Accent color",
                     BoneTheme.accent(page.getPreferenceManager().getContext()).label(),
                     (a, row) -> showAccentPickerSheet(a, row));
         }
+        if (changed && f.getActivity() instanceof SettingsActivity sa) {
+            sa.onPreferencesUpdated(page);
+        }
     }
 
-    private static void addSearchSuggestions(ChromeBaseSettingsFragment page) {
-        if (page.findPreference(SEARCH_SUGGESTIONS) != null) return;
+    private static boolean addSearchSuggestions(ChromeBaseSettingsFragment page) {
+        if (page.findPreference(SEARCH_SUGGESTIONS) != null) return false;
         Preference anchor = page.findPreference("do_not_track");
         PreferenceGroup group = anchor != null && anchor.getParent() != null ? anchor.getParent() : page.getPreferenceScreen();
-        if (group == null) return;
+        if (group == null) return false;
         PrefService prefs = UserPrefs.get(page.getProfile());
         ChromeSwitchPreference sw = new ChromeSwitchPreference(page.getPreferenceManager().getContext());
         sw.setKey(SEARCH_SUGGESTIONS);
@@ -171,12 +182,13 @@ public final class BoneSettings {
         if (anchor != null) sw.setOrder(anchor.getOrder());
         sw.setOnPreferenceChangeListener((p, v) -> { prefs.setBoolean(Pref.SEARCH_SUGGEST_ENABLED, (Boolean) v); return true; });
         group.addPreference(sw);
+        return true;
     }
 
-    private static void addActionPref(
+    private static boolean addActionPref(
             PreferenceFragmentCompat page, String key, String title, String summary,
             java.util.function.BiConsumer<Activity, Preference> onClick) {
-        if (page.findPreference(key) != null || page.getPreferenceScreen() == null) return;
+        if (page.findPreference(key) != null || page.getPreferenceScreen() == null) return false;
         Context ctx = page.getPreferenceManager().getContext();
         Preference row = new Preference(ctx);
         row.setKey(key);
@@ -190,6 +202,7 @@ public final class BoneSettings {
             return true;
         });
         page.getPreferenceScreen().addPreference(row);
+        return true;
     }
 
     private static void showAccentPickerSheet(Activity a, Preference row) {
@@ -216,8 +229,9 @@ public final class BoneSettings {
                 });
 
                 FrameLayout sw = new FrameLayout(a);
-                int fill = preset.isGlass() ? (t.dark ? 0xFF3A3A46 : 0xFFDCDCE6) : preset.color();
-                sw.setBackground(BoneUiKit.oval(fill, sel ? t.ink : t.surfaceBorder, t.dp(sel ? 2.5f : 1f)));
+                int fill = preset.isGlass() ? (t.dark ? 0xFF24242E : 0xFFE5E5EE) : preset.color();
+                sw.setBackground(BoneUiKit.oval(fill, sel ? t.ink : (preset.isGlass() ? t.handle : t.surfaceBorder),
+                        t.dp(sel ? 2.5f : 1.25f)));
                 if (sel) {
                     int checkInk = preset.isGlass() ? t.ink : Color.WHITE;
                     sw.addView(BoneUiKit.iconView(a, t, Glyph.CHECK, 18f, 2.2f, checkInk),
@@ -250,9 +264,11 @@ public final class BoneSettings {
             int days = BonePinStore.AUTO_CLOSE_CHOICES[i];
             boolean sel = days == cur;
             LinearLayout item = BoneUiKit.row(a, Gravity.CENTER_VERTICAL);
-            item.setPadding(t.dp(16), 0, t.dp(16), 0);
+            item.setMinimumHeight(t.dp(52));
+            item.setPaddingRelative(t.dp(16), t.dp(12), t.dp(16), t.dp(12));
             item.setBackground(BoneUiKit.rippleRow(t.ripple));
             item.setClickable(true);
+            item.setFocusable(true);
             item.setOnClickListener(v -> {
                 BoneUiKit.hapticTick(v);
                 BonePinStore.setAutoCloseDays(a, days);
@@ -262,10 +278,11 @@ public final class BoneSettings {
             item.addView(BoneUiKit.text(a, BonePinStore.autoCloseShortLabel(days), 15f, t.ink,
                     sel ? BoneTheme.TYPE_MEDIUM_BOLD : BoneTheme.TYPE_MEDIUM), BoneUiKit.lpWeight(0, -2, 1f));
             if (sel) {
-                item.addView(BoneUiKit.iconView(a, t, Glyph.CHECK, 20f, 2.1f, BoneTheme.accentHighlight(a, t.dark, false)),
-                        BoneUiKit.lp(t.dp(20), t.dp(20)));
+                LinearLayout.LayoutParams ckLp = BoneUiKit.lp(t.dp(20), t.dp(20));
+                ckLp.setMarginStart(t.dp(12));
+                item.addView(BoneUiKit.iconView(a, t, Glyph.CHECK, 20f, 2.1f, BoneTheme.accentHighlight(a, t.dark, false)), ckLp);
             }
-            group.addView(item, BoneUiKit.lp(-1, t.dp(52)));
+            group.addView(item, BoneUiKit.lp(-1, -2));
             if (i < BonePinStore.AUTO_CLOSE_CHOICES.length - 1) group.addView(BoneUiKit.divider(a, t, t.dp(16)));
         }
         body.addView(group, BoneUiKit.lp(-1, -2));

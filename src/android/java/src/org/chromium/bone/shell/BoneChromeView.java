@@ -32,6 +32,7 @@ import org.chromium.components.browser_ui.widget.gesture.SwipeGestureListener.Sc
 import org.chromium.components.browser_ui.widget.gesture.SwipeGestureListener.SwipeHandler;
 import org.chromium.ui.KeyboardVisibilityDelegate;
 import org.chromium.ui.base.LocalizationUtils;
+import org.chromium.ui.widget.Toast;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -202,7 +203,7 @@ public final class BoneChromeView extends FrameLayout {
                 up.onFling(dir, e, tx, ty, vx, vy);
                 if (mSwipeActive && !mSwipeAnimating) {
                     int w = Math.max(1, getWidth());
-                    float raw = tx + vx * 0.1f;
+                    float raw = tx + BoneMotion.clamp(vx / 30f, -w * 0.5f, w * 0.5f);
                     mSwipeOffsetPx = mSwipeFromLeft ? BoneMotion.clamp(raw, 0f, w) : BoneMotion.clamp(raw, -w, 0f);
                     mDock.setSwipePreview(mSwipeOffsetPx / w, mSwipeIncoming);
                 }
@@ -211,7 +212,7 @@ public final class BoneChromeView extends FrameLayout {
                 up.onSwipeFinished();
                 if (mSwipeActive && !mSwipeAnimating) {
                     float w = Math.max(1f, getWidth());
-                    boolean commit = mSwipeIncoming != null && Math.abs(mSwipeOffsetPx) > Math.min(w * 0.3f, 200f * mDp);
+                    boolean commit = mSwipeIncoming != null && Math.abs(mSwipeOffsetPx) > Math.min(90f * mDp, w / 3f);
                     mSwipeAnim.set(mSwipeOffsetPx / w);
                     mSwipeAnim.to(commit ? (mSwipeFromLeft ? 1f : -1f) : 0f);
                     mSwipeAnimating = true;
@@ -228,13 +229,14 @@ public final class BoneChromeView extends FrameLayout {
             if (!mLoading) { mLoading = true; mLoadProgress = Math.max(0.08f, c); mLoadTarget = Math.max(0.10f, c); }
             else mLoadTarget = Math.max(mLoadTarget, Math.max(0.10f, c));
             mDriver.start();
+        } else if (c == 0f) {
+            mLoading = false;
+            mLoadTarget = mLoadProgress = mLoadAlpha = 0f;
+            mDock.setLoadProgress(0f, 0f);
         } else if (mLoading) {
             mLoading = false;
             if (c >= 0.9f) mLoadTarget = 1f;
             mDriver.start();
-        } else if (c == 0f) {
-            mLoadTarget = mLoadProgress = mLoadAlpha = 0f;
-            mDock.setLoadProgress(0f, 0f);
         }
     }
 
@@ -291,7 +293,9 @@ public final class BoneChromeView extends FrameLayout {
         if (!mSearchActive) mDock.setDomainState(mHost.currentPreview());
         float bc = mBrowserControls.getBottomControlsHeight() > 0
                 ? BoneMotion.clamp01((float) mBrowserControls.getBottomControlOffset() / mBrowserControls.getBottomControlsHeight()) : 0f;
-        mCollapse.to(mSearchActive || mSw > 0.01f ? 0f : (mManualHidden ? 1f : Math.max(bc, mScrollCollapse)));
+        if (!mHidingDock) {
+            mCollapse.to(mSearchActive || mSw > 0.01f ? 0f : (mManualHidden ? 1f : Math.max(bc, mScrollCollapse)));
+        }
         applyDockState();
         mDriver.start();
     }
@@ -302,6 +306,7 @@ public final class BoneChromeView extends FrameLayout {
         int b = di.totalBottom(), l = side + di.sideLeft(), r = side + di.sideRight();
         if (b == mLastBotM && l == mLastLeftM && r == mLastRightM) return;
         mLastBotM = b; mLastLeftM = l; mLastRightM = r;
+        Toast.setGlobalExtraYOffset(b + Math.round((BoneBar.PILL_DP + 14f) * mDp));
         if (mDock.getLayoutParams() instanceof FrameLayout.LayoutParams lp) {
             lp.leftMargin = l; lp.rightMargin = r; lp.bottomMargin = b;
             if (isInLayout()) post(() -> mDock.setLayoutParams(lp));
@@ -319,6 +324,7 @@ public final class BoneChromeView extends FrameLayout {
         WindowInsets in = getRootWindowInsets();
         boolean kbShowing = in != null && in.isVisible(WindowInsets.Type.ime());
         boolean hidden = mSearchActive || mControlCenterOpen || mFullscreen.getPersistentFullscreenMode()
+                || mBrowserControls.getControlsPosition() == ControlsPosition.TOP
                 || (active != LayoutType.BROWSING && active != LayoutType.TOOLBAR_SWIPE
                         && !(active == LayoutType.BONE_SWITCHER && mSw < 0.99f))
                 || (mSw <= 0.01f && kbShowing);
@@ -330,13 +336,13 @@ public final class BoneChromeView extends FrameLayout {
         }
         float c = mCollapse.pos();
         mRevealEdge.setVisibility(mManualHidden && active == LayoutType.BROWSING && c > 0.8f ? View.VISIBLE : View.GONE);
-        float liftY = mSwCardBottomDeltaY * BoneMotion.smoothstep(0f, 0.72f, mSw);
+        float liftY = mSwCardBottomDeltaY;
         float swAlpha = 1f - BoneMotion.smoothstep(0.42f, 0.78f, mSw);
         float alpha = (1f - c) * swAlpha;
         float tx = mSwFollowX * (1f - BoneMotion.smoothstep(0.45f, 0.85f, mSw));
         float ty = c * (Math.max(mDock.getHeight(), Math.round(BoneBar.PILL_DP * mDp)) + Math.max(0, mLastBotM) + Math.round(24 * mDp))
                 + liftY;
-        float scale = (1f - 0.04f * c) * BoneMotion.lerp(1f, mSwCardScale, BoneMotion.smoothstep(0f, 0.72f, mSw));
+        float scale = (1f - 0.04f * c) * mSwCardScale;
         mDock.setVisibility(alpha > 0.01f ? View.VISIBLE : View.INVISIBLE);
         mDock.setAlpha(alpha);
         mDock.setTranslationX(tx);
@@ -444,7 +450,7 @@ public final class BoneChromeView extends FrameLayout {
                 boolean hide = act == MotionEvent.ACTION_UP && (mCollapse.pos() > 0.36f || vy > 450f * mDp);
                 mManualHidden = hide;
                 if (!hide) mScrollCollapse = 0f;
-                mCollapse.to(hide ? 1f : 0f);
+                mCollapse.to(hide ? 1f : 0f, vy / Math.max(1f, hideSpanPx()));
                 mDriver.start();
                 cancelTracking();
             }
@@ -465,6 +471,7 @@ public final class BoneChromeView extends FrameLayout {
     @Override public WindowInsets onApplyWindowInsets(WindowInsets in) {
         WindowInsets res = super.onApplyWindowInsets(in);
         updateDockMargins();
+        applyDockState();
         return res;
     }
 

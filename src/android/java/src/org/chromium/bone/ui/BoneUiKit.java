@@ -384,7 +384,8 @@ public final class BoneUiKit {
         Drawable d = iv.getDrawable();
         if (!(d instanceof BitmapDrawable bd)) { iv.clearColorFilter(); return; }
         Bitmap bm = bd.getBitmap();
-        if (bm == null || bm.isRecycled() || bm.getWidth() < 4 || bm.getHeight() < 4) { iv.clearColorFilter(); return; }
+        if (bm == null || bm.isRecycled() || bm.getConfig() == Bitmap.Config.HARDWARE
+                || bm.getWidth() < 4 || bm.getHeight() < 4) { iv.clearColorFilter(); return; }
         int w = bm.getWidth(), h = bm.getHeight(), sx = Math.max(1, w / 16), sy = Math.max(1, h / 16);
         int opaque = 0, colorful = 0, minL = 255, maxL = 0;
         long lumaSum = 0;

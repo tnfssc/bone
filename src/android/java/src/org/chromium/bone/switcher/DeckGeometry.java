@@ -61,7 +61,7 @@ public final class DeckGeometry {
         if (d < -5.2f || d > 2.6f) return null;
         float stackX, depthScale, dimAlpha;
         if (d >= 0f) {
-            stackX = d * (f.width * f.targetScale * 0.88f + 16f * f.unit);
+            stackX = d * (f.width * f.targetScale + 16f * f.unit);
             depthScale = 1f;
             dimAlpha = 0f;
         } else {

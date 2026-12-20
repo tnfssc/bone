@@ -193,7 +193,10 @@ public final class BoneQrSheet {
     private static TextView makeButton(Activity a, BoneTheme t, String label, int bg, int ink, Runnable onClick) {
         TextView tv = BoneUiKit.singleLine(a, label, 14.5f, ink, BoneTheme.TYPE_MEDIUM_BOLD);
         tv.setGravity(Gravity.CENTER);
-        tv.setBackground(BoneUiKit.ripple(bg, t.surfaceBorder, t.hairlinePx(), t.dp(14), t.ripple));
+        tv.setPaddingRelative(t.dp(12), 0, t.dp(12), 0);
+        int ripple = BoneTheme.isDarkColor(bg) ? t.ripple : 0x1F000000;
+        int border = BoneTheme.isDarkColor(bg) ? t.surfaceBorder : 0x18000000;
+        tv.setBackground(BoneUiKit.ripple(bg, border, t.hairlinePx(), t.dp(14), ripple));
         tv.setClickable(true);
         tv.setFocusable(true);
         tv.setOnClickListener(v -> { BoneUiKit.hapticTick(v); onClick.run(); });

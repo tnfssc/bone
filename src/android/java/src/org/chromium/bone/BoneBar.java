@@ -38,6 +38,7 @@ public final class BoneBar {
         @Nullable Runnable onColorChanged;
         int pillColor;
         boolean searchVisible;
+        boolean incognito;
     }
 
     private static final WeakHashMap<View, Host> sHosts = new WeakHashMap<>();
@@ -101,6 +102,16 @@ public final class BoneBar {
         return h != null && h.searchVisible;
     }
 
+    public static void setIncognito(View tb, boolean incognito) {
+        Host h = sHosts.get(tb);
+        if (h != null) h.incognito = incognito;
+    }
+
+    public static boolean isIncognito(Context ctx) {
+        Host h = hostFor(ctx);
+        return h != null && h.incognito;
+    }
+
     public static void onLocationBarColor(ViewGroup tb, int color) {
         Host h = sHosts.get(tb);
         if (h == null || h.pillColor == color) return;
@@ -146,13 +157,16 @@ public final class BoneBar {
     }
 
     public static int navBarOverlapPx(View v, WindowInsets in) {
-        int nav = in.getInsets(WindowInsets.Type.navigationBars()).bottom;
+        int nav = Math.max(
+                in.getInsets(WindowInsets.Type.navigationBars()).bottom,
+                in.getInsets(WindowInsets.Type.displayCutout()).bottom);
         if (nav <= 0) return 0;
         int rootH = v.getRootView().getHeight();
         if (rootH <= 0 || v.getHeight() <= 0) return nav;
         int[] loc = new int[2];
         v.getLocationInWindow(loc);
-        return Math.max(0, nav - Math.max(0, rootH - (loc[1] + v.getHeight())));
+        int untranslatedBottom = loc[1] - Math.round(v.getTranslationY()) + v.getHeight();
+        return Math.max(0, nav - Math.max(0, rootH - untranslatedBottom));
     }
 
     public static int gestureLiftFor(View v) {
@@ -164,7 +178,8 @@ public final class BoneBar {
         int g = in.getInsets(WindowInsets.Type.mandatorySystemGestures()).bottom;
         int nav = in.getInsets(WindowInsets.Type.navigationBars()).bottom;
         Insets sys = in.getInsets(WindowInsets.Type.systemGestures());
-        if (!(g > nav || sys.left > 0 || sys.right > 0)) return 0;
-        return Math.max(0, g - nav) + Math.round(GESTURE_MARGIN_DP * v.getResources().getDisplayMetrics().density);
+        float dp = v.getResources().getDisplayMetrics().density;
+        if (!(g > nav || sys.left > 0 || sys.right > 0)) return Math.round(8f * dp);
+        return Math.max(0, g - nav) + Math.round(GESTURE_MARGIN_DP * dp);
     }
 }

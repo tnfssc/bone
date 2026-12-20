@@ -96,8 +96,11 @@ public final class BoneHistorySheet implements BoneSheetHost.Page {
         if (orig == null) return false;
         if (sStandaloneHost != null) sStandaloneHost.dismissImmediate();
         BoneTheme t = BoneTheme.resolve(ca, isIncognito(ca, profile));
-        sStandaloneHost = BoneSheetHost.showStandalonePage(
-                ca, t, host -> new BoneHistorySheet(ca, orig, t, false, () -> host.dismissAnimated(null), host::dismissAnimated));
+        BoneSheetHost[] ref = new BoneSheetHost[1];
+        ref[0] = BoneSheetHost.showStandalonePage(
+                ca, t, host -> new BoneHistorySheet(ca, orig, t, false, () -> host.dismissAnimated(null), host::dismissAnimated),
+                () -> { if (sStandaloneHost == ref[0]) sStandaloneHost = null; });
+        sStandaloneHost = ref[0];
         return true;
     }
 
@@ -260,7 +263,7 @@ public final class BoneHistorySheet implements BoneSheetHost.Page {
 
         return BoneUiKit.listRow(mActivity, mTheme, badge, title, meta, () -> openUrl(url, false, false), anchor -> {
             if (mActiveMenu != null) mActiveMenu.dismiss();
-            BoneMenu m = new BoneMenu(mActivity).header(host.isEmpty() ? title : host)
+            BoneMenu m = new BoneMenu(mActivity).incognito(mTheme.incognito).header(host.isEmpty() ? title : host)
                     .add(Glyph.PLUS, "Open in new tab", () -> openUrl(url, true, false))
                     .add(Glyph.PRIVATE, "Open in private tab", () -> openUrl(url, true, true))
                     .add(Glyph.COPY, "Copy link", () -> {

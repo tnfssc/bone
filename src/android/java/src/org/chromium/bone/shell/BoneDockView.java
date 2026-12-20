@@ -91,7 +91,9 @@ public final class BoneDockView extends LinearLayout {
                     mLoadPaint.setColor(mDarkPill ? 0xFFF4F4F8 : 0xFF1A1A22);
                     mLoadPaint.setAlpha(Math.round(mLoadAlpha * (mDarkPill ? 210f : 185f)));
                     float h = 2f * mDp;
-                    c.drawRect(0f, getHeight() - h, getWidth() * mLoadProgress, getHeight(), mLoadPaint);
+                    float padX = 18f * mDp;
+                    float avail = Math.max(0f, getWidth() - 2f * padX);
+                    c.drawRoundRect(padX, getHeight() - h - mDp, padX + avail * mLoadProgress, getHeight() - mDp, h * 0.5f, h * 0.5f, mLoadPaint);
                 }
             }
         };
@@ -248,7 +250,8 @@ public final class BoneDockView extends LinearLayout {
     }
 
     public void setThemeColors(int pillColor, boolean incognito) {
-        int glass = incognito ? PRIVATE_GLASS : (0xF0000000 | (pillColor & 0x00FFFFFF));
+        int glass = incognito ? PRIVATE_GLASS
+                : (((pillColor >>> 24) == 0xFF) ? (0xF0000000 | (pillColor & 0x00FFFFFF)) : pillColor);
         int icon = BoneTheme.isDarkColor(glass) ? LIGHT_ICON : DARK_ICON;
         if (mBasePillColor == glass && mIconColor == icon && mIncognito == incognito) return;
         mBasePillColor = glass;
@@ -324,6 +327,7 @@ public final class BoneDockView extends LinearLayout {
 
     private final class DomainRow extends LinearLayout {
         private final View mDot;
+        private final GradientDrawable mDotBg = BoneUiKit.oval(0, 0, 0);
         private final ImageView mPin;
         private final TextView mText;
         private final BoneIconDrawable mPinIcon;
@@ -333,6 +337,7 @@ public final class BoneDockView extends LinearLayout {
             setOrientation(HORIZONTAL);
             setGravity(Gravity.CENTER);
             mDot = new View(ctx);
+            mDot.setBackground(mDotBg);
             int d = Math.round(6 * mDp);
             LayoutParams dLp = BoneUiKit.lp(d, d);
             dLp.setMarginEnd(Math.round(6 * mDp));
@@ -351,6 +356,19 @@ public final class BoneDockView extends LinearLayout {
             addView(mText, BoneUiKit.lp(-2, -2));
         }
 
+        @Override
+        protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
+            int avail = MeasureSpec.getSize(widthMeasureSpec) - getPaddingLeft() - getPaddingRight();
+            if (avail > 0) {
+                int used = 0;
+                if (mDot.getVisibility() != View.GONE) used += Math.round(12 * mDp);
+                if (mPin.getVisibility() != View.GONE) used += Math.round(16 * mDp);
+                int maxT = Math.max(Math.round(32 * mDp), avail - used);
+                if (mText.getMaxWidth() != maxT) mText.setMaxWidth(maxT);
+            }
+            super.onMeasure(widthMeasureSpec, heightMeasureSpec);
+        }
+
         void setTextColor(int color) {
             mText.setTextColor(color);
             mPinIcon.setColor(color);
@@ -362,10 +380,11 @@ public final class BoneDockView extends LinearLayout {
             mPin.setVisibility(p.pinned() ? View.VISIBLE : View.GONE);
             mDot.setVisibility(p.hasPage() ? View.VISIBLE : View.GONE);
             if (p.hasPage()) {
-                int c = p.security() == BoneChromeView.SECURITY_DANGEROUS ? 0xFFEF4444
-                        : (p.security() == BoneChromeView.SECURITY_WARNING ? 0xFFFBBF24
-                                : (p.adShieldOn() ? 0xFF22C55E : 0xFFF59E0B));
-                mDot.setBackground(BoneUiKit.oval(c, 0, 0));
+                BoneTheme th = BoneTheme.of(getContext(), mDarkPill, mIncognito);
+                int c = p.security() == BoneChromeView.SECURITY_DANGEROUS ? th.destructive
+                        : (p.security() == BoneChromeView.SECURITY_WARNING ? th.warning
+                                : (p.adShieldOn() ? th.emerald : th.warning));
+                mDotBg.setColor(c);
             }
         }
     }

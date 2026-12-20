@@ -4,15 +4,18 @@
 
 package org.chromium.bone.ui;
 
+import android.app.Activity;
 import android.app.Dialog;
 import android.content.Context;
-import android.graphics.Color;
+import android.graphics.Insets;
 import android.view.Gravity;
 import android.view.View;
+import android.view.WindowInsets;
 import android.view.WindowManager;
 import android.view.animation.DecelerateInterpolator;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
+import android.widget.ScrollView;
 import android.widget.TextView;
 
 import org.chromium.bone.ui.BoneIconDrawable.Glyph;
@@ -33,7 +36,7 @@ public final class BoneMenu {
     private final Context mContext;
     private final List<Item> mItems = new ArrayList<>();
     private @Nullable String mHeader;
-    private boolean mForceDark;
+    private boolean mForceDark, mIncognito;
     private @Nullable Dialog mDialog;
     private @Nullable LinearLayout mCard;
     private @Nullable View mScrim;
@@ -42,6 +45,7 @@ public final class BoneMenu {
     public BoneMenu(Context ctx) { mContext = ctx; }
 
     public BoneMenu forceDark(boolean v) { mForceDark = v; return this; }
+    public BoneMenu incognito(boolean v) { mIncognito = v; return this; }
     public BoneMenu header(@Nullable String h) { mHeader = h; return this; }
 
     public BoneMenu add(Glyph glyph, String label, Runnable action) {
@@ -55,10 +59,11 @@ public final class BoneMenu {
 
     public void show(View anchor) {
         if (mItems.isEmpty()) return;
-        BoneTheme t = BoneTheme.of(mContext, mForceDark || BoneTheme.isNightMode(mContext), false);
+        if (mContext instanceof Activity a && (a.isFinishing() || a.isDestroyed())) return;
+        BoneTheme t = BoneTheme.of(mContext, mForceDark || BoneTheme.isNightMode(mContext), mIncognito);
         FrameLayout root = new FrameLayout(mContext);
         mScrim = new View(mContext);
-        mScrim.setBackgroundColor(t.dark ? 0x52000000 : 0x33000000);
+        mScrim.setBackgroundColor(t.scrimMenu);
         mScrim.setAlpha(0f);
         mScrim.setOnClickListener(v -> dismissAnimated(null));
         root.addView(mScrim, new FrameLayout.LayoutParams(-1, -1));
@@ -73,17 +78,21 @@ public final class BoneMenu {
 
         if (mHeader != null && !mHeader.isEmpty()) {
             TextView h = BoneUiKit.singleLine(mContext, mHeader, 12f, t.subInk, BoneTheme.TYPE_MEDIUM);
-            h.setPadding(t.dp(16), t.dp(6), t.dp(16), t.dp(6));
+            h.setPaddingRelative(t.dp(16), t.dp(6), t.dp(16), t.dp(6));
             card.addView(h, BoneUiKit.lp(-1, -2));
             card.addView(BoneUiKit.divider(mContext, t, 0));
         }
 
+        ScrollView scroll = new ScrollView(mContext);
+        scroll.setVerticalScrollBarEnabled(false);
+        scroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        LinearLayout list = BoneUiKit.col(mContext);
         for (int i = 0; i < mItems.size(); i++) {
             Item it = mItems.get(i);
-            if (it.dividerBefore && i > 0) card.addView(BoneUiKit.divider(mContext, t, 0));
+            if (it.dividerBefore && i > 0) list.addView(BoneUiKit.divider(mContext, t, 0));
             int ink = it.destructive ? t.destructive : t.ink;
             LinearLayout row = BoneUiKit.row(mContext, Gravity.CENTER_VERTICAL);
-            row.setPadding(t.dp(15), t.dp(12), t.dp(18), t.dp(12));
+            row.setPaddingRelative(t.dp(16), t.dp(12), t.dp(16), t.dp(12));
             row.setClickable(true);
             row.setFocusable(true);
             row.setBackground(BoneUiKit.rippleRow(t.ripple));
@@ -92,30 +101,45 @@ public final class BoneMenu {
             row.addView(BoneUiKit.iconView(mContext, t, it.glyph, 18f, 1.85f, ink), iLp);
             row.addView(BoneUiKit.singleLine(mContext, it.label, 14.5f, ink, BoneTheme.TYPE_MEDIUM));
             row.setOnClickListener(v -> dismissAnimated(it.action));
-            card.addView(row, BoneUiKit.lp(-1, -2));
+            list.addView(row, BoneUiKit.lp(-1, -2));
         }
+        scroll.addView(list, new FrameLayout.LayoutParams(-1, -2));
+        card.addView(scroll, BoneUiKit.lp(-1, -2));
 
-        int sw = mContext.getResources().getDisplayMetrics().widthPixels;
-        int sh = mContext.getResources().getDisplayMetrics().heightPixels;
-        int maxW = Math.min(t.dp(280), sw - t.dp(EDGE_DP * 2));
+        View hostRoot = anchor.getRootView();
+        int sw = hostRoot.getWidth() > 0 ? hostRoot.getWidth() : mContext.getResources().getDisplayMetrics().widthPixels;
+        int sh = hostRoot.getHeight() > 0 ? hostRoot.getHeight() : mContext.getResources().getDisplayMetrics().heightPixels;
+        WindowInsets in = anchor.getRootWindowInsets();
+        Insets sys = in != null
+                ? in.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout() | WindowInsets.Type.ime())
+                : Insets.NONE;
+        int edge = t.dp(EDGE_DP), gap = t.dp(GAP_DP);
+        int leftBound = sys.left + edge, rightBound = sw - sys.right - edge;
+        int topBound = sys.top + edge, bottomBound = sh - sys.bottom - edge;
+        int availW = Math.max(t.dp(180), rightBound - leftBound);
+        int availH = Math.max(t.dp(120), bottomBound - topBound);
+
+        int maxW = Math.min(t.dp(280), availW);
         card.measure(
                 View.MeasureSpec.makeMeasureSpec(maxW, View.MeasureSpec.AT_MOST),
-                View.MeasureSpec.makeMeasureSpec(sh, View.MeasureSpec.AT_MOST));
+                View.MeasureSpec.makeMeasureSpec(availH, View.MeasureSpec.AT_MOST));
         int mw = Math.max(card.getMeasuredWidth(), Math.min(t.dp(216), maxW));
-        int mh = card.getMeasuredHeight();
+        int mh = Math.min(card.getMeasuredHeight(), availH);
 
         int[] loc = new int[2];
-        anchor.getLocationOnScreen(loc);
-        int edge = t.dp(EDGE_DP), gap = t.dp(GAP_DP);
-        int x = Math.max(edge, Math.min(loc[0] + (anchor.getWidth() - mw) / 2, sw - mw - edge));
-        boolean above = loc[1] - gap - mh >= edge || loc[1] > sh / 2;
-        int y = above ? Math.max(edge, loc[1] - gap - mh) : Math.min(sh - mh - edge, loc[1] + anchor.getHeight() + gap);
+        anchor.getLocationInWindow(loc);
+        int anchorCx = loc[0] + anchor.getWidth() / 2;
+        int x = Math.max(leftBound, Math.min(anchorCx - mw / 2, rightBound - mw));
+        boolean above = loc[1] - gap - mh >= topBound || loc[1] > (topBound + bottomBound) / 2;
+        int y = above
+                ? Math.max(topBound, loc[1] - gap - mh)
+                : Math.min(bottomBound - mh, loc[1] + anchor.getHeight() + gap);
 
-        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(mw, -2);
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(mw, mh, Gravity.TOP | Gravity.LEFT);
         lp.leftMargin = x;
         lp.topMargin = y;
         root.addView(card, lp);
-        card.setPivotX(mw * 0.5f);
+        card.setPivotX(Math.max(t.dp(20), Math.min(mw - t.dp(20), anchorCx - x)));
         card.setPivotY(above ? mh : 0f);
         card.setScaleX(0.92f);
         card.setScaleY(0.92f);

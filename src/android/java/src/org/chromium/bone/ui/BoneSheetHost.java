@@ -91,6 +91,7 @@ public final class BoneSheetHost {
         }
 
         public void setActiveBottomPadding(int bottomPx) {
+            if (bottomPx == mPadB) return;
             mPadB = bottomPx;
             if (mSub != null) mSub.setBottomPadding(bottomPx);
         }
@@ -177,7 +178,7 @@ public final class BoneSheetHost {
     }
 
     public static BoneSheetHost showStandalonePage(
-            Context ctx, BoneTheme t, Function<BoneSheetHost, Page> factory) {
+            Context ctx, BoneTheme t, Function<BoneSheetHost, Page> factory, @Nullable Runnable onDismissed) {
         Page[] holder = new Page[1];
         BoneSheetHost host = new BoneSheetHost(ctx, t, false, false, true, new Delegate() {
             @Override public @Nullable ScrollView activeScrollView() { return holder[0] != null ? holder[0].scrollView() : null; }
@@ -185,9 +186,20 @@ public final class BoneSheetHost {
                 if (holder[0] == null) return;
                 holder[0].setHorizontalPadding(sideL, sideR);
                 holder[0].setBottomPadding((imeB > 0 ? 0 : navB) + t.dp(20));
+                int sh = ctx.getResources().getDisplayMetrics().heightPixels;
+                int avail = Math.max(t.dp(240), sh - imeB - t.dp(72));
+                int wantH = Math.min(Math.round(sh * 0.84f), avail);
+                View v = holder[0].view();
+                if (v.getLayoutParams() instanceof LinearLayout.LayoutParams lp && lp.height != wantH) {
+                    lp.height = wantH;
+                    v.setLayoutParams(lp);
+                }
             }
             @Override public void onBeforeDismiss() { if (holder[0] != null) holder[0].hideKeyboard(); }
-            @Override public void onDismissed() { if (holder[0] != null) holder[0].destroy(); }
+            @Override public void onDismissed() {
+                if (holder[0] != null) holder[0].destroy();
+                if (onDismissed != null) onDismissed.run();
+            }
         });
         holder[0] = factory.apply(host);
         int maxH = Math.round(ctx.getResources().getDisplayMetrics().heightPixels * 0.84f);
@@ -197,12 +209,17 @@ public final class BoneSheetHost {
     }
 
     public static BoneSheetHost showSimpleSheet(Context ctx, BoneTheme t, View content) {
+        ScrollView sv = new ScrollView(ctx);
+        sv.setVerticalScrollBarEnabled(false);
+        sv.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        sv.addView(content, new FrameLayout.LayoutParams(-1, -2));
         BoneSheetHost host = new BoneSheetHost(ctx, t, false, false, true, new Delegate() {
+            @Override public @Nullable ScrollView activeScrollView() { return sv; }
             @Override public void onInsetsChanged(int sideL, int sideR, int navB, int imeB) {
                 content.setPadding(sideL, t.dp(4), sideR, Math.max(navB, imeB) + t.dp(20));
             }
         });
-        host.sheetContainer().addView(content, BoneUiKit.lp(-1, -2));
+        host.sheetContainer().addView(sv, BoneUiKit.lp(-1, -2));
         host.show();
         return host;
     }
@@ -323,9 +340,14 @@ public final class BoneSheetHost {
         mRoot.requestApplyInsets();
         mSheet.getViewTreeObserver().addOnPreDrawListener(new ViewTreeObserver.OnPreDrawListener() {
             @Override public boolean onPreDraw() {
+                if (mDismissing) {
+                    mSheet.getViewTreeObserver().removeOnPreDrawListener(this);
+                    dismissImmediate();
+                    return true;
+                }
                 if (mSheet.getHeight() <= 0) return true;
                 mSheet.getViewTreeObserver().removeOnPreDrawListener(this);
-                if (mDismissing || mPresented) return true;
+                if (mPresented) return true;
                 mPresented = true;
                 mSheetY.set(closedY());
                 mSheetY.to(0f);
@@ -358,6 +380,11 @@ public final class BoneSheetHost {
     private void startDismiss(@Nullable Runnable after, float velPx) {
         if (mDismissing) return;
         mDelegate.onBeforeDismiss();
+        if (!mPresented) {
+            dismissImmediate();
+            if (after != null) after.run();
+            return;
+        }
         mDismissing = true;
         mDismissPending = true;
         mAfterDismiss = after;
@@ -393,20 +420,26 @@ public final class BoneSheetHost {
 
         int targetW = mFloating
                 ? (sw - sideL - sideR - mTheme.dp(24) > mTheme.dp(420) ? mTheme.dp(420) : -1)
-                : (sw > mTheme.dp(560) ? mTheme.dp(460) : -1);
-        int sideM = mFloating && targetW == -1 ? mTheme.dp(12) : 0;
+                : (sw > mTheme.dp(560) && !mDockAnchoredMode ? mTheme.dp(460) : -1);
+        int sideML = mFloating && targetW == -1 ? mTheme.dp(12) + sideL : 0;
+        int sideMR = mFloating && targetW == -1 ? mTheme.dp(12) + sideR : 0;
         int botM = mFloating ? Math.max(mNavBottomPx, mImeBottomPx) + mTheme.dp(12) : mImeBottomPx;
 
         FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) mSheet.getLayoutParams();
-        if (lp.width != targetW || lp.topMargin != top || lp.bottomMargin != botM || lp.leftMargin != sideM) {
+        if (lp.width != targetW || lp.topMargin != top || lp.bottomMargin != botM
+                || lp.leftMargin != sideML || lp.rightMargin != sideMR) {
             lp.width = targetW;
-            lp.setMargins(sideM, top, sideM, botM);
+            lp.setMargins(sideML, top, sideMR, botM);
             mSheet.setLayoutParams(lp);
         }
         boolean fullW = targetW == -1;
         mDelegate.onInsetsChanged(
                 mTheme.dp(16) + (fullW ? sideL : 0), mTheme.dp(16) + (fullW ? sideR : 0), mNavBottomPx, mImeBottomPx);
-        if (mPresented) applyPose();
+        if (mPresented) {
+            float maxE = mDelegate.maxExpandPx();
+            if (mSheetY.pos() < -maxE) { mSheetY.set(-maxE); mExpanded = maxE > 0f; }
+            applyPose();
+        }
     }
 
     private void applyPose() {
@@ -517,6 +550,11 @@ public final class BoneSheetHost {
                         mDragging = false;
                         float vy = mVel.velocity();
                         float maxE = mDelegate.maxExpandPx();
+                        if (ev.getActionMasked() == MotionEvent.ACTION_CANCEL) {
+                            mSheetY.to(mExpanded ? -maxE : 0f, 0f);
+                            mSpringDriver.start();
+                            return true;
+                        }
                         float dist = Math.max(mTheme.dp(100), (mSheet.getHeight() - maxE) * 0.24f);
                         int act = BoneMotion.resolveSheetRelease(mSheetY.pos(), vy, maxE, dist, mExpanded, mTheme.dp);
                         if (act == BoneMotion.RELEASE_DISMISS) {

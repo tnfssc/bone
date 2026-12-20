@@ -87,8 +87,11 @@ public final class BoneDownloadsSheet implements BoneSheetHost.Page {
         if (sStandaloneHost != null) sStandaloneHost.dismissImmediate();
         BoneTheme t = BoneTheme.resolve(ca, profile != null && profile.isOffTheRecord());
         Profile fp = profile;
-        sStandaloneHost = BoneSheetHost.showStandalonePage(
-                ca, t, host -> new BoneDownloadsSheet(ca, fp, t, false, () -> host.dismissAnimated(null)));
+        BoneSheetHost[] ref = new BoneSheetHost[1];
+        ref[0] = BoneSheetHost.showStandalonePage(
+                ca, t, host -> new BoneDownloadsSheet(ca, fp, t, false, () -> host.dismissAnimated(null)),
+                () -> { if (sStandaloneHost == ref[0]) sStandaloneHost = null; });
+        sStandaloneHost = ref[0];
         return true;
     }
 
@@ -194,7 +197,7 @@ public final class BoneDownloadsSheet implements BoneSheetHost.Page {
 
         int statusCol = switch (i.state) {
             case OfflineItemState.FAILED -> mTheme.destructive;
-            case OfflineItemState.PAUSED, OfflineItemState.INTERRUPTED -> 0xFFFBBF24;
+            case OfflineItemState.PAUSED, OfflineItemState.INTERRUPTED -> mTheme.warning;
             default -> mTheme.subInk;
         };
         TextView st = BoneUiKit.singleLine(mActivity, activeStatus(i), 12.5f, statusCol, BoneTheme.TYPE_REGULAR);
@@ -211,9 +214,12 @@ public final class BoneDownloadsSheet implements BoneSheetHost.Page {
             long tot = i.totalSizeBytes > 0L ? i.totalSizeBytes : (i.progress != null && i.progress.max != null ? i.progress.max : 1L);
             pb.setProgress(Math.round(1000f * Math.max(0f, Math.min(1f, (float) cur / Math.max(1L, tot)))));
         }
-        pb.setProgressTintList(ColorStateList.valueOf(
+        ColorStateList tint = ColorStateList.valueOf(
                 i.state == OfflineItemState.FAILED ? mTheme.destructive
-                        : BoneTheme.accentHighlight(mActivity, mTheme.dark, mTheme.incognito)));
+                        : BoneTheme.accentHighlight(mActivity, mTheme.dark, mTheme.incognito));
+        pb.setProgressTintList(tint);
+        pb.setIndeterminateTintList(tint);
+        pb.setProgressBackgroundTintList(ColorStateList.valueOf(mTheme.hairline));
         LinearLayout.LayoutParams pLp = BoneUiKit.lp(-1, mTheme.dp(10));
         pLp.topMargin = mTheme.dp(8);
         card.addView(pb, pLp);
@@ -258,7 +264,7 @@ public final class BoneDownloadsSheet implements BoneSheetHost.Page {
             mProvider.openItem(p, i.id);
         }, anchor -> {
             if (mActiveMenu != null) mActiveMenu.dismiss();
-            BoneMenu m = new BoneMenu(mActivity).header(titleOf(i));
+            BoneMenu m = new BoneMenu(mActivity).incognito(mTheme.incognito).header(titleOf(i));
             if (i.filePath != null && !i.filePath.isEmpty()) {
                 m.add(Glyph.SHARE, "Share", () -> shareItem(i));
             }
