@@ -323,11 +323,10 @@ public final class BoneControlCenter {
                         mDockCapActive = true;
                         mChromeView.setControlCenterOpen(true);
                     }
-                    // Option 2 Floating Dock Cap: single real dock floats 10dp above sheet top on Home,
-                    // glides cleanly back to home Y on swipe-down, and fades out softly on 90% expand or sub-pages.
-                    float dockAlpha = mPageStack.isAtHome()
-                            ? (1f - BoneMotion.smoothstep(0.42f, 0.88f, pose.expandProgress()))
-                            : (1f - BoneMotion.smoothstep(0.08f, 0.35f, pose.scrimAlpha()));
+                    // Option 2 Floating Dock Cap: keep the single real dock floating 10dp above the sheet across
+                    // Home and all in-card sub-pages (Settings, History, Downloads, etc.), fading out softly
+                    // only as the sheet expands upward toward the top of the screen where headroom runs out.
+                    float dockAlpha = 1f - BoneMotion.smoothstep(0.42f, 0.88f, pose.expandProgress());
                     mChromeView.setControlCenterPose(sheetTopInRootPx, dockAlpha, pose.scrimAlpha());
                 }
                 mPageStack.setActiveBottomPadding(subBottomPad());

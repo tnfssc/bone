@@ -33,9 +33,9 @@ import org.chromium.build.annotations.Nullable;
 /** 54dp bottom dock: frosted glass pill ({@code [ Tabs | • Domain | Nav | ••• ]}) + detached {@code +} circle. */
 @NullMarked
 public final class BoneDockView extends LinearLayout {
-    public static final int LIGHT_GLASS = 0xF4F6F6FA;
-    public static final int DARK_GLASS = 0xEE18181E;
-    public static final int PRIVATE_GLASS = 0xF01E162C;
+    public static final int LIGHT_GLASS = 0xFAF6F6FA;
+    public static final int DARK_GLASS = 0xFA1B1B22;
+    public static final int PRIVATE_GLASS = 0xFA201830;
     private static final int LIGHT_ICON = 0xFFF5F5F8, DARK_ICON = 0xFF141418;
 
     public record TabPreview(String label, boolean hasPage, int security, boolean adShieldOn, boolean pinned) {}
@@ -48,6 +48,7 @@ public final class BoneDockView extends LinearLayout {
         void onDomainTap();
         default boolean onDomainLongPress(View anchor) { return false; }
         default boolean onPlusLongPress(View anchor) { return false; }
+        default boolean onMenuLongPress(View anchor) { return false; }
     }
 
     private final float mDp;
@@ -67,7 +68,7 @@ public final class BoneDockView extends LinearLayout {
     private int mBasePillColor = LIGHT_GLASS, mIconColor = DARK_ICON;
     private boolean mIncognito, mDarkPill;
     private TabPreview mCurrent = new TabPreview("", false, BoneChromeView.SECURITY_OK, true, false);
-    private float mSwipeProgress, mLoadProgress, mLoadAlpha;
+    private float mSwipeProgress, mLoadProgress, mLoadAlpha, mFloatingMix;
     private @Nullable TabPreview mSwipeIncoming;
 
     public BoneDockView(Context ctx, Listener l) {
@@ -99,7 +100,7 @@ public final class BoneDockView extends LinearLayout {
         mGlassPill.setPadding(Math.round(4 * mDp), 0, Math.round(4 * mDp), 0);
         mPillBg.setCornerRadius(100f * mDp);
         mGlassPill.setBackground(mPillBg);
-        mGlassPill.setElevation(8f * mDp);
+        mGlassPill.setElevation(0f);
         mGlassPill.setOutlineProvider(BoneUiKit.PILL_OUTLINE);
         mGlassPill.setClipToOutline(true);
 
@@ -131,6 +132,7 @@ public final class BoneDockView extends LinearLayout {
         mNavBtn.setOnClickListener(v -> l.onNav());
         mMenuBtn = iconBtn(ctx, mMenuIc, "Control Center", btnW, null);
         mMenuBtn.setOnClickListener(l::onMenu);
+        mMenuBtn.setOnLongClickListener(l::onMenuLongPress);
 
         mDomainSlot = new FrameLayout(ctx);
         mDomainSlot.setClipChildren(true);
@@ -160,7 +162,7 @@ public final class BoneDockView extends LinearLayout {
         addView(mGlassPill, glassLp);
 
         mPlusBtn = iconBtn(ctx, mPlusIc, "New tab", hPx, mPlusBg);
-        mPlusBtn.setElevation(8f * mDp);
+        mPlusBtn.setElevation(0f);
         mPlusBtn.setOutlineProvider(BoneUiKit.OVAL_OUTLINE);
         mPlusBtn.setOnClickListener(v -> l.onPlus());
         mPlusBtn.setOnLongClickListener(l::onPlusLongPress);
@@ -286,11 +288,19 @@ public final class BoneDockView extends LinearLayout {
 
     public void refreshAccent() { applyColors(); }
 
+    /**
+     * Morphs between flat borderless docked bar ({@code 0f}) and detached floating glass pills
+     * ({@code 1f}) in 1:1 lockstep with Control Center or Recent Tabs lift.
+     */
+    public void setFloatingMix(float mix) {
+        float c = BoneMotion.clamp01(mix);
+        if (Math.abs(c - mFloatingMix) < 0.002f) return;
+        mFloatingMix = c;
+        applyFloatingChrome();
+    }
+
     private void applyColors() {
         mDarkPill = BoneTheme.isDarkColor(mBasePillColor);
-        int stroke = mIncognito ? 0x2EA78BFA : (mDarkPill ? 0x1FFFFFFF : 0x1A000000);
-        mPillBg.setColor(mBasePillColor);
-        mPillBg.setStroke(Math.max(1, Math.round(0.75f * mDp)), stroke);
         mTabsBoxBg.setStroke(Math.max(1, Math.round(1.65f * mDp)), mIconColor);
         mTabsLabel.setTextColor(mIconColor);
         for (BoneIconDrawable ic : new BoneIconDrawable[] {mReloadIc, mStopIc, mFwdIc, mMenuIc}) {
@@ -298,13 +308,33 @@ public final class BoneDockView extends LinearLayout {
         }
         mCurRow.setTextColor(mIconColor);
         mIncRow.setTextColor(mIconColor);
+        applyFloatingChrome();
+    }
+
+    private void applyFloatingChrome() {
+        float m = mFloatingMix;
+        int strokeW = Math.max(1, Math.round(0.75f * mDp));
+        int pillStroke = mIncognito ? 0x2EA78BFA : (mDarkPill ? 0x1FFFFFFF : 0x1A000000);
+        mPillBg.setColor(scaleAlpha(mBasePillColor, m));
+        mPillBg.setStroke(m > 0.01f ? strokeW : 0, scaleAlpha(pillStroke, m));
+        mGlassPill.setElevation(8f * mDp * m);
 
         Context ctx = getContext();
-        mPlusBg.setColor(BoneTheme.buttonFill(ctx, mDarkPill, mIncognito));
-        mPlusBg.setStroke(Math.max(1, Math.round(0.75f * mDp)), BoneTheme.buttonStroke(ctx, mDarkPill, mIncognito));
+        int plusFill = BoneTheme.buttonFill(ctx, mDarkPill, mIncognito);
+        int plusStroke = BoneTheme.buttonStroke(ctx, mDarkPill, mIncognito);
         int plusInk = BoneTheme.iconOnButton(ctx, mDarkPill, mIncognito);
-        mPlusIc.setColor(plusInk);
+        mPlusBg.setColor(scaleAlpha(plusFill, m));
+        mPlusBg.setStroke(m > 0.01f ? strokeW : 0, scaleAlpha(plusStroke, m));
+        mPlusBtn.setElevation(8f * mDp * m);
+        mPlusIc.setColor(BoneMotion.argbLerp(mIconColor, plusInk, m));
+        mGlassPill.invalidate();
+        mPlusBtn.invalidate();
         invalidate();
+    }
+
+    private static int scaleAlpha(int argb, float factor) {
+        int a = Math.round(Color.alpha(argb) * BoneMotion.clamp01(factor));
+        return (a << 24) | (argb & 0x00FFFFFF);
     }
 
     private final class DomainRow extends LinearLayout {

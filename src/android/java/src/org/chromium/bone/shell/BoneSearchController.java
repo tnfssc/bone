@@ -125,11 +125,11 @@ public final class BoneSearchController implements AutocompleteController.OnSugg
     private @Nullable SuggestionAdapter mAdapter;
 
     private BoneTheme mTheme;
-    private boolean mOpen, mNewTab, mSawKeyboard, mKbHiddenByScroll, mHoldingNewTabVeil, mSuppressText, mBackRegistered;
+    private boolean mOpen, mNewTab, mSearchIncognito, mSawKeyboard, mKbHiddenByScroll, mHoldingNewTabVeil, mSuppressText, mBackRegistered;
     private boolean mShowCurrentPageCard, mAllowInlineAutocomplete;
     private long mOpenAtMs, mLastEditMs;
     private int mImeBottomPx;
-    private String mLastQuery = "";
+    private String mLastQuery = "", mResultQuery = "";
     private final Object mInlineMarker = new Object();
     private @Nullable ForegroundColorSpan mInlineFgSpan;
     private @Nullable BackgroundColorSpan mInlineBgSpan;
@@ -139,6 +139,7 @@ public final class BoneSearchController implements AutocompleteController.OnSugg
     private @Nullable LargeIconBridge mIconBridge;
     private @Nullable AutocompleteResult mResult;
     private final List<AutocompleteMatch> mMatches = new ArrayList<>();
+    private final List<Integer> mMatchRawIndices = new ArrayList<>();
 
     private @Nullable LayoutStateObserver mPendingSearch;
     private @Nullable UrlFocusChangeListener mUpstreamFocusListener;
@@ -269,24 +270,26 @@ public final class BoneSearchController implements AutocompleteController.OnSugg
         }
         TabModelSelector sel = mActivity.getTabModelSelector();
         sel.getModel(false).commitAllTabClosures();
+        sel.getModel(true).commitAllTabClosures();
         boolean inc = sel.isIncognitoSelected();
         Tab tab = sel.getCurrentTab();
-        if (tab == null) {
-            if (inc && sel.getModel(true).getCount() == 0) {
+        if (tab == null || tab.isClosing() || tab.isDestroyed()) {
+            if (inc) {
                 sel.getTabCreatorManager().getTabCreator(true)
                         .launchUrl(BoneBrowser.EMPTY_STATE_URL, TabLaunchType.FROM_CHROME_UI);
                 tab = sel.getCurrentTab();
-            } else if (!inc) {
+            } else {
                 BoneBrowser.openEmptyState(sel);
                 tab = sel.getCurrentTab();
             }
-            if (tab == null) {
+            if (tab == null || tab.isDestroyed()) {
                 mChromeView.setSearchActive(false);
                 hideOverlay();
                 return;
             }
         }
         inc = tab.isIncognitoBranded();
+        mSearchIncognito = inc;
         boolean inNewTab = newTab && !BoneBrowser.isEmptyState(tab);
         if (inNewTab) {
             Tab cap = tab;
@@ -321,7 +324,9 @@ public final class BoneSearchController implements AutocompleteController.OnSugg
         }
 
         mMatches.clear();
+        mMatchRawIndices.clear();
         mResult = null;
+        mResultQuery = "";
         if (mAdapter != null) mAdapter.notifyDataSetChanged();
 
         if (mOverlay != null && mScrim != null && mColumn != null) {
@@ -824,7 +829,9 @@ public final class BoneSearchController implements AutocompleteController.OnSugg
     public void onSuggestionsReceived(AutocompleteResult result, boolean isFinal) {
         if (!mOpen) return;
         mResult = result;
+        mResultQuery = mLastQuery;
         mMatches.clear();
+        mMatchRawIndices.clear();
         List<AutocompleteMatch> raw = result.getSuggestionsList();
         GURL currentUrl = (mShowCurrentPageCard && mCurrentPageTab != null && !mCurrentPageTab.isDestroyed())
                 ? mCurrentPageTab.getUrl() : null;
@@ -838,6 +845,7 @@ public final class BoneSearchController implements AutocompleteController.OnSugg
             // Don't duplicate the current-page card when zero-suggest returns the active page itself.
             if (currentUrl != null && !currentUrl.isEmpty() && currentUrl.equals(m.getUrl())) continue;
             mMatches.add(m);
+            mMatchRawIndices.add(i);
         }
         applyInlineAutocomplete(result);
         if (mAdapter != null) mAdapter.notifyDataSetChanged();
@@ -915,17 +923,18 @@ public final class BoneSearchController implements AutocompleteController.OnSugg
         String raw = pureUserText().trim();
         if (raw.isEmpty()) { dismissSearch(); return; }
         AutocompleteMatch match = null;
-        int idx = 0;
-        if (!mMatches.isEmpty() && raw.equals(mLastQuery.trim())) {
+        int rawIdx = -1;
+        if (!mMatches.isEmpty() && raw.equals(mResultQuery.trim())) {
             match = mMatches.get(0);
+            rawIdx = mMatchRawIndices.isEmpty() ? -1 : mMatchRawIndices.get(0);
         } else if (mAutocomplete != null) {
             match = mAutocomplete.classify(raw);
         }
-        if (match != null) {
-            openMatch(match, idx);
+        if (match != null && match.getUrl() != null && match.getUrl().isValid() && !match.getUrl().isEmpty()) {
+            openMatch(match, rawIdx);
             return;
         }
-        // Fallback through default search engine if classify returned null.
+        // Fallback through default search engine if classify returned null or invalid URL.
         String fallbackUrl = null;
         if (mBoundProfile != null) {
             TemplateUrlService tus = TemplateUrlServiceFactory.getForProfile(mBoundProfile);
@@ -938,7 +947,7 @@ public final class BoneSearchController implements AutocompleteController.OnSugg
         }
     }
 
-    private void openMatch(AutocompleteMatch match, int index) {
+    private void openMatch(AutocompleteMatch match, int rawIndex) {
         if (!mActivity.areTabModelsInitialized()) { dismissSearch(); return; }
         TabModelSelector sel = mActivity.getTabModelSelector();
 
@@ -961,15 +970,18 @@ public final class BoneSearchController implements AutocompleteController.OnSugg
             }
         }
 
-        // Notify Chromium's AutocompleteController so ranking / history / shortcuts learn from this selection.
+        // Notify Chromium's AutocompleteController only when match came from mResult at a valid raw index.
         Tab cur = sel.getCurrentTab();
-        if (mAutocomplete != null && mResult != null) {
+        if (mAutocomplete != null && mResult != null && rawIndex >= 0
+                && rawIndex < mResult.getSuggestionsList().size()) {
             GURL curUrl = cur != null && !cur.isDestroyed() ? cur.getUrl() : GURL.emptyGURL();
             int disp = mNewTab ? WindowOpenDisposition.NEW_FOREGROUND_TAB : WindowOpenDisposition.CURRENT_TAB;
-            mAutocomplete.onSuggestionSelected(
-                    cur != null ? cur.getWebContents() : null, match, index, disp, curUrl,
-                    curUrl.isEmpty() ? PageClassification.INSTANT_NTP_WITH_OMNIBOX_AS_STARTING_FOCUS : PageClassification.OTHER,
-                    Math.max(0L, SystemClock.uptimeMillis() - mLastEditMs), 0, null);
+            try {
+                mAutocomplete.onSuggestionSelected(
+                        cur != null && !cur.isDestroyed() ? cur.getWebContents() : null, match, rawIndex, disp, curUrl,
+                        curUrl.isEmpty() ? PageClassification.INSTANT_NTP_WITH_OMNIBOX_AS_STARTING_FOCUS : PageClassification.OTHER,
+                        Math.max(0L, SystemClock.uptimeMillis() - mLastEditMs), 0, null);
+            } catch (RuntimeException ignored) {}
         }
 
         LoadUrlParams lp = new LoadUrlParams(match.getUrl(), match.getTransition());
@@ -991,12 +1003,15 @@ public final class BoneSearchController implements AutocompleteController.OnSugg
     private void navigateTo(LoadUrlParams lp) {
         if (!mActivity.areTabModelsInitialized()) { dismissSearch(); return; }
         TabModelSelector sel = mActivity.getTabModelSelector();
+        boolean inc = mSearchIncognito;
+        if (sel.isIncognitoSelected() != inc) sel.selectModel(inc);
         Tab cur = sel.getCurrentTab();
-        boolean newTab = mNewTab || cur == null || cur.isDestroyed();
-        boolean inc = sel.isIncognitoSelected();
+        boolean curUsable = cur != null && !cur.isDestroyed() && !cur.isClosing()
+                && cur.isIncognitoBranded() == inc;
+        boolean newTab = mNewTab || !curUsable;
         dismissImmediate(newTab);
         if (newTab) {
-            sel.openNewTab(lp, TabLaunchType.FROM_CHROME_UI, cur, inc);
+            sel.openNewTab(lp, TabLaunchType.FROM_CHROME_UI, curUsable ? cur : null, inc);
         } else {
             cur.loadUrl(lp);
         }
@@ -1135,8 +1150,9 @@ public final class BoneSearchController implements AutocompleteController.OnSugg
                 bindFavicon(h.icon, match.getUrl(), Glyph.GLOBE);
             }
 
+            final int rawIdx = matchIdx < mMatchRawIndices.size() ? mMatchRawIndices.get(matchIdx) : -1;
             if (match.hasTabMatch()) {
-                h.actions.addView(actionBtn(Glyph.TAB_SWITCH, "Switch to tab", () -> openMatch(match, matchIdx)));
+                h.actions.addView(actionBtn(Glyph.TAB_SWITCH, "Switch to tab", () -> openMatch(match, rawIdx)));
             } else if (match.isSearchSuggestion() && !match.isWhatYouTyped()) {
                 h.actions.addView(actionBtn(Glyph.REFINE, "Refine query", () -> {
                     if (mInput == null) return;
@@ -1153,7 +1169,7 @@ public final class BoneSearchController implements AutocompleteController.OnSugg
                         BoneUiKit.lp(t.dp(34), t.dp(40)));
             }
 
-            h.card.setOnClickListener(v -> openMatch(match, matchIdx));
+            h.card.setOnClickListener(v -> openMatch(match, rawIdx));
             if (match.isDeletable()) {
                 h.card.setOnLongClickListener(v -> {
                     BoneUiKit.hapticTick(v);
