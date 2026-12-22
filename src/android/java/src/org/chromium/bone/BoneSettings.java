@@ -18,6 +18,7 @@ import android.view.View;
 import android.view.Window;
 import android.view.WindowInsetsController;
 import android.widget.FrameLayout;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -33,11 +34,17 @@ import androidx.recyclerview.widget.RecyclerView;
 import org.chromium.base.version_info.VersionInfo;
 import org.chromium.bone.shell.BoneControlCenter;
 import org.chromium.bone.switcher.BonePinStore;
+import org.chromium.bone.ui.BoneFormatters;
+import org.chromium.bone.ui.BoneIconDrawable;
 import org.chromium.bone.ui.BoneIconDrawable.Glyph;
 import org.chromium.bone.ui.BoneMenu;
 import org.chromium.bone.ui.BoneSheetHost;
 import org.chromium.bone.ui.BoneTheme;
 import org.chromium.bone.ui.BoneUiKit;
+import org.chromium.bone.update.BoneUpdateLogic;
+import org.chromium.bone.update.BoneUpdateLogic.Channel;
+import org.chromium.bone.update.BoneUpdateLogic.Release;
+import org.chromium.bone.update.BoneUpdater;
 import org.chromium.build.annotations.NullMarked;
 import org.chromium.build.annotations.Nullable;
 import org.chromium.chrome.R;
@@ -232,6 +239,13 @@ public final class BoneSettings {
         return new SettingsPage(ca, profile, onBack, pushSubPage, dismissHost);
     }
 
+    /** Native in-card Updates page mounted inside Control Center's PageStack. */
+    public static BoneSheetHost.Page createUpdatesPage(
+            ChromeActivity ca, @Nullable Profile profile, Runnable onBack) {
+        BoneTheme theme = BoneTheme.resolve(ca, profile != null && profile.isOffTheRecord());
+        return new UpdatesPage(ca, theme, onBack);
+    }
+
     // -------------------------------------------------------------------------
     // Shared in-card Settings UI builders
     // -------------------------------------------------------------------------
@@ -352,6 +366,7 @@ public final class BoneSettings {
         private final ScrollView mScroll;
         private final List<Runnable> mAccentRefreshers = new ArrayList<>();
         private @Nullable BoneMenu mActiveMenu;
+        private BoneUpdater.@Nullable Listener mUpdateListener;
 
         SettingsPage(
                 ChromeActivity ca, @Nullable Profile profile, Runnable onBack,
@@ -458,6 +473,44 @@ public final class BoneSettings {
                 } catch (RuntimeException ignored) {}
             }), BoneUiKit.lp(-1, -2));
             mContent.addView(privCard, BoneUiKit.lp(-1, -2));
+
+            // --- UPDATES ---
+            addSectionLabel(mActivity, t, mContent, "UPDATES");
+            LinearLayout updCard = BoneUiKit.groupedCard(mActivity, t);
+            TextView[] updSubRef = new TextView[1];
+            updCard.addView(buildNavRowWithSummaryRef("App updates", "Checking status…", updSubRef,
+                    () -> mPushSubPage.accept(new UpdatesPage(mActivity, mTheme, mOnBack))),
+                    BoneUiKit.lp(-1, -2));
+            mContent.addView(updCard, BoneUiKit.lp(-1, -2));
+
+            BoneUpdater updater = BoneUpdater.get(mActivity);
+            mUpdateListener = snap -> {
+                TextView sub = updSubRef[0];
+                if (sub == null) return;
+                sub.setText(summaryForSnapshot(snap));
+                boolean highlight = snap.hasUpdate();
+                sub.setTextColor(highlight ? t.emerald : t.subInk);
+                sub.setTypeface(highlight ? BoneTheme.TYPE_MEDIUM : BoneTheme.TYPE_REGULAR);
+            };
+            updater.addListener(mUpdateListener);
+        }
+
+        private static String summaryForSnapshot(BoneUpdater.Snapshot s) {
+            Release r = s.release();
+            return switch (s.status()) {
+                case CHECKING -> "Checking for updates…";
+                case AVAILABLE -> r != null ? ("Update available · " + r.tagName()) : "Update available";
+                case DOWNLOADING -> {
+                    int pct = s.progressPercent();
+                    yield pct >= 0 ? ("Downloading " + pct + "%…") : "Downloading update…";
+                }
+                case VERIFYING -> "Verifying SHA-256…";
+                case READY_TO_INSTALL -> r != null ? ("Ready to install · " + r.tagName()) : "Ready to install";
+                case INSTALLING -> "Installing update…";
+                case UP_TO_DATE -> "Up to date · v" + s.installedVersion();
+                case ERROR -> s.message() != null ? s.message() : "Update check failed";
+                case IDLE -> "v" + s.installedVersion() + " · " + s.channel().label + " channel";
+            };
         }
 
         private LinearLayout buildThemeSection() {
@@ -629,6 +682,11 @@ public final class BoneSettings {
         }
 
         private LinearLayout buildNavRow(String title, String summary, Runnable onClick) {
+            return buildNavRowWithSummaryRef(title, summary, null, onClick);
+        }
+
+        private LinearLayout buildNavRowWithSummaryRef(
+                String title, String summary, TextView @Nullable [] outSummary, Runnable onClick) {
             BoneTheme t = mTheme;
             LinearLayout row = BoneUiKit.row(mActivity, Gravity.CENTER_VERTICAL);
             row.setMinimumHeight(t.dp(54));
@@ -639,7 +697,9 @@ public final class BoneSettings {
 
             LinearLayout col = BoneUiKit.col(mActivity);
             col.addView(BoneUiKit.singleLine(mActivity, title, 15f, t.ink, BoneTheme.TYPE_MEDIUM));
-            col.addView(BoneUiKit.singleLine(mActivity, summary, 12.5f, t.subInk, BoneTheme.TYPE_REGULAR));
+            TextView sub = BoneUiKit.singleLine(mActivity, summary, 12.5f, t.subInk, BoneTheme.TYPE_REGULAR);
+            if (outSummary != null) outSummary[0] = sub;
+            col.addView(sub);
             row.addView(col, BoneUiKit.lpWeight(0, -2, 1f));
             row.addView(BoneUiKit.iconView(mActivity, t, Glyph.CHEVRON_RIGHT, 14f, 1.8f, t.subInk),
                     BoneUiKit.lp(t.dp(16), t.dp(16)));
@@ -656,6 +716,10 @@ public final class BoneSettings {
         }
         @Override public void destroy() {
             if (mActiveMenu != null) { mActiveMenu.dismiss(); mActiveMenu = null; }
+            if (mUpdateListener != null) {
+                BoneUpdater.get(mActivity).removeListener(mUpdateListener);
+                mUpdateListener = null;
+            }
         }
     }
 
@@ -827,6 +891,336 @@ public final class BoneSettings {
         }
         @Override public void setHorizontalPadding(int leftPx, int rightPx) {
             mRoot.setPadding(leftPx, 0, rightPx, 0);
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // Native In-Card App Updates Sub-Page
+    // -------------------------------------------------------------------------
+
+    private static final class UpdatesPage implements BoneSheetHost.Page {
+        private final ChromeActivity mActivity;
+        private final BoneTheme mTheme;
+        private final BoneUpdater mUpdater;
+        private final LinearLayout mRoot, mContent;
+        private final ScrollView mScroll;
+
+        private final ImageView mBadgeIcon;
+        private final TextView mHeadline;
+        private final TextView mMeta;
+        private final FrameLayout mProgressTrack;
+        private final View mProgressFill;
+        private final View mNotesDivider;
+        private final TextView mNotesText;
+        private final TextView mPrimaryBtn;
+        private final BoneUpdater.Listener mListener = this::render;
+
+        private BoneUpdater.Snapshot mCurrent;
+
+        UpdatesPage(ChromeActivity ca, BoneTheme theme, Runnable onBack) {
+            mActivity = ca;
+            mTheme = theme;
+            mUpdater = BoneUpdater.get(ca);
+            mCurrent = mUpdater.snapshot();
+
+            mRoot = BoneUiKit.col(ca);
+            TextView[] subRef = new TextView[1];
+            mRoot.addView(BoneUiKit.sheetHeader(ca, theme, "Updates", subRef, true, onBack), BoneUiKit.lp(-1, -2));
+            if (subRef[0] != null) subRef[0].setText(versionLabel(ca));
+
+            mScroll = new ScrollView(ca);
+            mScroll.setFillViewport(true);
+            mScroll.setVerticalScrollBarEnabled(false);
+            mScroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
+
+            mContent = BoneUiKit.col(ca);
+            mContent.setPadding(0, theme.dp(4), 0, theme.dp(24));
+            mScroll.addView(mContent, new FrameLayout.LayoutParams(-1, -2));
+            mRoot.addView(mScroll, BoneUiKit.lpWeight(-1, 0, 1f));
+
+            // --- STATUS CARD ---
+            LinearLayout statusCard = BoneUiKit.groupedCard(ca, theme);
+            LinearLayout topBox = BoneUiKit.col(ca);
+            topBox.setPadding(theme.dp(16), theme.dp(16), theme.dp(16), theme.dp(16));
+
+            LinearLayout headRow = BoneUiKit.row(ca, Gravity.CENTER_VERTICAL);
+            mBadgeIcon = new ImageView(ca);
+            mBadgeIcon.setScaleType(ImageView.ScaleType.CENTER);
+            LinearLayout.LayoutParams biLp = BoneUiKit.lp(theme.dp(42), theme.dp(42));
+            biLp.setMarginEnd(theme.dp(12));
+            headRow.addView(mBadgeIcon, biLp);
+
+            LinearLayout titleCol = BoneUiKit.col(ca);
+            mHeadline = BoneUiKit.singleLine(ca, "", 16f, theme.ink, BoneTheme.TYPE_MEDIUM_BOLD);
+            mMeta = BoneUiKit.text(ca, "", 12.5f, theme.subInk, BoneTheme.TYPE_REGULAR);
+            mMeta.setMaxLines(3);
+            LinearLayout.LayoutParams mLp = BoneUiKit.lp(-1, -2);
+            mLp.topMargin = theme.dp(2);
+            titleCol.addView(mHeadline);
+            titleCol.addView(mMeta, mLp);
+            headRow.addView(titleCol, BoneUiKit.lpWeight(0, -2, 1f));
+            topBox.addView(headRow, BoneUiKit.lp(-1, -2));
+
+            // Sleek progress bar (shown during download / verification / install).
+            mProgressTrack = new FrameLayout(ca);
+            mProgressTrack.setBackground(BoneUiKit.roundedRect(theme.surfaceBg, 0, 0, theme.dp(3)));
+            mProgressFill = new View(ca);
+            mProgressTrack.addView(mProgressFill, new FrameLayout.LayoutParams(0, -1, Gravity.START));
+            LinearLayout.LayoutParams ptLp = BoneUiKit.lp(-1, theme.dp(5));
+            ptLp.topMargin = theme.dp(14);
+            mProgressTrack.setVisibility(View.GONE);
+            topBox.addView(mProgressTrack, ptLp);
+
+            // Release notes preview.
+            mNotesDivider = BoneUiKit.divider(ca, theme, 0);
+            LinearLayout.LayoutParams ndLp = (LinearLayout.LayoutParams) mNotesDivider.getLayoutParams();
+            ndLp.topMargin = theme.dp(14);
+            ndLp.bottomMargin = theme.dp(10);
+            mNotesDivider.setVisibility(View.GONE);
+            topBox.addView(mNotesDivider, ndLp);
+
+            mNotesText = BoneUiKit.text(ca, "", 13f, theme.subInk, BoneTheme.TYPE_REGULAR);
+            mNotesText.setLineSpacing(theme.dp(2), 1.05f);
+            mNotesText.setVisibility(View.GONE);
+            topBox.addView(mNotesText, BoneUiKit.lp(-1, -2));
+
+            // Primary action pill button.
+            mPrimaryBtn = BoneUiKit.singleLine(ca, "Check for updates", 14.5f, Color.WHITE, BoneTheme.TYPE_MEDIUM_BOLD);
+            mPrimaryBtn.setGravity(Gravity.CENTER);
+            mPrimaryBtn.setClickable(true);
+            mPrimaryBtn.setOnClickListener(this::onPrimaryClick);
+            LinearLayout.LayoutParams pbLp = BoneUiKit.lp(-1, theme.dp(44));
+            pbLp.topMargin = theme.dp(16);
+            topBox.addView(mPrimaryBtn, pbLp);
+
+            statusCard.addView(topBox, BoneUiKit.lp(-1, -2));
+            mContent.addView(statusCard, BoneUiKit.lp(-1, -2));
+
+            // --- PREFERENCES ---
+            List<Runnable> refreshers = new ArrayList<>();
+            addSectionLabel(ca, theme, mContent, "PREFERENCES");
+            LinearLayout prefCard = BoneUiKit.groupedCard(ca, theme);
+
+            LinearLayout chBox = BoneUiKit.col(ca);
+            chBox.setPadding(theme.dp(16), theme.dp(14), theme.dp(16), theme.dp(14));
+            chBox.addView(BoneUiKit.singleLine(ca, "Release channel", 15f, theme.ink, BoneTheme.TYPE_MEDIUM));
+            TextView chSub = BoneUiKit.singleLine(ca, "Nightly tracks daily main builds", 12.5f, theme.subInk, BoneTheme.TYPE_REGULAR);
+            LinearLayout.LayoutParams csLp = BoneUiKit.lp(-1, -2);
+            csLp.bottomMargin = theme.dp(10);
+            chBox.addView(chSub, csLp);
+
+            Channel[] channels = {Channel.STABLE, Channel.NIGHTLY};
+            String[] chNames = {Channel.STABLE.label, Channel.NIGHTLY.label};
+            int curChIdx = mUpdater.channel() == Channel.NIGHTLY ? 1 : 0;
+            chBox.addView(buildSegmentedRow(ca, theme, refreshers, chNames, curChIdx,
+                    idx -> mUpdater.setChannel(channels[idx])), BoneUiKit.lp(-1, theme.dp(38)));
+            prefCard.addView(chBox, BoneUiKit.lp(-1, -2));
+
+            prefCard.addView(BoneUiKit.divider(ca, theme, theme.dp(16)));
+            prefCard.addView(buildSwitchRow(
+                    ca, theme, refreshers,
+                    "Auto-check for updates", "Check GitHub Releases every 12 hours",
+                    mUpdater.isAutoCheckEnabled(), true,
+                    mUpdater::setAutoCheckEnabled), BoneUiKit.lp(-1, -2));
+            mContent.addView(prefCard, BoneUiKit.lp(-1, -2));
+
+            TextView footer = BoneUiKit.text(
+                    ca, "Releases from github.com/tnfssc/bone · SHA-256 verified before install",
+                    12f, theme.subInk, BoneTheme.TYPE_REGULAR);
+            footer.setGravity(Gravity.CENTER);
+            LinearLayout.LayoutParams fLp = BoneUiKit.lp(-1, -2);
+            fLp.topMargin = theme.dp(14);
+            mContent.addView(footer, fLp);
+
+            mUpdater.addListener(mListener);
+        }
+
+        private void onPrimaryClick(View v) {
+            BoneUiKit.hapticTick(v);
+            BoneUpdater.Snapshot s = mCurrent;
+            switch (s.status()) {
+                case IDLE, UP_TO_DATE -> mUpdater.checkForUpdates(true);
+                case AVAILABLE -> mUpdater.downloadAndInstall(mActivity);
+                case DOWNLOADING -> mUpdater.cancelDownload();
+                case READY_TO_INSTALL -> mUpdater.install(mActivity);
+                case ERROR -> {
+                    if (s.apkFile() != null && s.apkFile().isFile()) mUpdater.install(mActivity);
+                    else if (s.release() != null) mUpdater.downloadAndInstall(mActivity);
+                    else mUpdater.checkForUpdates(true);
+                }
+                case CHECKING, VERIFYING, INSTALLING -> {}
+            }
+        }
+
+        private void render(BoneUpdater.Snapshot s) {
+            mCurrent = s;
+            BoneTheme t = mTheme;
+            Release rel = s.release();
+            int accent = BoneTheme.accentHighlight(mActivity, t.dark, t.incognito);
+            int btnFill = BoneTheme.buttonFill(mActivity, t.dark, t.incognito);
+            int btnStroke = BoneTheme.buttonStroke(mActivity, t.dark, t.incognito);
+            int btnInk = BoneTheme.iconOnButton(mActivity, t.dark, t.incognito);
+
+            Glyph glyph = Glyph.DOWNLOADS;
+            int badgeBg = t.surfaceBg;
+            int badgeStroke = t.surfaceBorder;
+            int badgeInk = t.ink;
+            boolean showProgress = false;
+            int pct = s.progressPercent();
+            boolean btnEnabled = true;
+            boolean secondaryBtn = false;
+            String btnLabel = "Check for updates";
+
+            switch (s.status()) {
+                case IDLE -> {
+                    glyph = Glyph.CHECK;
+                    mHeadline.setText("Bone v" + s.installedVersion());
+                    mMeta.setText(s.lastCheckedMs() > 0L
+                            ? ("Last checked " + BoneFormatters.dateBucket(s.lastCheckedMs(), System.currentTimeMillis()).toLowerCase(java.util.Locale.US)
+                                    + " · " + s.channel().label + " channel")
+                            : (s.channel().label + " channel · Tap to check GitHub Releases"));
+                    btnLabel = "Check for updates";
+                }
+                case CHECKING -> {
+                    glyph = Glyph.RELOAD;
+                    mHeadline.setText("Checking for updates…");
+                    mMeta.setText("Contacting github.com/tnfssc/bone (" + s.channel().label + ")");
+                    btnLabel = "Checking…";
+                    btnEnabled = false;
+                }
+                case UP_TO_DATE -> {
+                    glyph = Glyph.CHECK;
+                    badgeBg = t.emeraldFill;
+                    badgeStroke = t.emeraldStroke;
+                    badgeInk = t.emerald;
+                    mHeadline.setText("Bone is up to date");
+                    mMeta.setText("v" + s.installedVersion() + " · " + s.channel().label + " channel");
+                    btnLabel = "Check again";
+                }
+                case AVAILABLE -> {
+                    glyph = Glyph.DOWNLOADS;
+                    badgeBg = t.emeraldFill;
+                    badgeStroke = t.emeraldStroke;
+                    badgeInk = t.emerald;
+                    String tag = rel != null ? rel.tagName() : "Update";
+                    mHeadline.setText("Bone " + tag + " available");
+                    String size = rel != null && rel.apkSizeBytes() > 0L
+                            ? BoneFormatters.formatBytes(rel.apkSizeBytes()) + " · " : "";
+                    mMeta.setText(size + (rel != null && rel.prerelease() ? "Nightly build" : "Stable release"));
+                    btnLabel = "Download & install";
+                }
+                case DOWNLOADING -> {
+                    glyph = Glyph.DOWNLOADS;
+                    badgeBg = BoneTheme.activeTileFill(mActivity, t.dark, t.incognito);
+                    badgeStroke = BoneTheme.activeTileStroke(mActivity, t.dark, t.incognito);
+                    badgeInk = accent;
+                    String tag = rel != null ? rel.tagName() : "";
+                    mHeadline.setText("Downloading " + tag + "…");
+                    String prog = s.totalBytes() > 0L
+                            ? (BoneFormatters.formatBytes(s.downloadedBytes()) + " / "
+                                    + BoneFormatters.formatBytes(s.totalBytes())
+                                    + (pct >= 0 ? " · " + pct + "%" : ""))
+                            : BoneFormatters.formatBytes(s.downloadedBytes());
+                    mMeta.setText(prog);
+                    showProgress = true;
+                    btnLabel = "Cancel download";
+                    secondaryBtn = true;
+                }
+                case VERIFYING -> {
+                    glyph = Glyph.SHIELD;
+                    badgeBg = BoneTheme.activeTileFill(mActivity, t.dark, t.incognito);
+                    badgeStroke = BoneTheme.activeTileStroke(mActivity, t.dark, t.incognito);
+                    badgeInk = accent;
+                    mHeadline.setText("Verifying SHA-256…");
+                    mMeta.setText("Checking downloaded APK against SHA256SUMS.txt");
+                    showProgress = true;
+                    pct = 100;
+                    btnLabel = "Verifying…";
+                    btnEnabled = false;
+                }
+                case READY_TO_INSTALL -> {
+                    glyph = Glyph.CHECK;
+                    badgeBg = t.emeraldFill;
+                    badgeStroke = t.emeraldStroke;
+                    badgeInk = t.emerald;
+                    String tag = rel != null ? rel.tagName() : "update";
+                    mHeadline.setText("Ready to install " + tag);
+                    mMeta.setText(!TextUtils.isEmpty(s.message())
+                            ? s.message()
+                            : "SHA-256 verified · Tap to launch Android installer");
+                    btnLabel = "Install " + tag;
+                }
+                case INSTALLING -> {
+                    glyph = Glyph.DOWNLOADS;
+                    badgeBg = t.emeraldFill;
+                    badgeStroke = t.emeraldStroke;
+                    badgeInk = t.emerald;
+                    mHeadline.setText("Installing update…");
+                    mMeta.setText("Confirm the Android system prompt if shown");
+                    showProgress = true;
+                    pct = 100;
+                    btnLabel = "Installing…";
+                    btnEnabled = false;
+                }
+                case ERROR -> {
+                    glyph = Glyph.CLOSE;
+                    badgeBg = t.warningFill;
+                    badgeStroke = t.warning;
+                    badgeInk = t.warning;
+                    mHeadline.setText(rel != null ? "Update interrupted" : "Update check failed");
+                    mMeta.setText(!TextUtils.isEmpty(s.message()) ? s.message() : "Something went wrong");
+                    btnLabel = "Try again";
+                }
+            }
+
+            mBadgeIcon.setBackground(BoneUiKit.oval(badgeBg, badgeStroke, t.hairlinePx()));
+            mBadgeIcon.setImageDrawable(new BoneIconDrawable(t.dp, glyph, 20f, 1.9f).setColor(badgeInk));
+
+            mProgressTrack.setVisibility(showProgress ? View.VISIBLE : View.GONE);
+            if (showProgress) {
+                int fillCol = s.status() == BoneUpdater.Status.INSTALLING ? t.emerald : accent;
+                mProgressFill.setBackground(BoneUiKit.roundedRect(fillCol, 0, 0, t.dp(3)));
+                final int clampedPct = Math.max(4, Math.min(100, pct >= 0 ? pct : 12));
+                mProgressTrack.post(() -> {
+                    int w = mProgressTrack.getWidth();
+                    if (w <= 0) return;
+                    FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) mProgressFill.getLayoutParams();
+                    int want = Math.max(t.dp(10), (w * clampedPct) / 100);
+                    if (lp.width != want) {
+                        lp.width = want;
+                        mProgressFill.setLayoutParams(lp);
+                    }
+                });
+            }
+
+            String notes = rel != null ? BoneUpdateLogic.summarizeNotes(rel.notes(), 5) : "";
+            boolean showNotes = !notes.isEmpty();
+            mNotesDivider.setVisibility(showNotes ? View.VISIBLE : View.GONE);
+            mNotesText.setVisibility(showNotes ? View.VISIBLE : View.GONE);
+            if (showNotes) mNotesText.setText(notes);
+
+            mPrimaryBtn.setText(btnLabel);
+            mPrimaryBtn.setEnabled(btnEnabled);
+            mPrimaryBtn.setAlpha(btnEnabled ? 1f : 0.45f);
+            if (secondaryBtn) {
+                mPrimaryBtn.setBackground(BoneUiKit.ripple(t.surfaceBg, t.surfaceBorder, t.hairlinePx(), t.dp(14), t.ripple));
+                mPrimaryBtn.setTextColor(t.ink);
+            } else {
+                mPrimaryBtn.setBackground(BoneUiKit.ripple(btnFill, btnStroke, t.hairlinePx(), t.dp(14), t.ripple));
+                mPrimaryBtn.setTextColor(btnInk);
+            }
+        }
+
+        @Override public View view() { return mRoot; }
+        @Override public ScrollView scrollView() { return mScroll; }
+        @Override public void setBottomPadding(int bottomPx) {
+            mContent.setPadding(mContent.getPaddingLeft(), mTheme.dp(4), mContent.getPaddingRight(), bottomPx);
+        }
+        @Override public void setHorizontalPadding(int leftPx, int rightPx) {
+            mRoot.setPadding(leftPx, 0, rightPx, 0);
+        }
+        @Override public void destroy() {
+            mUpdater.removeListener(mListener);
         }
     }
 }

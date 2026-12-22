@@ -27,6 +27,7 @@ import org.chromium.bone.ui.BoneMenu;
 import org.chromium.bone.ui.BoneSheetHost;
 import org.chromium.bone.ui.BoneTheme;
 import org.chromium.bone.ui.BoneUiKit;
+import org.chromium.bone.update.BoneUpdater;
 import org.chromium.build.annotations.NullMarked;
 import org.chromium.build.annotations.Nullable;
 import org.chromium.chrome.browser.app.ChromeActivity;
@@ -65,7 +66,7 @@ public final class BoneControlCenter {
         void onDismissed();
     }
 
-    private record RowSpec(Glyph glyph, String label, boolean chevron, Runnable onClick) {}
+    private record RowSpec(Glyph glyph, String label, @Nullable String badge, boolean chevron, Runnable onClick) {}
 
     private final ChromeActivity mActivity;
     private final @Nullable Tab mTab;
@@ -86,8 +87,20 @@ public final class BoneControlCenter {
 
     public static @Nullable BoneControlCenter show(
             ChromeActivity ca, @Nullable Tab tab, BoneChromeView chromeView, boolean showFloatingDockCap, Host host) {
+        return show(ca, tab, chromeView, showFloatingDockCap, false, host);
+    }
+
+    public static @Nullable BoneControlCenter show(
+            ChromeActivity ca, @Nullable Tab tab, BoneChromeView chromeView,
+            boolean showFloatingDockCap, boolean startAtUpdates, Host host) {
         if (ca.isFinishing() || ca.isDestroyed()) return null;
         BoneControlCenter cc = new BoneControlCenter(ca, tab, chromeView, showFloatingDockCap, host);
+        if (startAtUpdates) {
+            Profile p = resolveProfile(ca, tab);
+            cc.mPageStack.pushImmediate(BoneSettings.createPage(
+                    ca, p, cc.mPageStack::pop, cc.mPageStack::push, cc::dismissAnimated));
+            cc.mPageStack.pushImmediate(BoneSettings.createUpdatesPage(ca, p, cc.mPageStack::pop));
+        }
         cc.mSheetHost.show();
         return cc;
     }
@@ -207,13 +220,14 @@ public final class BoneControlCenter {
 
         // 3. Primary list.
         List<RowSpec> rows = new ArrayList<>();
-        if (hasWeb) rows.add(new RowSpec(Glyph.FIND, "Find in Page", false, () -> {
+        if (hasWeb) rows.add(new RowSpec(Glyph.FIND, "Find in Page", null, false, () -> {
             dismissForHandoff();
             mHost.onFindInPage();
         }));
-        rows.add(new RowSpec(Glyph.HISTORY, "History", true, this::openHistory));
-        rows.add(new RowSpec(Glyph.DOWNLOADS, "Downloads", true, this::openDownloads));
-        rows.add(new RowSpec(Glyph.SETTINGS, "Settings", true, this::openSettings));
+        rows.add(new RowSpec(Glyph.HISTORY, "History", null, true, this::openHistory));
+        rows.add(new RowSpec(Glyph.DOWNLOADS, "Downloads", null, true, this::openDownloads));
+        String updateBadge = BoneUpdater.get(ca).snapshot().hasUpdate() ? "Update" : null;
+        rows.add(new RowSpec(Glyph.SETTINGS, "Settings", updateBadge, true, this::openSettings));
         LinearLayout listCard = buildList(ca, rows);
         LinearLayout.LayoutParams lLp = BoneUiKit.lp(-1, -2);
         lLp.bottomMargin = mTheme.dp(10);
@@ -374,6 +388,15 @@ public final class BoneControlCenter {
             iLp.setMarginEnd(mTheme.dp(14));
             r.addView(BoneUiKit.iconView(ctx, mTheme, s.glyph(), 19f, 1.85f, mTheme.ink), iLp);
             r.addView(BoneUiKit.singleLine(ctx, s.label(), 15f, mTheme.ink, BoneTheme.TYPE_MEDIUM), BoneUiKit.lpWeight(0, -2, 1f));
+            if (s.badge() != null) {
+                TextView badge = BoneUiKit.singleLine(ctx, s.badge(), 11.5f, mTheme.emerald, BoneTheme.TYPE_MEDIUM_BOLD);
+                badge.setPadding(mTheme.dp(8), mTheme.dp(3), mTheme.dp(8), mTheme.dp(3));
+                badge.setBackground(BoneUiKit.roundedRect(
+                        mTheme.emeraldFill, mTheme.emeraldStroke, mTheme.hairlinePx(), 999f * mTheme.dp));
+                LinearLayout.LayoutParams bLp = BoneUiKit.lp(-2, -2);
+                bLp.setMarginEnd(mTheme.dp(8));
+                r.addView(badge, bLp);
+            }
             if (s.chevron()) r.addView(BoneUiKit.iconView(ctx, mTheme, Glyph.CHEVRON_RIGHT, 14f, 1.8f, mTheme.subInk),
                     BoneUiKit.lp(mTheme.dp(16), mTheme.dp(16)));
             card.addView(r, BoneUiKit.lp(-1, mTheme.dp(50)));

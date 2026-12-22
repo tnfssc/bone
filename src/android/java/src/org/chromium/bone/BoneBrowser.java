@@ -24,6 +24,8 @@ import org.chromium.bone.ui.BoneIconDrawable.Glyph;
 import org.chromium.bone.ui.BoneMenu;
 import org.chromium.bone.ui.BoneTheme;
 import org.chromium.bone.ui.BoneUiKit;
+import org.chromium.bone.update.BoneUpdateLogic;
+import org.chromium.bone.update.BoneUpdater;
 import org.chromium.build.annotations.NullMarked;
 import org.chromium.build.annotations.Nullable;
 import org.chromium.chrome.R;
@@ -35,6 +37,7 @@ import org.chromium.chrome.browser.incognito.IncognitoUtils;
 import org.chromium.chrome.browser.layouts.LayoutStateProvider.LayoutStateObserver;
 import org.chromium.chrome.browser.layouts.LayoutType;
 import org.chromium.chrome.browser.lifecycle.DestroyObserver;
+import org.chromium.chrome.browser.lifecycle.PauseResumeWithNativeObserver;
 import org.chromium.chrome.browser.profiles.Profile;
 import org.chromium.chrome.browser.share.ShareDelegate;
 import org.chromium.chrome.browser.tab.Tab;
@@ -98,8 +101,16 @@ public final class BoneBrowser implements BoneChromeView.Host {
     private final Runnable mPinsListener = this::onPinsChanged;
     private final Runnable mAccentListener = this::onAccentChanged;
     private final Runnable mSettledCapture = this::runSettledCapture;
+    private final Runnable mAutoUpdateCheck = this::runAutoUpdateCheck;
+    private final BoneUpdater.Listener mUpdateListener = this::onUpdateSnapshot;
     private final SnackbarManager.SnackbarController mBarHiddenToastController =
             new SnackbarManager.SnackbarController() {};
+    private final SnackbarManager.SnackbarController mUpdateToastController =
+            new SnackbarManager.SnackbarController() {
+                @Override public void onAction(@Nullable Object actionData) {
+                    if (!mActivity.isActivityFinishingOrDestroyed()) openControlCenter(true);
+                }
+            };
 
     private void onPinsChanged() {
         mToolbar.post(() -> {
@@ -113,6 +124,33 @@ public final class BoneBrowser implements BoneChromeView.Host {
         mToolbar.post(() -> {
             if (!mActivity.isActivityFinishingOrDestroyed() && mChromeView != null) mChromeView.dock().refreshAccent();
         });
+    }
+
+    private void runAutoUpdateCheck() {
+        if (!mActivity.isActivityFinishingOrDestroyed()) {
+            BoneUpdater.get(mActivity).maybeAutoCheck();
+        }
+    }
+
+    private void onUpdateSnapshot(BoneUpdater.Snapshot snap) {
+        if (mActivity.isActivityFinishingOrDestroyed()) return;
+        BoneUpdateLogic.Release rel = snap.release();
+        if (rel == null) return;
+        if (snap.status() != BoneUpdater.Status.AVAILABLE
+                && snap.status() != BoneUpdater.Status.READY_TO_INSTALL) {
+            return;
+        }
+        if (mControlCenter != null) return;
+        if (!BoneUpdater.get(mActivity).consumeToastForTag(rel.tagName())) return;
+        SnackbarManager sm = mActivity.getSnackbarManager();
+        sm.dismissSnackbars(mUpdateToastController);
+        sm.showSnackbar(Snackbar.make(
+                        "Bone " + rel.tagName() + " available",
+                        mUpdateToastController,
+                        Snackbar.TYPE_NOTIFICATION,
+                        Snackbar.UMA_UNKNOWN)
+                .setAction("Update", null)
+                .setDuration(6000));
     }
 
     private void runSettledCapture() {
@@ -155,8 +193,16 @@ public final class BoneBrowser implements BoneChromeView.Host {
     }
 
     private void init(View controls, View urlBar, @Nullable SwipeHandler swipe) {
+        mActivity.getLifecycleDispatcher().register(new PauseResumeWithNativeObserver() {
+            @Override public void onResumeWithNative() {
+                BoneUpdater.get(mActivity).onActivityResumed(mActivity);
+            }
+            @Override public void onPauseWithNative() {}
+        });
         mActivity.getLifecycleDispatcher().register((DestroyObserver) () -> {
             mToolbar.removeCallbacks(mSettledCapture);
+            mToolbar.removeCallbacks(mAutoUpdateCheck);
+            BoneUpdater.get(mActivity).removeListener(mUpdateListener);
             detachScrollListener();
             if (mQrSheet != null) { mQrSheet.dismiss(); mQrSheet = null; }
             cancelPendingFind();
@@ -196,6 +242,7 @@ public final class BoneBrowser implements BoneChromeView.Host {
         syncDockTheme();
         BonePinStore.addListener(mPinsListener);
         BoneTheme.addAccentListener(mAccentListener);
+        BoneUpdater.get(mActivity).addListener(mUpdateListener);
         BoneSwitcherLayout.setProgressListener(mLayouts, this::onSwitcherProgress);
 
         ActivityTabProvider.ActivityTabTabObserver tabObs = new ActivityTabProvider.ActivityTabTabObserver(mTabProvider, true) {
@@ -621,6 +668,10 @@ public final class BoneBrowser implements BoneChromeView.Host {
     }
 
     private void openControlCenter() {
+        openControlCenter(false);
+    }
+
+    private void openControlCenter(boolean startAtUpdates) {
         if (mActivity.isActivityFinishingOrDestroyed() || mChromeView == null) return;
         cancelPendingFind();
         if (mFindBar != null) mFindBar.dismiss();
@@ -628,7 +679,7 @@ public final class BoneBrowser implements BoneChromeView.Host {
         boolean showDockCap = mLayouts.getActiveLayoutType() == LayoutType.BROWSING;
         BoneControlCenter[] ref = new BoneControlCenter[1];
         ref[0] = BoneControlCenter.show(
-                mActivity, currentTab(), mChromeView, showDockCap,
+                mActivity, currentTab(), mChromeView, showDockCap, startAtUpdates,
                 new BoneControlCenter.Host() {
                     @Override public void onPinsChanged() { updateChrome(); updateTabCount(); }
                     @Override public void onFindInPage() {
@@ -924,6 +975,8 @@ public final class BoneBrowser implements BoneChromeView.Host {
             openSearch(true, null);
         }
         updateTabCount();
+        mToolbar.removeCallbacks(mAutoUpdateCheck);
+        mToolbar.postDelayed(mAutoUpdateCheck, 6000L);
     }
 
     private void settleStartup(TabModelSelector sel) {
@@ -945,6 +998,8 @@ public final class BoneBrowser implements BoneChromeView.Host {
             if (showingEmpty) openSearch(true, null);
         }
         updateTabCount();
+        mToolbar.removeCallbacks(mAutoUpdateCheck);
+        mToolbar.postDelayed(mAutoUpdateCheck, 6000L);
     }
 
     private static void closeEmptyStates(TabModel m, Tab keep) {
