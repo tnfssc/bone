@@ -32,6 +32,7 @@ done < <(find "$CORE_SRC" -type f -name '*.java' \( \
   -path '*/shell/*' -o \
   -path '*/switcher/*' -o \
   -path '*/qr/*' -o \
+  -path '*/update/*' -o \
   -name 'BoneFormatters.java' \
 \) | sort)
 

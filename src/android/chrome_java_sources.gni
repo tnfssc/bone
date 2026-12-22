@@ -28,6 +28,8 @@ bone_chrome_java_sources = [
   "//bone/android/java/src/org/chromium/bone/shell/BoneSearchController.java",
   "//bone/android/java/src/org/chromium/bone/shell/BoneShellState.java",
   "//bone/android/java/src/org/chromium/bone/switcher/BonePinStore.java",
+  "//bone/android/java/src/org/chromium/bone/update/BoneUpdateLogic.java",
+  "//bone/android/java/src/org/chromium/bone/update/BoneUpdater.java",
 ]
 
 bone_chrome_jni_sources =

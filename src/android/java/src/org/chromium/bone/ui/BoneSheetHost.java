@@ -117,6 +117,21 @@ public final class BoneSheetHost {
             if (!mStack.isEmpty()) mStack.get(mStack.size() - 1).hideKeyboard();
         }
 
+        /** Pushes a page immediately without slide animation (used when opening directly to a sub-page). */
+        public void pushImmediate(Page page) {
+            View prev = mStack.isEmpty() ? mHome : mStack.get(mStack.size() - 1).view();
+            prev.animate().cancel();
+            prev.setVisibility(View.INVISIBLE);
+            mStack.add(page);
+            View next = page.view();
+            page.setHorizontalPadding(mPadL, mPadR);
+            page.setBottomPadding(mPadB);
+            next.setTranslationX(0f);
+            next.setVisibility(View.VISIBLE);
+            addView(next, new FrameLayout.LayoutParams(-1, -1));
+            mOnChange.run();
+        }
+
         public void push(Page page) {
             View prev = mStack.isEmpty() ? mHome : mStack.get(mStack.size() - 1).view();
             if (!mStack.isEmpty()) mStack.get(mStack.size() - 1).hideKeyboard();
