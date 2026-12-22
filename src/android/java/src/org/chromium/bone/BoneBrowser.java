@@ -90,6 +90,7 @@ public final class BoneBrowser implements BoneChromeView.Host {
     private @Nullable BoneFindBar mFindBar;
     private @Nullable BoneQrSheet mQrSheet;
     private @Nullable BoneControlCenter mControlCenter;
+    private @Nullable LayoutStateObserver mPendingFindObserver;
     private @Nullable GestureListenerManager mScrollManager;
     private boolean mSwitcherStatusDark;
     private int mPreviewTabId = Tab.INVALID_TAB_ID;
@@ -158,6 +159,7 @@ public final class BoneBrowser implements BoneChromeView.Host {
             mToolbar.removeCallbacks(mSettledCapture);
             detachScrollListener();
             if (mQrSheet != null) { mQrSheet.dismiss(); mQrSheet = null; }
+            cancelPendingFind();
             dismissControlCenter();
             BonePinStore.removeListener(mPinsListener);
             BoneTheme.removeAccentListener(mAccentListener);
@@ -198,8 +200,12 @@ public final class BoneBrowser implements BoneChromeView.Host {
 
         ActivityTabProvider.ActivityTabTabObserver tabObs = new ActivityTabProvider.ActivityTabTabObserver(mTabProvider, true) {
             @Override protected void onObservingDifferentTab(@Nullable Tab tab) {
+                cancelPendingFind();
                 dismissControlCenter();
                 if (mFindBar != null) mFindBar.dismiss();
+                if (mSearch != null && mSearch.isOpen() && tab != null && !isEmptyState(tab)) {
+                    mSearch.dismissSearch();
+                }
                 attachScrollListener(tab);
                 if (mChromeView != null) {
                     if (tab != null && mLayouts.getActiveLayoutType() != LayoutType.TOOLBAR_SWIPE) mChromeView.clearTabSwipe();
@@ -254,12 +260,16 @@ public final class BoneBrowser implements BoneChromeView.Host {
         LayoutStateObserver layoutObs = new LayoutStateObserver() {
             @Override public void onStartedShowing(@LayoutType int type) {
                 if (type != LayoutType.BROWSING) {
+                    cancelPendingFind();
                     dismissControlCenter();
                     if (mFindBar != null) mFindBar.dismiss();
                     if (mSearch != null) {
                         if (mSearch.isOpen()) mSearch.dismissSearch();
                         else mSearch.cancelPendingSearch();
                     }
+                }
+                if (mChromeView != null && (type == LayoutType.BONE_SWITCHER || type == LayoutType.BROWSING)) {
+                    mChromeView.shell().syncBaseLayout(type == LayoutType.BONE_SWITCHER);
                 }
                 if (type == LayoutType.TOOLBAR_SWIPE) {
                     BoneThumbnails.capture(mActivity.getTabContentManager(), currentTab());
@@ -271,6 +281,9 @@ public final class BoneBrowser implements BoneChromeView.Host {
                 if (type == LayoutType.BONE_SWITCHER) setSwitcherStatusBar(false);
             }
             @Override public void onFinishedShowing(@LayoutType int type) {
+                if (mChromeView != null && (type == LayoutType.BONE_SWITCHER || type == LayoutType.BROWSING)) {
+                    mChromeView.shell().syncBaseLayout(type == LayoutType.BONE_SWITCHER);
+                }
                 if (type == LayoutType.BROWSING) { onSwitcherProgress(0f, null, null); scheduleCapture(); }
                 else if (type == LayoutType.BONE_SWITCHER) setSwitcherStatusBar(true);
                 updateNav();
@@ -588,9 +601,15 @@ public final class BoneBrowser implements BoneChromeView.Host {
         }
     }
 
+    private void cancelPendingFind() {
+        if (mPendingFindObserver != null) {
+            mLayouts.removeObserver(mPendingFindObserver);
+            mPendingFindObserver = null;
+        }
+    }
+
     private void dismissControlCenter() {
         if (mControlCenter != null) { BoneControlCenter cc = mControlCenter; mControlCenter = null; cc.dismiss(); }
-        if (mChromeView != null) mChromeView.setControlCenterOpen(false);
     }
 
     private boolean dismissControlCenterForHandoff() {
@@ -598,12 +617,12 @@ public final class BoneBrowser implements BoneChromeView.Host {
         BoneControlCenter cc = mControlCenter;
         mControlCenter = null;
         cc.dismissForHandoff();
-        if (mChromeView != null) mChromeView.setControlCenterOpen(false);
         return true;
     }
 
     private void openControlCenter() {
         if (mActivity.isActivityFinishingOrDestroyed() || mChromeView == null) return;
+        cancelPendingFind();
         if (mFindBar != null) mFindBar.dismiss();
         dismissControlCenter();
         boolean showDockCap = mLayouts.getActiveLayoutType() == LayoutType.BROWSING;
@@ -614,6 +633,7 @@ public final class BoneBrowser implements BoneChromeView.Host {
                     @Override public void onPinsChanged() { updateChrome(); updateTabCount(); }
                     @Override public void onFindInPage() {
                         if (mFindBar == null) return;
+                        cancelPendingFind();
                         int active = mLayouts.getActiveLayoutType();
                         if (active != LayoutType.BROWSING || mLayouts.isLayoutStartingToShow(LayoutType.BROWSING)) {
                             if (active == LayoutType.BONE_SWITCHER) {
@@ -621,19 +641,20 @@ public final class BoneBrowser implements BoneChromeView.Host {
                             } else {
                                 mLayouts.showLayout(LayoutType.BROWSING, false);
                             }
-                            LayoutStateObserver[] pending = new LayoutStateObserver[1];
-                            pending[0] = new LayoutStateObserver() {
+                            LayoutStateObserver obs = new LayoutStateObserver() {
                                 @Override public void onFinishedShowing(@LayoutType int type) {
                                     if (type != LayoutType.BROWSING) return;
-                                    mLayouts.removeObserver(pending[0]);
+                                    cancelPendingFind();
                                     mToolbar.post(() -> {
-                                        if (!mActivity.isActivityFinishingOrDestroyed() && mFindBar != null) {
+                                        if (!mActivity.isActivityFinishingOrDestroyed() && mFindBar != null
+                                                && mLayouts.getActiveLayoutType() == LayoutType.BROWSING) {
                                             mFindBar.open(currentTab());
                                         }
                                     });
                                 }
                             };
-                            mLayouts.addObserver(pending[0]);
+                            mPendingFindObserver = obs;
+                            mLayouts.addObserver(obs);
                         } else {
                             mFindBar.open(currentTab());
                         }
@@ -647,7 +668,6 @@ public final class BoneBrowser implements BoneChromeView.Host {
                     @Override public void onDismissed() {
                         if (mControlCenter == ref[0]) {
                             mControlCenter = null;
-                            if (mChromeView != null) mChromeView.setControlCenterOpen(false);
                         }
                     }
                 });
@@ -692,6 +712,7 @@ public final class BoneBrowser implements BoneChromeView.Host {
 
     private void openSearch(boolean newTab, @Nullable String text) { openSearch(newTab, text, false); }
     private void openSearch(boolean newTab, @Nullable String text, boolean continuousHandoff) {
+        cancelPendingFind();
         if (mFindBar != null) mFindBar.dismiss();
         if (mSearch != null) mSearch.openSearch(newTab, text, continuousHandoff);
     }

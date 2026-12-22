@@ -81,8 +81,7 @@ public final class BoneControlCenter {
     private @Nullable BoneMenu mActiveMenu;
     private int mNavBottomPx, mImeBottomPx, mRestHomeH;
     private float mMaxExpandPx;
-    private boolean mDockCapActive;
-
+    private final long mSessionToken;
     private final boolean mShowFloatingDockCap;
 
     public static @Nullable BoneControlCenter show(
@@ -139,6 +138,8 @@ public final class BoneControlCenter {
         mChromeView = chromeView;
         mShowFloatingDockCap = showFloatingDockCap;
         mHost = host;
+        mSessionToken = chromeView.shell().enter(
+                showFloatingDockCap ? BoneShellState.Mode.CONTROL_CENTER : BoneShellState.Mode.SWITCHER_CONTROL_CENTER);
 
         boolean inc = tab != null && !tab.isDestroyed() && tab.isIncognitoBranded();
         mTheme = BoneTheme.resolve(ca, inc);
@@ -319,15 +320,10 @@ public final class BoneControlCenter {
             @Override public void onPoseChanged(
                     BoneMotion.SheetPose pose, float sheetY, float maxE, float sheetTopInRootPx) {
                 if (mShowFloatingDockCap) {
-                    if (!mDockCapActive) {
-                        mDockCapActive = true;
-                        mChromeView.setControlCenterOpen(true);
-                    }
-                    // Option 2 Floating Dock Cap: keep the single real dock floating 10dp above the sheet across
-                    // Home and all in-card sub-pages (Settings, History, Downloads, etc.), fading out softly
-                    // only as the sheet expands upward toward the top of the screen where headroom runs out.
+                    // Option 2 Floating Dock Cap: token-guarded pose update so a handed-off/exited
+                    // sheet can NEVER re-elevate or strand the dock mid-screen (e.g. Find IME open).
                     float dockAlpha = 1f - BoneMotion.smoothstep(0.42f, 0.88f, pose.expandProgress());
-                    mChromeView.setControlCenterPose(sheetTopInRootPx, dockAlpha, pose.scrimAlpha());
+                    mChromeView.setControlCenterPose(mSessionToken, sheetTopInRootPx, dockAlpha, pose.scrimAlpha());
                 }
                 mPageStack.setActiveBottomPadding(subBottomPad());
             }
@@ -342,10 +338,7 @@ public final class BoneControlCenter {
             @Override public void onBeforeDismiss() { closeActiveMenu(); mPageStack.hideActiveKeyboard(); }
             @Override public void onDismissed() {
                 closeActiveMenu();
-                if (mDockCapActive) {
-                    mDockCapActive = false;
-                    mChromeView.setControlCenterOpen(false);
-                }
+                mChromeView.shell().exit(mSessionToken);
                 mPageStack.destroy();
                 mHost.onDismissed();
             }

@@ -61,6 +61,7 @@ public final class BoneFindBar {
 
     private BoneTheme mTheme;
     private boolean mOpen, mBackRegistered, mSuppressText;
+    private long mSessionToken;
     private int mImeBottomPx;
     private @Nullable Tab mTab;
     private @Nullable FindInPageBridge mBridge;
@@ -122,7 +123,7 @@ public final class BoneFindBar {
 
         ensureViews();
         applyTheme();
-        mChromeView.setFindActive(true);
+        mSessionToken = mChromeView.shell().enter(BoneShellState.Mode.FIND);
         registerBack();
 
         String prev = mBridge.getPreviousFindText();
@@ -169,7 +170,9 @@ public final class BoneFindBar {
         if (mOverlay != null) {
             mOverlay.setVisibility(View.GONE);
         }
-        mChromeView.setFindActive(false);
+        long tok = mSessionToken;
+        mSessionToken = 0L;
+        mChromeView.shell().exit(tok);
     }
 
     public void destroy() {
@@ -403,7 +406,7 @@ public final class BoneFindBar {
     }
 
     private void requestKeyboard() {
-        if (!mOpen || mInput == null) return;
+        if (!mOpen || mInput == null || !mChromeView.shell().isActive(mSessionToken, BoneShellState.Mode.FIND)) return;
         mInput.requestFocus();
         android.view.WindowInsetsController ic = mInput.getWindowInsetsController();
         if (ic != null) ic.show(WindowInsets.Type.ime());

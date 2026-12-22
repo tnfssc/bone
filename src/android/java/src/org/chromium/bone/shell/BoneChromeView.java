@@ -65,9 +65,9 @@ public final class BoneChromeView extends FrameLayout {
     private final BoneMotion.Spring mCollapse = new BoneMotion.Spring(0f, 0.004f);
     private final BoneMotion.Spring mSwipeAnim = new BoneMotion.Spring(0f, 0.004f);
     private final BoneUiKit.SpringDriver mDriver;
+    private final BoneShellState mShell = new BoneShellState();
 
-    private boolean mSearchActive, mFindActive, mControlCenterOpen, mLoading, mManualHidden;
-    private float mCcDockOffsetY, mCcDockAlpha = 1f, mCcScrimAlpha;
+    private boolean mLoading, mManualHidden;
     private float mSw, mSwCardBottomDeltaY, mSwFollowX, mSwCardScale = 1f;
     private float mLoadTarget, mLoadProgress, mLoadAlpha;
     private int mLastBotM = -1, mLastLeftM = -1, mLastRightM = -1, mLastTrayH = -1;
@@ -119,6 +119,10 @@ public final class BoneChromeView extends FrameLayout {
         refreshTrayTheme();
 
         mDriver = new BoneUiKit.SpringDriver(this, this::onFrame);
+        mShell.setListener(() -> {
+            if (mShell.isOverlayOpen()) cancelTracking();
+            update();
+        });
         mDockGestures = swipeHandler == null ? null : new SwipeGestureListener(ctx, wrapSwipe(swipeHandler)) {
             @Override public boolean onDown(MotionEvent e) { return true; }
         };
@@ -293,24 +297,11 @@ public final class BoneChromeView extends FrameLayout {
         if (!mSwipeActive && !mSwipeAnimating) mDock.setSwipePreview(0f, null);
     }
 
-    public void setControlCenterOpen(boolean open) {
-        if (mControlCenterOpen == open) return;
-        mControlCenterOpen = open;
-        if (open) {
-            cancelTracking();
-            setElevation(12f * mDp);
-        } else {
-            mCcDockOffsetY = 0f;
-            mCcDockAlpha = 1f;
-            mCcScrimAlpha = 0f;
-            setElevation(0f);
-        }
-        applyDockState();
-    }
+    public BoneShellState shell() { return mShell; }
 
-    /** Option 2 Floating Dock Cap: keeps the single real dock 10dp above the rising sheet. */
-    public void setControlCenterPose(float sheetTopInRootPx, float dockAlpha, float scrimAlpha) {
-        if (!mControlCenterOpen) return;
+    /** Option 2 Floating Dock Cap: keeps the single real dock 10dp above the rising sheet (token-guarded). */
+    public void setControlCenterPose(long sessionToken, float sheetTopInRootPx, float dockAlpha, float scrimAlpha) {
+        if (!mShell.isActive(sessionToken, BoneShellState.Mode.CONTROL_CENTER)) return;
         int dockH = mDock.getHeight() > 0 ? mDock.getHeight() : Math.round(BoneBar.PILL_DP * mDp);
         int dockHomeTop = mDock.getTop();
         if (dockHomeTop <= 0 && getHeight() > 0) {
@@ -320,31 +311,15 @@ public final class BoneChromeView extends FrameLayout {
         int topSafe = (in != null ? in.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout()).top : 0)
                 + Math.round(8f * mDp);
         float wantTop = Math.min((float) dockHomeTop, Math.max((float) topSafe, sheetTopInRootPx - dockH - 10f * mDp));
-        mCcDockOffsetY = wantTop - dockHomeTop;
-        mCcDockAlpha = BoneMotion.clamp01(dockAlpha);
-        mCcScrimAlpha = BoneMotion.clamp01(scrimAlpha);
-        applyDockState();
-    }
-
-    public void setFindActive(boolean active) {
-        if (mFindActive == active) return;
-        mFindActive = active;
-        if (active) cancelTracking();
-        update();
-    }
-
-    public void setSearchActive(boolean active) {
-        if (mSearchActive == active) return;
-        mSearchActive = active;
-        if (active) cancelTracking();
-        update();
+        mShell.setControlCenterPose(sessionToken, wantTop - dockHomeTop, dockAlpha, scrimAlpha);
     }
 
     public void update() {
         updateDockMargins();
         refreshTrayTheme();
-        if (!mSearchActive) mDock.setDomainState(mHost.currentPreview());
-        mCollapse.to(mSearchActive || mSw > 0.01f ? 0f : (mManualHidden ? 1f : 0f));
+        boolean search = mShell.mode() == BoneShellState.Mode.SEARCH;
+        if (!search) mDock.setDomainState(mHost.currentPreview());
+        mCollapse.to(search || mSw > 0.01f ? 0f : (mManualHidden ? 1f : 0f));
         applyDockState();
         mDriver.start();
     }
@@ -379,45 +354,48 @@ public final class BoneChromeView extends FrameLayout {
         int active = mLayouts.getActiveLayoutType();
         WindowInsets in = getRootWindowInsets();
         boolean kbShowing = in != null && in.isVisible(WindowInsets.Type.ime());
-        boolean hidden = mSearchActive || mFindActive || mFullscreen.getPersistentFullscreenMode()
-                || mBrowserControls.getControlsPosition() == ControlsPosition.TOP
-                || (active != LayoutType.BROWSING && active != LayoutType.TOOLBAR_SWIPE
-                        && !(active == LayoutType.BONE_SWITCHER && mSw < 0.99f))
-                || (!mControlCenterOpen && mSw <= 0.01f && kbShowing);
-        if (hidden) {
+        boolean isBrowsingOrSwipe = active == LayoutType.BROWSING || active == LayoutType.TOOLBAR_SWIPE;
+        boolean isSwitcher = active == LayoutType.BONE_SWITCHER;
+        float hideDist = Math.max(mLastTrayH, Math.round((BoneBar.PILL_DP + BoneBar.DOCKED_EXTRA_DP) * mDp))
+                + Math.round(16 * mDp);
+
+        BoneShellState.DockPose pose = mShell.computeDockPose(
+                isBrowsingOrSwipe,
+                isSwitcher,
+                mFullscreen.getPersistentFullscreenMode(),
+                mBrowserControls.getControlsPosition() == ControlsPosition.TOP,
+                kbShowing,
+                mManualHidden,
+                mCollapse.pos(),
+                hideDist,
+                mSw,
+                mSwCardBottomDeltaY,
+                mSwCardScale,
+                mSwFollowX);
+
+        setElevation(pose.elevationDp() * mDp);
+        mRevealEdge.setVisibility(pose.showRevealEdge() ? View.VISIBLE : View.GONE);
+        mDock.setFloatingMix(pose.floatingMix());
+        if (!pose.visible()) {
             mDock.setVisibility(View.INVISIBLE);
             mDock.setAlpha(0f);
-            mDockTray.setVisibility(View.GONE);
-            mRevealEdge.setVisibility(View.GONE);
-            return;
+            mDock.setTranslationX(0f);
+            mDock.setTranslationY(0f);
+            mDock.setScaleX(1f);
+            mDock.setScaleY(1f);
+        } else {
+            mDock.setVisibility(View.VISIBLE);
+            mDock.setAlpha(pose.alpha());
+            mDock.setTranslationX(pose.tx());
+            mDock.setTranslationY(pose.ty());
+            mDock.setScaleX(pose.scale());
+            mDock.setScaleY(pose.scale());
+            mDock.setPivotX(mDock.getWidth() * 0.5f);
+            mDock.setPivotY(mDock.getHeight());
         }
-        float c = mControlCenterOpen ? 0f : mCollapse.pos();
-        mRevealEdge.setVisibility(!mControlCenterOpen && mManualHidden && active == LayoutType.BROWSING && c > 0.8f ? View.VISIBLE : View.GONE);
-        float liftY = mControlCenterOpen ? mCcDockOffsetY : mSwCardBottomDeltaY;
-        float swAlpha = mControlCenterOpen ? mCcDockAlpha : (1f - BoneMotion.smoothstep(0.42f, 0.78f, mSw));
-        float alpha = (1f - c) * swAlpha;
-        float tx = mControlCenterOpen ? 0f : mSwFollowX * (1f - BoneMotion.smoothstep(0.45f, 0.85f, mSw));
-        float hideDist = Math.max(mLastTrayH, Math.round((BoneBar.PILL_DP + BoneBar.DOCKED_EXTRA_DP) * mDp)) + Math.round(16 * mDp);
-        float ty = c * hideDist + liftY;
-        float scale = mControlCenterOpen ? 1f : (1f - 0.04f * c) * mSwCardScale;
-        mDock.setVisibility(alpha > 0.02f ? View.VISIBLE : View.INVISIBLE);
-        mDock.setAlpha(alpha);
-        mDock.setTranslationX(tx);
-        mDock.setTranslationY(ty);
-        mDock.setScaleX(scale);
-        mDock.setScaleY(scale);
-        mDock.setPivotX(mDock.getWidth() * 0.5f);
-        mDock.setPivotY(mDock.getHeight());
-
-        // Docked tray vs detached floating pill chrome: exact 1:1 complement on lift/swipe-up.
-        float detachMix = mControlCenterOpen
-                ? BoneMotion.smoothstep(0.0f, 0.25f, mCcScrimAlpha)
-                : BoneMotion.smoothstep(0.02f, 0.26f, mSw);
-        mDock.setFloatingMix(detachMix);
-        float trayAlpha = (1f - c) * (1f - detachMix);
-        mDockTray.setVisibility(trayAlpha > 0.01f ? View.VISIBLE : View.GONE);
-        mDockTray.setAlpha(trayAlpha);
-        mDockTray.setTranslationY(c * hideDist);
+        mDockTray.setVisibility(pose.trayAlpha() > 0.01f ? View.VISIBLE : View.GONE);
+        mDockTray.setAlpha(pose.trayAlpha());
+        mDockTray.setTranslationY(mCollapse.pos() * hideDist);
     }
 
     private boolean onFrame(float dt) {
@@ -455,7 +433,7 @@ public final class BoneChromeView extends FrameLayout {
 
     @Override
     public boolean onInterceptTouchEvent(MotionEvent ev) {
-        if (mDockGestures == null || mSearchActive || mControlCenterOpen || mSw > 0.15f) return false;
+        if (mDockGestures == null || mShell.isOverlayOpen() || mSw > 0.15f) return false;
         switch (ev.getActionMasked()) {
             case MotionEvent.ACTION_DOWN -> {
                 cancelTracking();
