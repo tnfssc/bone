@@ -201,7 +201,7 @@ public final class BoneToast {
         int clearance;
         if (ime > di.navBottom()) {
             clearance = ime + Math.round((BoneBar.isSearchVisible(ctx) ? BoneBar.PILL_DP + 14f : 12f) * dp);
-        } else if (fullscreen) {
+        } else if (fullscreen || BoneBar.isManualHidden(ctx)) {
             clearance = di.navBottom() + Math.round(14f * dp);
         } else {
             clearance = di.totalBottom() + Math.round((BoneBar.PILL_DP + 14f) * dp);

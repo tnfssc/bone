@@ -432,7 +432,7 @@ public class BoneSwitcherLayout extends Layout {
         for (TabModel m : mTabModelSelector.getModels()) {
             for (int i = 0; i < m.getCount(); i++) {
                 Tab t = m.getTabAt(i);
-                if (t != null && !t.isClosing() && t.getId() != id) return false;
+                if (t != null && !t.isClosing() && t.getId() != id && !BoneBrowser.isEmptyState(t)) return false;
             }
         }
         return true;
@@ -649,7 +649,7 @@ public class BoneSwitcherLayout extends Layout {
         if (i < 0) return;
         int c = Math.round(mPos.pos());
         mCards.remove(i);
-        boolean keepOpen = mBucket != BUCKET_NORMAL || !isOnlyOpenTab(card.tabId);
+        boolean keepOpen = !isOnlyOpenTab(card.tabId);
         if (mCards.isEmpty() && !keepOpen) { closeTab(card, true); return; }
         if (!mCards.isEmpty()) {
             if (i < c) {
@@ -1021,7 +1021,40 @@ public class BoneSwitcherLayout extends Layout {
         mClosedScroll.addView(mClosedList, new FrameLayout.LayoutParams(-1, -2));
         ov.addView(mClosedScroll, new FrameLayout.LayoutParams(-1, -1, Gravity.BOTTOM));
 
-        mBottomStack = BoneUiKit.col(ctx);
+        // Intercept upward swipe anywhere along the switcher bottom bar (pill, gap, or +) to open Control Center.
+        mBottomStack = new LinearLayout(ctx) {
+            private float mDownX, mDownY;
+            private boolean mUpTriggered;
+            @Override public boolean onInterceptTouchEvent(MotionEvent e) {
+                switch (e.getActionMasked()) {
+                    case MotionEvent.ACTION_DOWN -> { mDownX = e.getRawX(); mDownY = e.getRawY(); mUpTriggered = false; }
+                    case MotionEvent.ACTION_MOVE -> {
+                        if (!mUpTriggered && !mPillDragging) {
+                            float dx = e.getRawX() - mDownX, dy = e.getRawY() - mDownY;
+                            if (dy < -Math.max(ViewConfiguration.get(ctx).getScaledTouchSlop() * 1.6f, 22f * dp)
+                                    && Math.abs(dy) > Math.abs(dx) * 1.25f) {
+                                mUpTriggered = true;
+                                BoneUiKit.hapticTick(this);
+                                BoneBrowser.openControlCenterFrom(mTabModelSelector);
+                                return true;
+                            }
+                        }
+                    }
+                    case MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> mUpTriggered = false;
+                }
+                return super.onInterceptTouchEvent(e);
+            }
+            @Override public boolean onTouchEvent(MotionEvent e) {
+                if (mUpTriggered) {
+                    if (e.getActionMasked() == MotionEvent.ACTION_UP || e.getActionMasked() == MotionEvent.ACTION_CANCEL) {
+                        mUpTriggered = false;
+                    }
+                    return true;
+                }
+                return super.onTouchEvent(e);
+            }
+        };
+        mBottomStack.setOrientation(LinearLayout.VERTICAL);
         mBottomStack.setClipChildren(false);
         LinearLayout barRow = BoneUiKit.row(ctx, Gravity.CENTER_VERTICAL);
         barRow.setClipChildren(false);

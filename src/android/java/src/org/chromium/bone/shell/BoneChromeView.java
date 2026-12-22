@@ -409,9 +409,12 @@ public final class BoneChromeView extends FrameLayout {
         mDock.setPivotX(mDock.getWidth() * 0.5f);
         mDock.setPivotY(mDock.getHeight());
 
-        // Docked tray backdrop: solid at rest, slides out on manual hide, dissolves when lifting into switcher/Control Center.
-        float trayAlpha = (1f - c) * (1f - BoneMotion.smoothstep(0.02f, 0.25f, mSw))
-                * (mControlCenterOpen ? (1f - BoneMotion.smoothstep(0.02f, 0.28f, mCcScrimAlpha)) : 1f);
+        // Docked tray vs detached floating pill chrome: exact 1:1 complement on lift/swipe-up.
+        float detachMix = mControlCenterOpen
+                ? BoneMotion.smoothstep(0.0f, 0.25f, mCcScrimAlpha)
+                : BoneMotion.smoothstep(0.02f, 0.26f, mSw);
+        mDock.setFloatingMix(detachMix);
+        float trayAlpha = (1f - c) * (1f - detachMix);
         mDockTray.setVisibility(trayAlpha > 0.01f ? View.VISIBLE : View.GONE);
         mDockTray.setAlpha(trayAlpha);
         mDockTray.setTranslationY(c * hideDist);
