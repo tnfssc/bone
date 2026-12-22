@@ -127,7 +127,7 @@ public final class BoneSearchController implements AutocompleteController.OnSugg
     private BoneTheme mTheme;
     private boolean mOpen, mNewTab, mSearchIncognito, mSawKeyboard, mKbHiddenByScroll, mHoldingNewTabVeil, mSuppressText, mBackRegistered;
     private boolean mShowCurrentPageCard, mAllowInlineAutocomplete;
-    private long mOpenAtMs, mLastEditMs;
+    private long mSessionToken, mOpenAtMs, mLastEditMs;
     private int mImeBottomPx;
     private String mLastQuery = "", mResultQuery = "";
     private final Object mInlineMarker = new Object();
@@ -218,7 +218,12 @@ public final class BoneSearchController implements AutocompleteController.OnSugg
 
     public void cancelPendingSearch() {
         if (mPendingSearch != null) { mLayouts.removeObserver(mPendingSearch); mPendingSearch = null; }
-        if (!mOpen && !mHoldingNewTabVeil) hideOverlay();
+        if (!mOpen && !mHoldingNewTabVeil) {
+            long tok = mSessionToken;
+            mSessionToken = 0L;
+            mChromeView.shell().exit(tok);
+            hideOverlay();
+        }
     }
 
     public void openSearch(boolean newTab, @Nullable String initialText) {
@@ -237,14 +242,15 @@ public final class BoneSearchController implements AutocompleteController.OnSugg
 
         int active = mLayouts.getActiveLayoutType();
         if (active != LayoutType.BROWSING || mLayouts.isLayoutStartingToShow(LayoutType.BROWSING)) {
-            // Hide dock immediately before exiting switcher so it never flashes over the scrim.
-            mChromeView.setSearchActive(true);
+            // Claim SEARCH ownership immediately before exiting switcher so dock never flashes over scrim.
+            cancelPendingSearch();
+            final long pendingToken = mChromeView.shell().enter(BoneShellState.Mode.SEARCH);
+            mSessionToken = pendingToken;
             if (active == LayoutType.BONE_SWITCHER) {
                 BoneSwitcherLayout.exitImmediatelyForSearch(mLayouts);
             } else {
                 mLayouts.showLayout(LayoutType.BROWSING, false);
             }
-            cancelPendingSearch();
             ensureOverlay();
             applyTheme(isIncognito());
             showScrimOnly();
@@ -252,6 +258,7 @@ public final class BoneSearchController implements AutocompleteController.OnSugg
                 @Override public void onFinishedShowing(@LayoutType int type) {
                     if (type != LayoutType.BROWSING) return;
                     if (mPendingSearch != null) { mLayouts.removeObserver(mPendingSearch); mPendingSearch = null; }
+                    if (!mChromeView.shell().isActive(pendingToken, BoneShellState.Mode.SEARCH)) return;
                     beginSearchNow(newTab, initialText, false);
                 }
             };
@@ -264,7 +271,9 @@ public final class BoneSearchController implements AutocompleteController.OnSugg
 
     private void beginSearchNow(boolean newTab, @Nullable String initialText, boolean continuousHandoff) {
         if (mActivity.isActivityFinishingOrDestroyed() || !mActivity.areTabModelsInitialized()) {
-            mChromeView.setSearchActive(false);
+            long tok = mSessionToken;
+            mSessionToken = 0L;
+            mChromeView.shell().exit(tok);
             hideOverlay();
             return;
         }
@@ -283,7 +292,9 @@ public final class BoneSearchController implements AutocompleteController.OnSugg
                 tab = sel.getCurrentTab();
             }
             if (tab == null || tab.isDestroyed()) {
-                mChromeView.setSearchActive(false);
+                long tok = mSessionToken;
+                mSessionToken = 0L;
+                mChromeView.shell().exit(tok);
                 hideOverlay();
                 return;
             }
@@ -309,7 +320,9 @@ public final class BoneSearchController implements AutocompleteController.OnSugg
 
         applyTheme(inc);
         bindProfile(tab.getProfile());
-        mChromeView.setSearchActive(true);
+        if (!mChromeView.shell().isActive(mSessionToken, BoneShellState.Mode.SEARCH)) {
+            mSessionToken = mChromeView.shell().enter(BoneShellState.Mode.SEARCH);
+        }
         BoneBar.setSearchVisible(mToolbar, false);
         registerBack();
 
@@ -383,7 +396,9 @@ public final class BoneSearchController implements AutocompleteController.OnSugg
         mToolbar.removeCallbacks(mRetryShowKb);
         clearWindowFocusRetry();
         if (!mOpen && !holdVeil) {
-            mChromeView.setSearchActive(false);
+            long tok = mSessionToken;
+            mSessionToken = 0L;
+            mChromeView.shell().exit(tok);
             if (!mHoldingNewTabVeil) hideOverlay();
             return;
         }
@@ -402,7 +417,9 @@ public final class BoneSearchController implements AutocompleteController.OnSugg
             hideKeyboard();
             mInput.clearFocus();
         }
-        mChromeView.setSearchActive(false);
+        long tok = mSessionToken;
+        mSessionToken = 0L;
+        mChromeView.shell().exit(tok);
         if (mColumn != null) mColumn.setVisibility(View.GONE);
 
         if (holdVeil && mOverlay != null && mScrim != null) {

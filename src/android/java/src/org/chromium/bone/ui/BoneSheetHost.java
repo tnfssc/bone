@@ -400,7 +400,9 @@ public final class BoneSheetHost {
         mSpringDriver.start();
     }
 
-    public void refreshPose() { if (mPresented) applyPose(); }
+    public void refreshPose() {
+        if (mPresented && (!mDismissing || mDismissPending)) applyPose();
+    }
 
     public void show() {
         if (mContext instanceof Activity a && a.getWindow() != null) {
@@ -454,7 +456,9 @@ public final class BoneSheetHost {
         mSpringDriver.stop();
         mDismissing = true;
         mDismissPending = false;
+        mPresented = false;
         mAfterDismiss = null;
+        mRoot.setOnApplyWindowInsetsListener(null);
         unregisterOverlayBack();
         if (mOverlayParent != null && mOverlayAttached) {
             mRoot.setClickable(false);
@@ -475,7 +479,9 @@ public final class BoneSheetHost {
         mSpringDriver.stop();
         mDismissing = true;
         mDismissPending = false;
+        mPresented = false;
         mAfterDismiss = null;
+        mRoot.setOnApplyWindowInsetsListener(null);
         unregisterOverlayBack();
         if (mOverlayParent != null) {
             detachOverlay();
@@ -537,6 +543,7 @@ public final class BoneSheetHost {
     }
 
     private void applyWindowInsets(WindowInsets insets) {
+        if (mDismissing && !mDismissPending) return;
         Insets sys = insets.getInsets(WindowInsets.Type.systemBars());
         Insets cut = insets.getInsets(WindowInsets.Type.displayCutout());
         mNavBottomPx = Math.max(sys.bottom, cut.bottom);
@@ -571,6 +578,7 @@ public final class BoneSheetHost {
     }
 
     private void applyPose() {
+        if (mDismissing && !mDismissPending) return;
         float maxExpand = mDelegate.maxExpandPx();
         float restH = Math.max(mSheet.getHeight() - maxExpand, mTheme.dp(280));
         BoneMotion.SheetPose pose = BoneMotion.computeSheetPose(
