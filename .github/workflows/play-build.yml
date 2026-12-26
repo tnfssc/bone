@@ -1,0 +1,55 @@
+# Google Play variant of the release APK (no self-updater), kept as a run
+# artifact only: no GitHub Release. Bundle and sign it locally with
+# scripts/make_aab.py; the upload key never reaches CI. See docs/PLAY_STORE.md.
+name: Play build
+
+on:
+  push:
+    branches:
+      - play-store
+    paths:
+      - "src/**"
+      - "patches/**"
+      - "scripts/build.sh"
+      - ".github/workflows/play-build.yml"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: play-build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      version_name: ${{ steps.v.outputs.version_name }}
+      version_code: ${{ steps.v.outputs.version_code }}
+    steps:
+      - name: Resolve the version from BONE_VERSION
+        id: v
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ github.sha }}
+        run: |
+          git init --object-format=sha256 -q .
+          git remote add origin "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          git fetch -q --depth=1 origin "$SHA"
+          git checkout -q --force FETCH_HEAD
+          python3 -I scripts/version.py stable "v$(tr -d '[:space:]' < BONE_VERSION)" --format github-output
+
+  build:
+    needs: version
+    uses: ./.github/workflows/android-chain.yml
+    permissions:
+      contents: read
+      actions: write
+    with:
+      ref: ${{ github.sha }}
+      play_build: true
+      version_name: ${{ needs.version.outputs.version_name }}
+      version_code: ${{ needs.version.outputs.version_code }}

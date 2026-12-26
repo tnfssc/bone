@@ -30,6 +30,11 @@ on:
         required: false
         default: ""
         type: string
+      play_build:
+        description: Build the Google Play variant (no GitHub self-updater)
+        required: false
+        default: false
+        type: boolean
     outputs:
       sha:
         description: Bone commit SHA built
@@ -62,6 +67,7 @@ jobs:
       actions: read
     env:
       JOBS: "4"
+      BONE_PLAY_BUILD: ${{ inputs.play_build }}
     outputs:
       sha: ${{ steps.ref.outputs.sha }}
       chromium: ${{ steps.ref.outputs.chromium }}
@@ -343,6 +349,7 @@ jobs:
       actions: read
     with:
       slice: 1
+      play_build: ${{ inputs.play_build }}
       sha: ${{ needs.fetch.outputs.sha }}
       base_run: ${{ needs.fetch.outputs.based_on }}
       keep_base: ${{ inputs.keep_base }}
@@ -359,6 +366,7 @@ jobs:
       actions: read
     with:
       slice: 2
+      play_build: ${{ inputs.play_build }}
       sha: ${{ needs.fetch.outputs.sha }}
       keep_base: ${{ inputs.keep_base }}
       version_name: ${{ needs.fetch.outputs.version_name }}
@@ -374,6 +382,7 @@ jobs:
       actions: read
     with:
       slice: 3
+      play_build: ${{ inputs.play_build }}
       sha: ${{ needs.fetch.outputs.sha }}
       keep_base: ${{ inputs.keep_base }}
       version_name: ${{ needs.fetch.outputs.version_name }}
@@ -389,6 +398,7 @@ jobs:
       actions: read
     with:
       slice: 4
+      play_build: ${{ inputs.play_build }}
       sha: ${{ needs.fetch.outputs.sha }}
       keep_base: ${{ inputs.keep_base }}
       version_name: ${{ needs.fetch.outputs.version_name }}
@@ -404,6 +414,7 @@ jobs:
       actions: read
     with:
       slice: 5
+      play_build: ${{ inputs.play_build }}
       sha: ${{ needs.fetch.outputs.sha }}
       keep_base: ${{ inputs.keep_base }}
       version_name: ${{ needs.fetch.outputs.version_name }}
@@ -419,6 +430,7 @@ jobs:
       actions: read
     with:
       slice: 6
+      play_build: ${{ inputs.play_build }}
       sha: ${{ needs.fetch.outputs.sha }}
       keep_base: ${{ inputs.keep_base }}
       version_name: ${{ needs.fetch.outputs.version_name }}
@@ -434,6 +446,7 @@ jobs:
       actions: read
     with:
       slice: 7
+      play_build: ${{ inputs.play_build }}
       sha: ${{ needs.fetch.outputs.sha }}
       keep_base: ${{ inputs.keep_base }}
       version_name: ${{ needs.fetch.outputs.version_name }}
@@ -449,6 +462,7 @@ jobs:
       actions: read
     with:
       slice: 8
+      play_build: ${{ inputs.play_build }}
       sha: ${{ needs.fetch.outputs.sha }}
       keep_base: ${{ inputs.keep_base }}
       version_name: ${{ needs.fetch.outputs.version_name }}

@@ -35,6 +35,11 @@ on:
         required: false
         default: ""
         type: string
+      play_build:
+        description: Build the Google Play variant (no GitHub self-updater)
+        required: false
+        default: false
+        type: boolean
     outputs:
       status:
         description: finished, or running when the next slice must continue
@@ -65,6 +70,7 @@ jobs:
       BONE_VERSION_CODE: ${{ inputs.version_code }}
       SLICE: ${{ inputs.slice }}
       JOBS: "4"
+      BONE_PLAY_BUILD: ${{ inputs.play_build }}
     steps:
       - name: Plan the slice
         id: plan
