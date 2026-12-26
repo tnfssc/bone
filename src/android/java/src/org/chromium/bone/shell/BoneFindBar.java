@@ -100,6 +100,17 @@ public final class BoneFindBar {
 
     public boolean isOpen() { return mOpen; }
 
+    public void findNext() { stepMatch(true); }
+
+    public void findPrevious() { stepMatch(false); }
+
+    public void focusAndSelectAll() {
+        if (!mOpen || mInput == null) return;
+        mInput.requestFocus();
+        mInput.selectAll();
+        requestKeyboard();
+    }
+
     public void open(@Nullable Tab tab) {
         if (mActivity.isActivityFinishingOrDestroyed() || tab == null || tab.isDestroyed()) return;
         WebContents wc = tab.getWebContents();
@@ -107,7 +118,7 @@ public final class BoneFindBar {
 
         if (mOpen) {
             if (mTab == tab) {
-                requestKeyboard();
+                focusAndSelectAll();
                 return;
             }
             dismiss();
@@ -171,6 +182,11 @@ public final class BoneFindBar {
         long tok = mSessionToken;
         mSessionToken = 0L;
         mChromeView.shell().exit(tok);
+        if (mChromeView.shell().mode() == BoneShellState.Mode.BROWSING && mActivity.areTabModelsInitialized()) {
+            Tab cur = mActivity.getTabModelSelector().getCurrentTab();
+            View v = cur != null && !cur.isDestroyed() ? cur.getView() : null;
+            if (v != null && v.isAttachedToWindow()) v.requestFocus();
+        }
     }
 
     public void destroy() {
@@ -232,8 +248,11 @@ public final class BoneFindBar {
         });
         input.setOnEditorActionListener((v, actionId, event) -> {
             if (actionId == EditorInfo.IME_ACTION_SEARCH || actionId == EditorInfo.IME_ACTION_DONE
-                    || (event != null && event.getKeyCode() == KeyEvent.KEYCODE_ENTER && event.getAction() == KeyEvent.ACTION_DOWN)) {
-                stepMatch(true);
+                    || (event != null
+                            && (event.getKeyCode() == KeyEvent.KEYCODE_ENTER
+                                    || event.getKeyCode() == KeyEvent.KEYCODE_NUMPAD_ENTER)
+                            && event.getAction() == KeyEvent.ACTION_DOWN)) {
+                stepMatch(event == null || !event.isShiftPressed());
                 return true;
             }
             return false;

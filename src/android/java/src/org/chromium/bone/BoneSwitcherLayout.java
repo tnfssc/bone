@@ -190,6 +190,52 @@ public class BoneSwitcherLayout extends Layout {
         else if (!l.isStartingToHide()) l.backToCurrentTab();
     }
 
+    static void stepCardFromKeyboard(LayoutManagerImpl m, int delta, boolean wrap) {
+        BoneSwitcherLayout l = activeLayout(m);
+        if (l == null || l.isStartingToHide() || l.mBucket == BUCKET_CLOSED || l.mCards.isEmpty()) return;
+        int n = l.mCards.size();
+        int cur = Math.max(0, Math.min(n - 1, Math.round(l.mPos.target())));
+        int next = wrap ? (cur + delta + n) % n : Math.max(0, Math.min(n - 1, cur + delta));
+        l.mOpenTabId = Tab.INVALID_TAB_ID;
+        l.mPos.to(next);
+        l.requestUpdate();
+    }
+
+    static void openCenteredCardFromKeyboard(LayoutManagerImpl m) {
+        BoneSwitcherLayout l = activeLayout(m);
+        if (l == null || l.isStartingToHide()) return;
+        if (l.mBucket != BUCKET_CLOSED && !l.mCards.isEmpty()) {
+            l.openCard(Math.round(l.mPos.target()), 0f);
+        } else {
+            l.backToCurrentTab();
+        }
+    }
+
+    static void openCardAtFromKeyboard(LayoutManagerImpl m, int index, boolean last) {
+        BoneSwitcherLayout l = activeLayout(m);
+        if (l == null || l.isStartingToHide() || l.mBucket == BUCKET_CLOSED || l.mCards.isEmpty()) return;
+        int target = last ? l.mCards.size() - 1 : index;
+        if (target >= 0 && target < l.mCards.size()) l.openCard(target, 0f);
+    }
+
+    static void closeCenteredCardFromKeyboard(LayoutManagerImpl m) {
+        BoneSwitcherLayout l = activeLayout(m);
+        if (l == null || l.isStartingToHide() || l.mBucket == BUCKET_CLOSED || l.mCards.isEmpty()) return;
+        int idx = Math.max(0, Math.min(l.mCards.size() - 1, Math.round(l.mPos.target())));
+        Card card = l.mCards.get(idx);
+        if (l.isCardPinned(card)) {
+            if (l.mTabModelSelector != null) {
+                BoneBrowser.showSnackbarFrom(l.mTabModelSelector, "Pinned tab — unpin to close");
+            }
+            return;
+        }
+        if (!card.closing) {
+            card.closing = true;
+            card.lift.to(-((l.getHeight() * l.mDpToPx) / l.unit()) * 0.95f, -900f);
+            l.requestUpdate();
+        }
+    }
+
     public static void exitImmediatelyForSearch(LayoutManagerImpl m) {
         BoneSwitcherLayout l = activeLayout(m);
         if (l != null) {

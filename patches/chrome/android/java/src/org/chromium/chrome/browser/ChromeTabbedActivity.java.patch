@@ -1,0 +1,34 @@
+diff --git a/chrome/android/java/src/org/chromium/chrome/browser/ChromeTabbedActivity.java b/chrome/android/java/src/org/chromium/chrome/browser/ChromeTabbedActivity.java
+index 6ac6f52e9adf6919302b6649c9cca8660fbdd7a7..46677b93a172e857eed88ce4f091c0b6c395f4fb 100644
+--- a/chrome/android/java/src/org/chromium/chrome/browser/ChromeTabbedActivity.java
++++ b/chrome/android/java/src/org/chromium/chrome/browser/ChromeTabbedActivity.java
+@@ -4584,6 +4584,7 @@ public class ChromeTabbedActivity extends ChromeActivity implements PreAttachInt
+             boolean fromMenu,
+             @Nullable Bundle menuItemData,
+             @Nullable MotionEventInfo triggeringMotion) {
++        if (org.chromium.bone.BoneBrowser.onMenuOrKeyboardAction(this, id, fromMenu)) return true;
+         final Tab currentTab = getActivityTab();
+         boolean currentTabIsNtp = isTabNtp(currentTab);
+         if (id == R.id.new_tab_menu_id) {
+@@ -5901,6 +5902,10 @@ public class ChromeTabbedActivity extends ChromeActivity implements PreAttachInt
+ 
+     @Override
+     public boolean dispatchKeyEvent(KeyEvent event) {
++        if (mUiWithNativeInitialized
++                && org.chromium.bone.BoneBrowser.dispatchKeyEvent(this, event)) {
++            return true;
++        }
+         Boolean result =
+                 KeyboardShortcuts.dispatchKeyEvent(
+                         event,
+@@ -5943,6 +5948,10 @@ public class ChromeTabbedActivity extends ChromeActivity implements PreAttachInt
+             mHandler.postDelayed(mShowHistoryRunnable, ViewConfiguration.getLongPressTimeout());
+             return super.onKeyDown(keyCode, event);
+         }
++        if (org.chromium.bone.BoneBrowser.onKeyDown(this, event)) {
++            RecordUserAction.record("MobileKeyboardShortcutUsed");
++            return true;
++        }
+         boolean keyboardShortcutHandled =
+                 KeyboardShortcuts.onKeyDown(
+                         event,

@@ -85,21 +85,37 @@ public final class BoneControlCenter {
     private final long mSessionToken;
     private final boolean mShowFloatingDockCap;
 
+    public enum StartPage {
+        HOME,
+        SETTINGS,
+        UPDATES,
+    }
+
     public static @Nullable BoneControlCenter show(
             ChromeActivity ca, @Nullable Tab tab, BoneChromeView chromeView, boolean showFloatingDockCap, Host host) {
-        return show(ca, tab, chromeView, showFloatingDockCap, false, host);
+        return show(ca, tab, chromeView, showFloatingDockCap, StartPage.HOME, host);
     }
 
     public static @Nullable BoneControlCenter show(
             ChromeActivity ca, @Nullable Tab tab, BoneChromeView chromeView,
             boolean showFloatingDockCap, boolean startAtUpdates, Host host) {
+        return show(
+                ca, tab, chromeView, showFloatingDockCap,
+                startAtUpdates ? StartPage.UPDATES : StartPage.HOME, host);
+    }
+
+    public static @Nullable BoneControlCenter show(
+            ChromeActivity ca, @Nullable Tab tab, BoneChromeView chromeView,
+            boolean showFloatingDockCap, StartPage startPage, Host host) {
         if (ca.isFinishing() || ca.isDestroyed()) return null;
         BoneControlCenter cc = new BoneControlCenter(ca, tab, chromeView, showFloatingDockCap, host);
-        if (startAtUpdates) {
+        if (startPage == StartPage.SETTINGS || startPage == StartPage.UPDATES) {
             Profile p = resolveProfile(ca, tab);
             cc.mPageStack.pushImmediate(BoneSettings.createPage(
                     ca, p, cc.mPageStack::pop, cc.mPageStack::push, cc::dismissAnimated));
-            cc.mPageStack.pushImmediate(BoneSettings.createUpdatesPage(ca, p, cc.mPageStack::pop));
+            if (startPage == StartPage.UPDATES) {
+                cc.mPageStack.pushImmediate(BoneSettings.createUpdatesPage(ca, p, cc.mPageStack::pop));
+            }
         }
         cc.mSheetHost.show();
         return cc;
@@ -295,6 +311,17 @@ public final class BoneControlCenter {
     public void dismissForHandoff() {
         closeActiveMenu();
         mSheetHost.dismissForHandoff();
+    }
+
+    /** Handles hardware Escape: closes nested menu, pops sub-page, or dismisses Control Center. */
+    public boolean handleEscape() {
+        if (mActiveMenu != null) {
+            closeActiveMenu();
+            return true;
+        }
+        if (mPageStack.pop()) return true;
+        dismissAnimated(null);
+        return true;
     }
 
     private void closeActiveMenu() {

@@ -127,6 +127,7 @@ public final class BoneSearchController implements AutocompleteController.OnSugg
     private boolean mShowCurrentPageCard, mAllowInlineAutocomplete;
     private long mSessionToken, mOpenAtMs, mLastEditMs;
     private int mImeBottomPx;
+    private int mSelectedPos = -1;
     private String mLastQuery = "", mResultQuery = "";
     private final Object mInlineMarker = new Object();
     private @Nullable ForegroundColorSpan mInlineFgSpan;
@@ -225,10 +226,140 @@ public final class BoneSearchController implements AutocompleteController.OnSugg
     }
 
     public void openSearch(boolean newTab, @Nullable String initialText) {
-        openSearch(newTab, initialText, false);
+        openSearch(newTab, initialText, false, false);
     }
 
     public void openSearch(boolean newTab, @Nullable String initialText, boolean continuousHandoff) {
+        openSearch(newTab, initialText, false, continuousHandoff);
+    }
+
+    /** Hardware-keyboard Ctrl+L / Alt+D: opens with current URL selected, or selects all if open. */
+    public void openForAddressBar(@Nullable String currentUrl, boolean continuousHandoff) {
+        if (mActivity.isActivityFinishingOrDestroyed()) return;
+        if (mOpen) {
+            mNewTab = false;
+            if (mInput != null) {
+                if (mInput.getText().length() == 0 && currentUrl != null && !currentUrl.isEmpty()) {
+                    mSuppressText = true;
+                    mInput.setText(currentUrl);
+                    mInput.selectAll();
+                    mSuppressText = false;
+                    mShowCurrentPageCard = false;
+                    mSelectedPos = -1;
+                    updateClearVisibility(currentUrl);
+                    runAutocomplete(currentUrl);
+                } else {
+                    mInput.selectAll();
+                }
+                mInput.requestFocus();
+            }
+            return;
+        }
+        openSearch(false, currentUrl, currentUrl != null && !currentUrl.isEmpty(), continuousHandoff);
+    }
+
+    /** Hardware-keyboard Ctrl+K / Ctrl+T / Ctrl+Shift+N: opens or resets search in target mode. */
+    public void openForSearch(boolean newTab, boolean incognito, boolean continuousHandoff) {
+        if (mActivity.isActivityFinishingOrDestroyed()) return;
+        if (mOpen) {
+            mNewTab = newTab;
+            mSearchIncognito = incognito;
+            mSelectedPos = -1;
+            applyTheme(incognito);
+            if (mActivity.areTabModelsInitialized()) {
+                Tab tab = mActivity.getTabModelSelector().getCurrentTab();
+                if (tab != null && !tab.isDestroyed()) {
+                    bindProfile(tab.getProfile());
+                    mCurrentPageTab = (!newTab && BoneControlCenter.isWebPage(tab)) ? tab : null;
+                } else {
+                    mCurrentPageTab = null;
+                }
+            }
+            mShowCurrentPageCard = mCurrentPageTab != null;
+            if (mInput != null) {
+                mSuppressText = true;
+                mInput.setText("");
+                mInput.setSelection(0);
+                mSuppressText = false;
+                updateClearVisibility("");
+                mInput.requestFocus();
+            }
+            runAutocomplete("");
+            return;
+        }
+        openSearch(newTab, null, false, continuousHandoff);
+    }
+
+    /** Steps keyboard selection through the reversed suggestion list (+1 visually up, -1 down). */
+    public void stepSelection(int delta, boolean wrap) {
+        if (!mOpen || mAdapter == null) return;
+        int count = mAdapter.getItemCount();
+        if (count <= 0) {
+            mSelectedPos = -1;
+            return;
+        }
+        int prev = mSelectedPos;
+        int next;
+        if (wrap) {
+            if (delta > 0) next = (mSelectedPos + 1 >= count) ? -1 : mSelectedPos + 1;
+            else next = (mSelectedPos <= -1) ? count - 1 : mSelectedPos - 1;
+        } else {
+            next = Math.max(-1, Math.min(count - 1, mSelectedPos + delta));
+        }
+        if (next != prev) {
+            mSelectedPos = next;
+            mAdapter.notifyDataSetChanged();
+            if (next >= 0 && mList != null) mList.scrollToPosition(next);
+        }
+    }
+
+    /** Accepts inline autocomplete if active at the caret; returns false to let EditText handle arrow. */
+    public boolean acceptInlineCompletionIfAtEnd() {
+        if (!mOpen || mInput == null || !hasInlineCompletion(mInput.getText())) return false;
+        Editable ed = mInput.getText();
+        int st = ed.getSpanStart(mInlineMarker);
+        if (st < 0) return false;
+        if (mInput.getSelectionStart() != st || mInput.getSelectionEnd() != st) return false;
+        mAllowInlineAutocomplete = false;
+        clearInlineSpansOnly(ed);
+        mInput.setSelection(ed.length());
+        String q = ed.toString();
+        updateClearVisibility(q);
+        runAutocomplete(q);
+        return true;
+    }
+
+    /** Activates the keyboard-highlighted suggestion card, or submits the current input. */
+    public void activateSelectionOrSubmit() {
+        if (!mOpen) return;
+        if (mSelectedPos < 0) {
+            submitCurrentInput();
+            return;
+        }
+        if (mShowCurrentPageCard && mSelectedPos == 0) {
+            if (mCurrentPageTab != null && !mCurrentPageTab.isDestroyed() && mInput != null) {
+                String url = mCurrentPageTab.getUrl().getSpec();
+                mSuppressText = true;
+                mInput.setText(url);
+                mInput.selectAll();
+                mSuppressText = false;
+                mShowCurrentPageCard = false;
+                mSelectedPos = -1;
+                updateClearVisibility(url);
+                runAutocomplete(url);
+            }
+            return;
+        }
+        int matchIdx = mSelectedPos - (mShowCurrentPageCard ? 1 : 0);
+        if (matchIdx >= 0 && matchIdx < mMatches.size()) {
+            int rawIdx = matchIdx < mMatchRawIndices.size() ? mMatchRawIndices.get(matchIdx) : -1;
+            openMatch(mMatches.get(matchIdx), rawIdx);
+        } else {
+            submitCurrentInput();
+        }
+    }
+
+    public void openSearch(boolean newTab, @Nullable String initialText, boolean selectAll, boolean continuousHandoff) {
         if (mActivity.isActivityFinishingOrDestroyed()) return;
         // Prevent double-open races (e.g. settleAddedTab firing while search is already open).
         if (mOpen && initialText == null) return;
@@ -257,17 +388,17 @@ public final class BoneSearchController implements AutocompleteController.OnSugg
                     if (type != LayoutType.BROWSING) return;
                     if (mPendingSearch != null) { mLayouts.removeObserver(mPendingSearch); mPendingSearch = null; }
                     if (!mChromeView.shell().isActive(pendingToken, BoneShellState.Mode.SEARCH)) return;
-                    beginSearchNow(newTab, initialText, false);
+                    beginSearchNow(newTab, initialText, selectAll, false);
                 }
             };
             mLayouts.addObserver(mPendingSearch);
             return;
         }
         cancelPendingSearch();
-        beginSearchNow(newTab, initialText, continuousHandoff);
+        beginSearchNow(newTab, initialText, selectAll, continuousHandoff);
     }
 
-    private void beginSearchNow(boolean newTab, @Nullable String initialText, boolean continuousHandoff) {
+    private void beginSearchNow(boolean newTab, @Nullable String initialText, boolean selectAll, boolean continuousHandoff) {
         if (mActivity.isActivityFinishingOrDestroyed() || !mActivity.areTabModelsInitialized()) {
             long tok = mSessionToken;
             mSessionToken = 0L;
@@ -315,6 +446,7 @@ public final class BoneSearchController implements AutocompleteController.OnSugg
         mCurrentPageTab = (!inNewTab && BoneControlCenter.isWebPage(tab)) ? tab : null;
         mShowCurrentPageCard = mCurrentPageTab != null && TextUtils.isEmpty(initialText);
         mAllowInlineAutocomplete = false;
+        mSelectedPos = -1;
 
         applyTheme(inc);
         bindProfile(tab.getProfile());
@@ -329,13 +461,15 @@ public final class BoneSearchController implements AutocompleteController.OnSugg
             mSuppressText = true;
             String startText = initialText != null ? initialText : "";
             mInput.setText(startText);
-            mInput.setSelection(startText.length());
+            if (selectAll && !startText.isEmpty()) mInput.selectAll();
+            else mInput.setSelection(startText.length());
             mSuppressText = false;
             updateClearVisibility(startText);
         }
 
         mMatches.clear();
         mMatchRawIndices.clear();
+        mSelectedPos = -1;
         mResult = null;
         mResultQuery = "";
         if (mAdapter != null) mAdapter.notifyDataSetChanged();
@@ -406,6 +540,7 @@ public final class BoneSearchController implements AutocompleteController.OnSugg
         mNewTab = false;
         mCurrentPageTab = null;
         mShowCurrentPageCard = false;
+        mSelectedPos = -1;
         unregisterBack();
         if (mAutocomplete != null) {
             mAutocomplete.stop(AutocompleteStopReason.CLOBBERED);
@@ -431,6 +566,11 @@ public final class BoneSearchController implements AutocompleteController.OnSugg
             mToolbar.postDelayed(mReleaseVeil, 360L);
         } else {
             hideOverlay();
+            if (mChromeView.shell().mode() == BoneShellState.Mode.BROWSING && mActivity.areTabModelsInitialized()) {
+                Tab cur = mActivity.getTabModelSelector().getCurrentTab();
+                View v = cur != null && !cur.isDestroyed() ? cur.getView() : null;
+                if (v != null && v.isAttachedToWindow()) v.requestFocus();
+            }
         }
     }
 
@@ -599,6 +739,7 @@ public final class BoneSearchController implements AutocompleteController.OnSugg
                 stripInlineCompletion(s);
                 String q = s.toString();
                 mLastEditMs = SystemClock.uptimeMillis();
+                mSelectedPos = -1;
                 mShowCurrentPageCard = mCurrentPageTab != null && q.isEmpty();
                 updateClearVisibility(q);
                 runAutocomplete(q);
@@ -620,8 +761,11 @@ public final class BoneSearchController implements AutocompleteController.OnSugg
         input.setOnEditorActionListener((v, actionId, event) -> {
             if (actionId == EditorInfo.IME_ACTION_GO || actionId == EditorInfo.IME_ACTION_SEARCH
                     || actionId == EditorInfo.IME_ACTION_DONE
-                    || (event != null && event.getKeyCode() == KeyEvent.KEYCODE_ENTER && event.getAction() == KeyEvent.ACTION_DOWN)) {
-                submitCurrentInput();
+                    || (event != null
+                            && (event.getKeyCode() == KeyEvent.KEYCODE_ENTER
+                                    || event.getKeyCode() == KeyEvent.KEYCODE_NUMPAD_ENTER)
+                            && event.getAction() == KeyEvent.ACTION_DOWN)) {
+                activateSelectionOrSubmit();
                 return true;
             }
             return false;
@@ -853,6 +997,7 @@ public final class BoneSearchController implements AutocompleteController.OnSugg
         mResultQuery = mLastQuery;
         mMatches.clear();
         mMatchRawIndices.clear();
+        mSelectedPos = -1;
         List<AutocompleteMatch> raw = result.getSuggestionsList();
         GURL currentUrl = (mShowCurrentPageCard && mCurrentPageTab != null && !mCurrentPageTab.isDestroyed())
                 ? mCurrentPageTab.getUrl() : null;
@@ -1092,6 +1237,13 @@ public final class BoneSearchController implements AutocompleteController.OnSugg
             h.card.setOnLongClickListener(null);
 
             if (getItemViewType(position) == TYPE_CURRENT_PAGE && mCurrentPageTab != null) {
+                if (position == mSelectedPos) {
+                    h.card.setBackground(BoneUiKit.ripple(
+                            BoneTheme.activeTileFill(mActivity, t.dark, t.incognito),
+                            BoneTheme.activeTileStroke(mActivity, t.dark, t.incognito),
+                            Math.max(1, t.dp(1.5f)),
+                            t.dp(BoneTheme.CONTROL_RADIUS_DP), t.ripple));
+                }
                 Tab tab = mCurrentPageTab;
                 String url = tab.getUrl().getSpec();
                 String host = BoneFormatters.cleanHost(url);
@@ -1138,8 +1290,15 @@ public final class BoneSearchController implements AutocompleteController.OnSugg
             int matchIdx = position - (mShowCurrentPageCard ? 1 : 0);
             if (matchIdx < 0 || matchIdx >= mMatches.size()) return;
             AutocompleteMatch match = mMatches.get(matchIdx);
-            boolean isDefaultEnter = !mLastQuery.isEmpty() && matchIdx == 0 && match.allowedToBeDefaultMatch();
-            if (isDefaultEnter) {
+            boolean isKeySelected = (position == mSelectedPos);
+            boolean isDefaultEnter = mSelectedPos < 0 && !mLastQuery.isEmpty() && matchIdx == 0 && match.allowedToBeDefaultMatch();
+            if (isKeySelected) {
+                h.card.setBackground(BoneUiKit.ripple(
+                        BoneTheme.activeTileFill(mActivity, t.dark, t.incognito),
+                        BoneTheme.activeTileStroke(mActivity, t.dark, t.incognito),
+                        Math.max(1, t.dp(1.5f)),
+                        t.dp(BoneTheme.CONTROL_RADIUS_DP), t.ripple));
+            } else if (isDefaultEnter) {
                 int defBg = t.incognito ? 0xFF2D2144 : (t.dark ? 0xFF262634 : 0xFFF3F5FA);
                 int defRim = t.incognito ? 0x66A78BFA : (t.dark ? 0x48FFFFFF : 0x33000000);
                 h.card.setBackground(BoneUiKit.ripple(defBg, defRim, Math.max(1, t.dp(1.2f)),

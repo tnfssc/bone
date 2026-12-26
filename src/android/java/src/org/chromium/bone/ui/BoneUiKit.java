@@ -200,14 +200,22 @@ public final class BoneUiKit {
                 ic.setSystemBarsAppearance(dark ? 0 : light, light);
             }
         }
+        dialog.setOnKeyListener((d, keyCode, event) -> {
+            if (keyCode == KeyEvent.KEYCODE_ESCAPE && event.hasNoModifiers()) {
+                if (event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
+                    onBack.run();
+                }
+                return true;
+            }
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU && keyCode == KeyEvent.KEYCODE_BACK) {
+                if (event.getAction() == KeyEvent.ACTION_UP && !event.isCanceled()) onBack.run();
+                return true;
+            }
+            return false;
+        });
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             Api33Back.bindDialog(dialog, onBack, onDismiss);
         } else {
-            dialog.setOnKeyListener((d, keyCode, event) -> {
-                if (keyCode != KeyEvent.KEYCODE_BACK) return false;
-                if (event.getAction() == KeyEvent.ACTION_UP && !event.isCanceled()) onBack.run();
-                return true;
-            });
             dialog.setOnDismissListener(d -> { if (onDismiss != null) onDismiss.run(); });
         }
         return dialog;

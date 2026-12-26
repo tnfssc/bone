@@ -1,8 +1,28 @@
 diff --git a/chrome/android/java/src/org/chromium/chrome/browser/app/ChromeActivity.java b/chrome/android/java/src/org/chromium/chrome/browser/app/ChromeActivity.java
-index d70524d7842c506f3bad2c4f892df17164e09f65..52eb8387e36ab0a39dc9edfb27fed4e637c3e365 100644
+index d70524d7842c506f3bad2c4f892df17164e09f65..010a1b91926981e974a31dcea467fa1407c5e5f4 100644
 --- a/chrome/android/java/src/org/chromium/chrome/browser/app/ChromeActivity.java
 +++ b/chrome/android/java/src/org/chromium/chrome/browser/app/ChromeActivity.java
-@@ -2913,6 +2913,9 @@ public abstract class ChromeActivity extends AsyncInitializationActivity
+@@ -2380,6 +2380,9 @@ public abstract class ChromeActivity extends AsyncInitializationActivity
+         // events will eventually enter Chrome's PreHandleKeyboardEvent pipeline. We must
+         // explicitly call this method here in order to allow the browser to handle the
+         // shortcut before the page in some cases (e.g. Ctrl+Tab).
++        if (org.chromium.bone.BoneBrowser.dispatchKeyEvent(this, event)) {
++            return KeyEventPreHandleResult.HANDLED;
++        }
+         Boolean dispatchResult =
+                 KeyboardShortcuts.dispatchKeyEvent(
+                         event,
+@@ -2399,6 +2402,9 @@ public abstract class ChromeActivity extends AsyncInitializationActivity
+         }
+ 
+         // As a fallback, give dispatch-level shortcuts another chance.
++        if (org.chromium.bone.BoneBrowser.dispatchKeyEvent(this, event)) {
++            return true;
++        }
+         Boolean dispatchResult =
+                 KeyboardShortcuts.dispatchKeyEvent(
+                         event,
+@@ -2913,6 +2919,9 @@ public abstract class ChromeActivity extends AsyncInitializationActivity
                  && swipeHandler != null) {
              controlContainer.setSwipeHandler(swipeHandler);
          }

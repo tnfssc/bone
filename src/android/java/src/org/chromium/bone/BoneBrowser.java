@@ -7,6 +7,7 @@ package org.chromium.bone;
 import android.app.Activity;
 import android.content.Context;
 import android.graphics.Color;
+import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.View;
 
@@ -16,7 +17,9 @@ import org.chromium.bone.shell.BoneChromeView;
 import org.chromium.bone.shell.BoneControlCenter;
 import org.chromium.bone.shell.BoneDockView;
 import org.chromium.bone.shell.BoneFindBar;
+import org.chromium.bone.shell.BoneKeyboardShortcuts;
 import org.chromium.bone.shell.BoneSearchController;
+import org.chromium.bone.shell.BoneShortcutMapper.Surface;
 import org.chromium.bone.switcher.BonePinStore;
 import org.chromium.bone.switcher.DeckGeometry;
 import org.chromium.bone.ui.BoneFormatters;
@@ -38,6 +41,7 @@ import org.chromium.chrome.browser.layouts.LayoutStateProvider.LayoutStateObserv
 import org.chromium.chrome.browser.layouts.LayoutType;
 import org.chromium.chrome.browser.lifecycle.DestroyObserver;
 import org.chromium.chrome.browser.lifecycle.PauseResumeWithNativeObserver;
+import org.chromium.chrome.browser.pdf.PdfPage;
 import org.chromium.chrome.browser.profiles.Profile;
 import org.chromium.chrome.browser.share.ShareDelegate;
 import org.chromium.chrome.browser.tab.Tab;
@@ -53,6 +57,7 @@ import org.chromium.chrome.browser.toolbar.ControlContainer;
 import org.chromium.chrome.browser.ui.RootUiCoordinator;
 import org.chromium.chrome.browser.ui.messages.snackbar.Snackbar;
 import org.chromium.chrome.browser.ui.messages.snackbar.SnackbarManager;
+import org.chromium.chrome.browser.ui.native_page.NativePage;
 import org.chromium.chrome.browser.ui.system.StatusBarColorController;
 import org.chromium.components.browser_ui.widget.TouchEventObserver;
 import org.chromium.components.browser_ui.widget.gesture.SwipeGestureListener.SwipeHandler;
@@ -77,7 +82,7 @@ import java.util.WeakHashMap;
 
 /** Activity shell coordinator wiring Bone's floating dock, search, Control Center, QR, & empty state. */
 @NullMarked
-public final class BoneBrowser implements BoneChromeView.Host {
+public final class BoneBrowser implements BoneChromeView.Host, BoneKeyboardShortcuts.Host {
     public static final String EMPTY_STATE_URL = "chrome-native://newtab/";
     private static final WeakHashMap<Activity, BoneBrowser> sBrowsers = new WeakHashMap<>();
 
@@ -668,10 +673,14 @@ public final class BoneBrowser implements BoneChromeView.Host {
     }
 
     private void openControlCenter() {
-        openControlCenter(false);
+        openControlCenter(BoneControlCenter.StartPage.HOME);
     }
 
     private void openControlCenter(boolean startAtUpdates) {
+        openControlCenter(startAtUpdates ? BoneControlCenter.StartPage.UPDATES : BoneControlCenter.StartPage.HOME);
+    }
+
+    private void openControlCenter(BoneControlCenter.StartPage startPage) {
         if (mActivity.isActivityFinishingOrDestroyed() || mChromeView == null) return;
         cancelPendingFind();
         if (mFindBar != null) mFindBar.dismiss();
@@ -679,37 +688,10 @@ public final class BoneBrowser implements BoneChromeView.Host {
         boolean showDockCap = mLayouts.getActiveLayoutType() == LayoutType.BROWSING;
         BoneControlCenter[] ref = new BoneControlCenter[1];
         ref[0] = BoneControlCenter.show(
-                mActivity, currentTab(), mChromeView, showDockCap, startAtUpdates,
+                mActivity, currentTab(), mChromeView, showDockCap, startPage,
                 new BoneControlCenter.Host() {
                     @Override public void onPinsChanged() { updateChrome(); updateTabCount(); }
-                    @Override public void onFindInPage() {
-                        if (mFindBar == null) return;
-                        cancelPendingFind();
-                        int active = mLayouts.getActiveLayoutType();
-                        if (active != LayoutType.BROWSING || mLayouts.isLayoutStartingToShow(LayoutType.BROWSING)) {
-                            if (active == LayoutType.BONE_SWITCHER) {
-                                BoneSwitcherLayout.exitImmediatelyForSearch(mLayouts);
-                            } else {
-                                mLayouts.showLayout(LayoutType.BROWSING, false);
-                            }
-                            LayoutStateObserver obs = new LayoutStateObserver() {
-                                @Override public void onFinishedShowing(@LayoutType int type) {
-                                    if (type != LayoutType.BROWSING) return;
-                                    cancelPendingFind();
-                                    mToolbar.post(() -> {
-                                        if (!mActivity.isActivityFinishingOrDestroyed() && mFindBar != null
-                                                && mLayouts.getActiveLayoutType() == LayoutType.BROWSING) {
-                                            mFindBar.open(currentTab());
-                                        }
-                                    });
-                                }
-                            };
-                            mPendingFindObserver = obs;
-                            mLayouts.addObserver(obs);
-                        } else {
-                            mFindBar.open(currentTab());
-                        }
-                    }
+                    @Override public void onFindInPage() { openFindInPage(); }
                     @Override public void onNewPrivate() {
                         if (mActivity.areTabModelsInitialized()) {
                             openSearchFrom(mActivity.getTabModelSelector(), true, true);
@@ -723,6 +705,35 @@ public final class BoneBrowser implements BoneChromeView.Host {
                     }
                 });
         mControlCenter = ref[0];
+    }
+
+    private void openFindInPage() {
+        if (mFindBar == null) return;
+        cancelPendingFind();
+        int active = mLayouts.getActiveLayoutType();
+        if (active != LayoutType.BROWSING || mLayouts.isLayoutStartingToShow(LayoutType.BROWSING)) {
+            if (active == LayoutType.BONE_SWITCHER) {
+                BoneSwitcherLayout.exitImmediatelyForSearch(mLayouts);
+            } else {
+                mLayouts.showLayout(LayoutType.BROWSING, false);
+            }
+            LayoutStateObserver obs = new LayoutStateObserver() {
+                @Override public void onFinishedShowing(@LayoutType int type) {
+                    if (type != LayoutType.BROWSING) return;
+                    cancelPendingFind();
+                    mToolbar.post(() -> {
+                        if (!mActivity.isActivityFinishingOrDestroyed() && mFindBar != null
+                                && mLayouts.getActiveLayoutType() == LayoutType.BROWSING) {
+                            mFindBar.open(currentTab());
+                        }
+                    });
+                }
+            };
+            mPendingFindObserver = obs;
+            mLayouts.addObserver(obs);
+        } else {
+            mFindBar.open(currentTab());
+        }
     }
 
     private void openQrScanner() { BoneQrScanner.open(mActivity, mActivity.getWindowAndroid(), this::openScanned); }
@@ -770,7 +781,286 @@ public final class BoneBrowser implements BoneChromeView.Host {
     private @Nullable Tab currentTab() { return mActivity.areTabModelsInitialized() ? mActivity.getTabModelSelector().getCurrentTab() : null; }
 
     // -------------------------------------------------------------------------
+    // BoneKeyboardShortcuts.Host
+
+    private void dismissOverlaysForNavigation() {
+        dismissControlCenter();
+        cancelPendingFind();
+        if (mFindBar != null) mFindBar.dismiss();
+        if (mSearch != null && mSearch.isOpen()) mSearch.dismissSearch();
+    }
+
+    private static int countRealTabsExcluding(TabModel m, int excludeTabId) {
+        int n = 0;
+        for (int i = 0; i < m.getCount(); i++) {
+            Tab t = m.getTabAt(i);
+            if (t != null && !t.isClosing() && t.getId() != excludeTabId && !isEmptyState(t)) n++;
+        }
+        return n;
+    }
+
+    @Override public Surface activeSurface() {
+        if (mFindBar != null && mFindBar.isOpen()) return Surface.FIND;
+        if (mSearch != null && mSearch.isOpen()) return Surface.SEARCH;
+        if (mControlCenter != null) return Surface.CONTROL_CENTER;
+        if (mLayouts.getActiveLayoutType() == LayoutType.BONE_SWITCHER) return Surface.SWITCHER;
+        return Surface.BROWSING;
+    }
+
+    @Override public boolean onShortcutEscape() {
+        if (mFindBar != null && mFindBar.isOpen()) {
+            mFindBar.dismiss();
+            return true;
+        }
+        if (mSearch != null && mSearch.isOpen()) {
+            mSearch.dismissSearch();
+            return true;
+        }
+        if (mControlCenter != null) {
+            return mControlCenter.handleEscape();
+        }
+        if (mLayouts.getActiveLayoutType() == LayoutType.BONE_SWITCHER) {
+            BoneSwitcherLayout.closeToCenteredCard(mLayouts);
+            return true;
+        }
+        return false;
+    }
+
+    @Override public void onShortcutFocusAddressBar() {
+        boolean handoff = dismissControlCenterForHandoff();
+        cancelPendingFind();
+        if (mFindBar != null) mFindBar.dismiss();
+        if (mSearch == null) return;
+        Tab tab = currentTab();
+        String url = tab != null && BoneControlCenter.isWebPage(tab) ? tab.getUrl().getSpec() : null;
+        mSearch.openForAddressBar(url, handoff);
+    }
+
+    @Override public void onShortcutFocusSearch() {
+        boolean handoff = dismissControlCenterForHandoff();
+        cancelPendingFind();
+        if (mFindBar != null) mFindBar.dismiss();
+        if (mSearch == null) return;
+        boolean inc = mActivity.areTabModelsInitialized()
+                && mActivity.getTabModelSelector().isIncognitoSelected();
+        mSearch.openForSearch(false, inc, handoff);
+    }
+
+    @Override public boolean onShortcutFindInPage() {
+        Tab tab = currentTab();
+        if (tab != null && !tab.isDestroyed()) {
+            NativePage np = tab.getNativePage();
+            if (np != null && np.isPdf() && np instanceof PdfPage pdf) {
+                return pdf.findInPage();
+            }
+        }
+        dismissControlCenterForHandoff();
+        if (mSearch != null && mSearch.isOpen()) mSearch.dismissSearch();
+        openFindInPage();
+        return true;
+    }
+
+    @Override public void onShortcutFindStep(boolean forward) {
+        if (mFindBar != null && mFindBar.isOpen()) {
+            if (forward) mFindBar.findNext();
+            else mFindBar.findPrevious();
+            return;
+        }
+        onShortcutFindInPage();
+    }
+
+    @Override public void onShortcutFindRefocus() {
+        if (mFindBar != null && mFindBar.isOpen()) mFindBar.focusAndSelectAll();
+        else onShortcutFindInPage();
+    }
+
+    @Override public void onShortcutSearchStep(int delta, boolean wrap) {
+        if (mSearch != null) mSearch.stepSelection(delta, wrap);
+    }
+
+    @Override public boolean onShortcutSearchAcceptInline() {
+        return mSearch != null && mSearch.acceptInlineCompletionIfAtEnd();
+    }
+
+    @Override public void onShortcutSearchActivate() {
+        if (mSearch != null) mSearch.activateSelectionOrSubmit();
+    }
+
+    @Override public void onShortcutSwitcherStep(int delta, boolean wrap) {
+        BoneSwitcherLayout.stepCardFromKeyboard(mLayouts, delta, wrap);
+    }
+
+    @Override public void onShortcutSwitcherOpenCentered() {
+        BoneSwitcherLayout.openCenteredCardFromKeyboard(mLayouts);
+    }
+
+    @Override public void onShortcutSwitcherCloseCentered() {
+        BoneSwitcherLayout.closeCenteredCardFromKeyboard(mLayouts);
+    }
+
+    @Override public void onShortcutNewTab(boolean incognito) {
+        if (!mActivity.areTabModelsInitialized()) return;
+        boolean handoff = dismissControlCenterForHandoff();
+        cancelPendingFind();
+        if (mFindBar != null) mFindBar.dismiss();
+        TabModelSelector sel = mActivity.getTabModelSelector();
+        if (incognito && !isIncognitoEnabled(sel)) return;
+        if (sel.isTabStateInitialized()) {
+            sel.getModel(false).commitAllTabClosures();
+            sel.getModel(true).commitAllTabClosures();
+            if (incognito) {
+                if (sel.getModel(true).getCount() == 0) {
+                    sel.selectModel(true);
+                    sel.getTabCreatorManager().getTabCreator(true).launchUrl(EMPTY_STATE_URL, TabLaunchType.FROM_CHROME_UI);
+                } else if (!sel.getCurrentModel().isIncognito()) {
+                    sel.selectModel(true);
+                }
+            } else if (sel.getCurrentModel().isIncognito()) {
+                sel.selectModel(false);
+            }
+        }
+        if (mSearch != null) mSearch.openForSearch(true, incognito, handoff);
+    }
+
+    @Override public void onShortcutCloseTab() {
+        if (mLayouts.getActiveLayoutType() == LayoutType.BONE_SWITCHER) {
+            BoneSwitcherLayout.closeCenteredCardFromKeyboard(mLayouts);
+            return;
+        }
+        dismissOverlaysForNavigation();
+        if (!mActivity.areTabModelsInitialized()) return;
+        TabModelSelector sel = mActivity.getTabModelSelector();
+        Tab tab = sel.getCurrentTab();
+        if (tab == null || tab.isClosing() || tab.isDestroyed()) return;
+        if (isEmptyState(tab)) {
+            openSearch(false, null);
+            return;
+        }
+        if (BonePinStore.isTabPinned(tab)) {
+            showSnackbarFrom(mActivity, "Pinned tab — unpin to close");
+            return;
+        }
+        boolean inc = tab.isIncognitoBranded();
+        TabModel model = sel.getModel(inc);
+        if (countRealTabsExcluding(model, tab.getId()) == 0) {
+            if (inc && countRealTabs(sel.getModel(false)) > 0) {
+                sel.selectModel(false);
+            } else {
+                openEmptyState(sel);
+            }
+        }
+        model.getTabRemover().closeTabs(
+                TabClosureParams.closeTab(tab)
+                        .allowUndo(false)
+                        .tabClosingSource(TabClosingSource.KEYBOARD_SHORTCUT)
+                        .build(),
+                /* allowDialog= */ false);
+    }
+
+    @Override public void onShortcutCycleTab(int delta) {
+        if (mLayouts.getActiveLayoutType() == LayoutType.BONE_SWITCHER) {
+            BoneSwitcherLayout.stepCardFromKeyboard(mLayouts, delta, true);
+            return;
+        }
+        dismissOverlaysForNavigation();
+        if (!mActivity.areTabModelsInitialized()) return;
+        TabModel model = mActivity.getTabModelSelector().getCurrentModel();
+        if (model == null) return;
+        int count = model.getCount();
+        if (count > 1) {
+            int cur = model.index();
+            int next = cur == TabModel.INVALID_TAB_INDEX ? 0 : (cur + delta + count) % count;
+            TabModelUtils.setIndex(model, next);
+        }
+    }
+
+    @Override public void onShortcutSelectTab(int index, boolean last) {
+        if (mLayouts.getActiveLayoutType() == LayoutType.BONE_SWITCHER) {
+            BoneSwitcherLayout.openCardAtFromKeyboard(mLayouts, index, last);
+            return;
+        }
+        dismissOverlaysForNavigation();
+        if (!mActivity.areTabModelsInitialized()) return;
+        TabModel model = mActivity.getTabModelSelector().getCurrentModel();
+        if (model == null) return;
+        int count = model.getCount();
+        if (count > 0) {
+            int target = last ? count - 1 : index;
+            if (target >= 0 && target < count) TabModelUtils.setIndex(model, target);
+        }
+    }
+
+    @Override public void onShortcutToggleSwitcher() {
+        dismissOverlaysForNavigation();
+        toggleSwitcher();
+    }
+
+    @Override public void onShortcutToggleControlCenter() {
+        if (mControlCenter != null) {
+            mControlCenter.dismissAnimated(null);
+        } else {
+            cancelPendingFind();
+            if (mFindBar != null) mFindBar.dismiss();
+            if (mSearch != null && mSearch.isOpen()) mSearch.dismissSearch();
+            openControlCenter();
+        }
+    }
+
+    @Override public void onShortcutOpenSettings() {
+        cancelPendingFind();
+        if (mFindBar != null) mFindBar.dismiss();
+        if (mSearch != null && mSearch.isOpen()) mSearch.dismissSearch();
+        openControlCenter(BoneControlCenter.StartPage.SETTINGS);
+    }
+
+    private boolean prepareUpstreamMenuOrKeyboardAction(int id) {
+        if (id == R.id.open_history_menu_id || id == R.id.downloads_menu_id) {
+            dismissOverlaysForNavigation();
+            return false;
+        }
+        if (id == R.id.open_recently_closed_tab) {
+            dismissOverlaysForNavigation();
+            if (mLayouts.getActiveLayoutType() == LayoutType.BONE_SWITCHER) {
+                mLayouts.showLayout(LayoutType.BROWSING, false);
+            }
+            return false;
+        }
+        if (id == R.id.reload_menu_id
+                || id == R.id.reload_ignoring_cache
+                || id == R.id.back_menu_id
+                || id == R.id.forward_menu_id
+                || id == R.id.zoom_in
+                || id == R.id.zoom_out
+                || id == R.id.zoom_reset
+                || id == R.id.print_id
+                || id == R.id.offline_page_id
+                || id == R.id.view_source) {
+            if (mLayouts.getActiveLayoutType() == LayoutType.BONE_SWITCHER) return true;
+            dismissOverlaysForNavigation();
+            return false;
+        }
+        return false;
+    }
+
+    // -------------------------------------------------------------------------
     // Static entrypoints
+
+    public static boolean dispatchKeyEvent(ChromeActivity ca, KeyEvent event) {
+        BoneBrowser b = sBrowsers.get(ca);
+        return b != null && BoneKeyboardShortcuts.dispatchKeyEvent(ca, b, event);
+    }
+
+    public static boolean onKeyDown(ChromeActivity ca, KeyEvent event) {
+        BoneBrowser b = sBrowsers.get(ca);
+        return b != null && BoneKeyboardShortcuts.onKeyDown(ca, b, event);
+    }
+
+    public static boolean onMenuOrKeyboardAction(ChromeActivity ca, int id, boolean fromMenu) {
+        BoneBrowser b = sBrowsers.get(ca);
+        if (b == null) return false;
+        if (BoneKeyboardShortcuts.onMenuOrKeyboardAction(b, id, fromMenu)) return true;
+        return b.prepareUpstreamMenuOrKeyboardAction(id);
+    }
 
     private static @Nullable BoneBrowser findBrowser(TabModelSelector sel) {
         for (BoneBrowser b : sBrowsers.values()) {
