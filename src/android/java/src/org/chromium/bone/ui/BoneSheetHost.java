@@ -24,8 +24,6 @@ import android.view.animation.PathInterpolator;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
-import android.window.OnBackInvokedCallback;
-import android.window.OnBackInvokedDispatcher;
 
 import org.chromium.bone.motion.BoneMotion;
 import org.chromium.build.annotations.NullMarked;
@@ -297,7 +295,7 @@ public final class BoneSheetHost {
     private final @Nullable Dialog mDialog;
     private final BoneMotion.Spring mSheetY = new BoneMotion.Spring(0f, 0.5f);
     private final BoneUiKit.SpringDriver mSpringDriver;
-    private @Nullable OnBackInvokedCallback mOverlayBackCb;
+    private @Nullable Runnable mOverlayBackUnregister;
 
     private int mNavBottomPx, mImeBottomPx;
     private boolean mExpanded, mDismissing, mDismissPending, mPresented, mOverlayAttached, mDismissNotified;
@@ -521,20 +519,16 @@ public final class BoneSheetHost {
     }
 
     private void registerOverlayBack() {
-        if (mOverlayBackCb != null || !(mContext instanceof Activity a)) return;
-        mOverlayBackCb = () -> { if (!mDelegate.onBackPressed()) dismissAnimated(null); };
-        try {
-            a.getOnBackInvokedDispatcher()
-                    .registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_OVERLAY, mOverlayBackCb);
-        } catch (RuntimeException ignored) {}
+        if (mOverlayBackUnregister != null || !(mContext instanceof Activity a)) return;
+        mOverlayBackUnregister = BoneUiKit.registerOverlayBack(
+                a, () -> { if (!mDelegate.onBackPressed()) dismissAnimated(null); });
     }
 
     private void unregisterOverlayBack() {
-        if (mOverlayBackCb == null || !(mContext instanceof Activity a)) return;
-        OnBackInvokedCallback cb = mOverlayBackCb;
-        mOverlayBackCb = null;
-        try { a.getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback(cb); }
-        catch (RuntimeException ignored) {}
+        Runnable unreg = mOverlayBackUnregister;
+        if (unreg == null) return;
+        mOverlayBackUnregister = null;
+        unreg.run();
     }
 
     private void startDismiss(@Nullable Runnable after, float velPx) {

@@ -4,6 +4,7 @@
 
 package org.chromium.bone.ui;
 
+import android.app.Activity;
 import android.app.Dialog;
 import android.content.Context;
 import android.content.res.ColorStateList;
@@ -24,6 +25,7 @@ import android.util.TypedValue;
 import android.view.Choreographer;
 import android.view.Gravity;
 import android.view.HapticFeedbackConstants;
+import android.view.KeyEvent;
 import android.view.View;
 import android.view.ViewOutlineProvider;
 import android.view.Window;
@@ -34,6 +36,10 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.window.OnBackInvokedCallback;
 import android.window.OnBackInvokedDispatcher;
+
+import androidx.activity.ComponentActivity;
+import androidx.activity.OnBackPressedCallback;
+import androidx.annotation.RequiresApi;
 
 import org.chromium.bone.ui.BoneIconDrawable.Glyph;
 import org.chromium.build.annotations.NullMarked;
@@ -107,8 +113,18 @@ public final class BoneUiKit {
     // -------------------------------------------------------------------------
 
     public static void hapticTick(View v) { v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK); }
-    public static void hapticArmed(View v) { v.performHapticFeedback(HapticFeedbackConstants.GESTURE_THRESHOLD_ACTIVATE); }
-    public static void hapticDisarmed(View v) { v.performHapticFeedback(HapticFeedbackConstants.GESTURE_THRESHOLD_DEACTIVATE); }
+    public static void hapticArmed(View v) {
+        int code = Build.VERSION.SDK_INT >= 34
+                ? HapticFeedbackConstants.GESTURE_THRESHOLD_ACTIVATE
+                : HapticFeedbackConstants.CLOCK_TICK;
+        v.performHapticFeedback(code);
+    }
+    public static void hapticDisarmed(View v) {
+        int code = Build.VERSION.SDK_INT >= 34
+                ? HapticFeedbackConstants.GESTURE_THRESHOLD_DEACTIVATE
+                : HapticFeedbackConstants.CLOCK_TICK;
+        v.performHapticFeedback(code);
+    }
 
     public static boolean setHapticArmed(View v, boolean armed, boolean wasArmed) {
         if (armed != wasArmed) { if (armed) hapticArmed(v); else hapticDisarmed(v); }
@@ -184,15 +200,67 @@ public final class BoneUiKit {
                 ic.setSystemBarsAppearance(dark ? 0 : light, light);
             }
         }
-        OnBackInvokedCallback backCb = onBack::run;
-        dialog.setOnShowListener(d -> dialog.getOnBackInvokedDispatcher()
-                .registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, backCb));
-        dialog.setOnDismissListener(d -> {
-            try { dialog.getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback(backCb); }
-            catch (RuntimeException ignored) {}
-            if (onDismiss != null) onDismiss.run();
-        });
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            Api33Back.bindDialog(dialog, onBack, onDismiss);
+        } else {
+            dialog.setOnKeyListener((d, keyCode, event) -> {
+                if (keyCode != KeyEvent.KEYCODE_BACK) return false;
+                if (event.getAction() == KeyEvent.ACTION_UP && !event.isCanceled()) onBack.run();
+                return true;
+            });
+            dialog.setOnDismissListener(d -> { if (onDismiss != null) onDismiss.run(); });
+        }
         return dialog;
+    }
+
+    /**
+     * Registers an overlay-priority back handler that works on Android 12+ (API 31+):
+     * uses {@link OnBackInvokedDispatcher#PRIORITY_OVERLAY} on API 33+, and
+     * {@link ComponentActivity#getOnBackPressedDispatcher()} on API 31–32.
+     * Returns an idempotent unregister runnable.
+     */
+    public static Runnable registerOverlayBack(Activity activity, Runnable onBack) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            return Api33Back.registerOverlay(activity, onBack);
+        }
+        if (activity instanceof ComponentActivity ca) {
+            OnBackPressedCallback cb = new OnBackPressedCallback(true) {
+                @Override public void handleOnBackPressed() { onBack.run(); }
+            };
+            try {
+                ca.getOnBackPressedDispatcher().addCallback(cb);
+                return cb::remove;
+            } catch (RuntimeException ignored) {}
+        }
+        return () -> {};
+    }
+
+    @RequiresApi(Build.VERSION_CODES.TIRAMISU)
+    private static final class Api33Back {
+        static void bindDialog(Dialog dialog, Runnable onBack, @Nullable Runnable onDismiss) {
+            OnBackInvokedCallback backCb = onBack::run;
+            dialog.setOnShowListener(d -> dialog.getOnBackInvokedDispatcher()
+                    .registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, backCb));
+            dialog.setOnDismissListener(d -> {
+                try { dialog.getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback(backCb); }
+                catch (RuntimeException ignored) {}
+                if (onDismiss != null) onDismiss.run();
+            });
+        }
+
+        static Runnable registerOverlay(Activity activity, Runnable onBack) {
+            OnBackInvokedCallback cb = onBack::run;
+            try {
+                activity.getOnBackInvokedDispatcher()
+                        .registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_OVERLAY, cb);
+            } catch (RuntimeException ignored) {
+                return () -> {};
+            }
+            return () -> {
+                try { activity.getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback(cb); }
+                catch (RuntimeException ignored) {}
+            };
+        }
     }
 
     public static void dismissQuietly(@Nullable Dialog d) {

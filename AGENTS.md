@@ -2,7 +2,7 @@
 
 ## What Bone is
 
-A gesture-first mobile browser on Chromium. Android 15+ (API 35+, ARM64 only) first; iPhone may follow. One hand, bottom of the screen,
+A gesture-first mobile browser on Chromium. Android 12+ (API 31+, ARM64 only) first; iPhone may follow. One hand, bottom of the screen,
 everything reachable by a swipe. Ships with an ad blocker and Brave Search as default. Few settings: a default set of
 things that work, not a feature list. The bar to clear is Arc Search (on iPhone, which was the better one); see
 [gestures/arc-baseline.md](.agents/notes/gestures/arc-baseline.md).

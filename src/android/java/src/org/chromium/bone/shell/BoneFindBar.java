@@ -24,8 +24,6 @@ import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
-import android.window.OnBackInvokedCallback;
-import android.window.OnBackInvokedDispatcher;
 
 import androidx.core.view.WindowInsetsAnimationCompat;
 import androidx.core.view.WindowInsetsCompat;
@@ -60,7 +58,7 @@ public final class BoneFindBar {
     private final InputMethodManager mImm;
 
     private BoneTheme mTheme;
-    private boolean mOpen, mBackRegistered, mSuppressText;
+    private boolean mOpen, mSuppressText;
     private long mSessionToken;
     private int mImeBottomPx;
     private @Nullable Tab mTab;
@@ -76,7 +74,7 @@ public final class BoneFindBar {
     private InsetObserver.@Nullable WindowInsetsAnimationListener mImeAnimListener;
     private InsetObserver.@Nullable WindowInsetObserver mInsetListener;
 
-    private final OnBackInvokedCallback mBackCb = this::dismiss;
+    private @Nullable Runnable mBackUnregister;
 
     private final TabObserver mTabObserver = new TabObserver() {
         @Override public void onFindResultAvailable(FindNotificationDetails result) {
@@ -423,18 +421,14 @@ public final class BoneFindBar {
     }
 
     private void registerBack() {
-        if (mBackRegistered) return;
-        try {
-            mActivity.getOnBackInvokedDispatcher()
-                    .registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_OVERLAY, mBackCb);
-            mBackRegistered = true;
-        } catch (RuntimeException ignored) {}
+        if (mBackUnregister != null) return;
+        mBackUnregister = BoneUiKit.registerOverlayBack(mActivity, this::dismiss);
     }
 
     private void unregisterBack() {
-        if (!mBackRegistered) return;
-        mBackRegistered = false;
-        try { mActivity.getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback(mBackCb); }
-        catch (RuntimeException ignored) {}
+        Runnable unreg = mBackUnregister;
+        if (unreg == null) return;
+        mBackUnregister = null;
+        unreg.run();
     }
 }

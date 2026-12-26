@@ -1,4 +1,4 @@
-# CI release build for arm64 phones (Android 15+) on GitHub Actions free
+# CI release build for arm64 devices (Android 12+ / API 31+) on GitHub Actions free
 # ubuntu-24.04 runners (4 cores, 16 GB RAM, 6 h job limit).
 #
 # Matches rel-arm64.gn (release optimization, no DCHECKs, R8-shrunk Java,
@@ -6,7 +6,7 @@
 # and PGO exceed 16 GB RAM and a single build slice on free runners.
 target_os = "android"
 target_cpu = "arm64"
-default_min_sdk_version = 35
+default_min_sdk_version = 31
 android_ndk_api_level = 29
 is_debug = false
 is_official_build = false

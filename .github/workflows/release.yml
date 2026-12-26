@@ -1,4 +1,4 @@
-# Release build for Bone (Android 15+, ARM64), Obtainium-compatible.
+# Release build for Bone (Android 12+, ARM64), Obtainium-compatible.
 #
 # Fires automatically whenever a SemVer tag vX.Y.Z is pushed — either via
 # `git tag v0.2.0 && git push origin v0.2.0` OR by creating a release/tag in

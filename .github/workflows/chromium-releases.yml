@@ -215,7 +215,7 @@ jobs:
           cat > notes.md <<EOF
           Bone nightly \`$VERSION_NAME\` Android ARM64 auto-update on Chromium \`$TARGET_VERSION\` (built from \`${BUILT_SHA:0:12}\`) by [this run]($RUN_URL).
 
-          - **APK:** \`bone-arm64-v8a.apk\` (Android 15+, ARM64)
+          - **APK:** \`bone-arm64-v8a.apk\` (Android 12+, ARM64)
           - **SHA-256:** \`$SHA256\`
           EOF
           retry gh release create "$TAG" bone-arm64-v8a.apk SHA256SUMS.txt \

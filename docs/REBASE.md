@@ -26,10 +26,10 @@ scripts/apply_patches.sh check     # applied / applicable / CONFLICT, per patch
 scripts/sync.sh                    # after bumping CHROMIUM_VERSION
 scripts/apply_patches.sh apply
 scripts/apply_branding.sh          # "Bone" strings, icons (docs/BRANDING.md)
-scripts/build.sh dev-arm64         # ARM64 (Android 15+)
+scripts/build.sh dev-arm64         # ARM64 (Android 12+)
 ```
 
-Release-style builds use `scripts/build.sh rel-arm64`: official, ThinLTO + PGO, R8, ARM64 only, Android 15+ (`minSdkVersion = 35`). Hours from
+Release-style builds use `scripts/build.sh rel-arm64`: official, ThinLTO + PGO, R8, ARM64 only, Android 12+ (`minSdkVersion = 31`). Hours from
 scratch here, and memory-hungry; run them in their own `systemd-run --user` unit so an OOM kill elsewhere cannot stop
 them. Why each arg: `.agents/notes/engine/release-profile.md`.
 

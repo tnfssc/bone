@@ -18,6 +18,7 @@ import android.net.ConnectivityManager;
 import android.net.Network;
 import android.net.NetworkCapabilities;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
@@ -523,7 +524,7 @@ public final class BoneUpdater {
             public void onReceive(Context context, Intent intent) {
                 int status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE);
                 if (status == PackageInstaller.STATUS_PENDING_USER_ACTION) {
-                    Intent confirm = intent.getParcelableExtra(Intent.EXTRA_INTENT, Intent.class);
+                    Intent confirm = extractConfirmIntent(intent);
                     if (confirm != null) {
                         confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
                         Activity a = mActiveInstallActivity != null ? mActiveInstallActivity.get() : null;
@@ -555,7 +556,18 @@ public final class BoneUpdater {
             }
         };
         mActiveReceiver = receiver;
-        mAppContext.registerReceiver(receiver, new IntentFilter(action), Context.RECEIVER_NOT_EXPORTED);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            mAppContext.registerReceiver(receiver, new IntentFilter(action), Context.RECEIVER_NOT_EXPORTED);
+        } else {
+            mAppContext.registerReceiver(receiver, new IntentFilter(action));
+        }
+    }
+
+    @SuppressWarnings("deprecation")
+    private static @Nullable Intent extractConfirmIntent(Intent intent) {
+        return Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+                ? intent.getParcelableExtra(Intent.EXTRA_INTENT, Intent.class)
+                : intent.getParcelableExtra(Intent.EXTRA_INTENT);
     }
 
     private void unregisterInstallReceiver() {
@@ -650,7 +662,7 @@ public final class BoneUpdater {
                 if (total > maxBytes) throw new IOException("Response too large");
                 out.write(buf, 0, read);
             }
-            return out.toString(StandardCharsets.UTF_8);
+            return new String(out.toByteArray(), StandardCharsets.UTF_8);
         } finally {
             conn.disconnect();
         }

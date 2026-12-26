@@ -58,6 +58,8 @@ android_library("ui_java") {
   deps = [
     "//base:base_java",
     "//build/android:build_java",
+    "//third_party/androidx:androidx_activity_activity_java",
+    "//third_party/androidx:androidx_annotation_annotation_java",
   ]
 }
 

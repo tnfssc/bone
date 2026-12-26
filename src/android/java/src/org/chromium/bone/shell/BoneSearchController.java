@@ -37,8 +37,6 @@ import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
-import android.window.OnBackInvokedCallback;
-import android.window.OnBackInvokedDispatcher;
 
 import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowInsetsAnimationCompat;
@@ -125,7 +123,7 @@ public final class BoneSearchController implements AutocompleteController.OnSugg
     private @Nullable SuggestionAdapter mAdapter;
 
     private BoneTheme mTheme;
-    private boolean mOpen, mNewTab, mSearchIncognito, mSawKeyboard, mKbHiddenByScroll, mHoldingNewTabVeil, mSuppressText, mBackRegistered;
+    private boolean mOpen, mNewTab, mSearchIncognito, mSawKeyboard, mKbHiddenByScroll, mHoldingNewTabVeil, mSuppressText;
     private boolean mShowCurrentPageCard, mAllowInlineAutocomplete;
     private long mSessionToken, mOpenAtMs, mLastEditMs;
     private int mImeBottomPx;
@@ -150,7 +148,7 @@ public final class BoneSearchController implements AutocompleteController.OnSugg
     private android.view.ViewTreeObserver.@Nullable OnWindowFocusChangeListener mFocusRetryListener;
     private android.view.ViewTreeObserver.@Nullable OnPreDrawListener mRevealPreDraw;
 
-    private final OnBackInvokedCallback mBackCb = this::dismissSearch;
+    private @Nullable Runnable mBackUnregister;
     private final Runnable mReleaseVeil = this::fadeOutNewTabVeil;
     private final Runnable mRetryShowKb = this::requestKeyboardNow;
     private final Runnable mDismissIfKbClosed = this::dismissIfKbClosed;
@@ -1330,19 +1328,15 @@ public final class BoneSearchController implements AutocompleteController.OnSugg
     }
 
     private void registerBack() {
-        if (mBackRegistered) return;
-        try {
-            mActivity.getOnBackInvokedDispatcher()
-                    .registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_OVERLAY, mBackCb);
-            mBackRegistered = true;
-        } catch (RuntimeException ignored) {}
+        if (mBackUnregister != null) return;
+        mBackUnregister = BoneUiKit.registerOverlayBack(mActivity, this::dismissSearch);
     }
 
     private void unregisterBack() {
-        if (!mBackRegistered) return;
-        mBackRegistered = false;
-        try { mActivity.getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback(mBackCb); }
-        catch (RuntimeException ignored) {}
+        Runnable unreg = mBackUnregister;
+        if (unreg == null) return;
+        mBackUnregister = null;
+        unreg.run();
     }
 
     private static boolean isAboveItems(RecyclerView list, float y) {

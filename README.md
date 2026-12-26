@@ -1,6 +1,6 @@
 # Bone
 
-A gesture-first mobile browser built as a thin layer on upstream Chromium for **Android 15+ (ARM64)**.
+A gesture-first mobile browser built as a thin layer on upstream Chromium for **Android 12+ (ARM64)**.
 
 One hand, bottom of the screen, everything reachable by a swipe. Full-bleed pages under a monochrome liquid-glass floating dock, a 3-bucket 3D tab switcher, an in-card Control Center, built-in Rust ad blocker, Brave Search by default, background media playback, and zero telemetry unless you opt in.
 
@@ -27,7 +27,7 @@ One hand, bottom of the screen, everything reachable by a swipe. Full-bleed page
 
 ## Download & Auto-Updates
 
-- **Direct APK (Android 15+, ARM64):** [`bone-arm64-v8a.apk`](https://github.com/tnfssc/bone/releases/latest/download/bone-arm64-v8a.apk)
+- **Direct APK (Android 12+, ARM64):** [`bone-arm64-v8a.apk`](https://github.com/tnfssc/bone/releases/latest/download/bone-arm64-v8a.apk)
 - **Install & auto-update with [Obtainium](https://obtainium.imranr.dev/):**
   - **[Add Bone to Obtainium](https://apps.obtainium.imranr.dev/redirect?r=obtainium%3A%2F%2Fapp%2F%7B%22id%22%3A%22org.bone.browser%22%2C%22url%22%3A%22https%3A%2F%2Fgithub.com%2Ftnfssc%2Fbone%22%2C%22author%22%3A%22tnfssc%22%2C%22name%22%3A%22Bone%22%2C%22additionalSettings%22%3A%22%7B%7D%22%7D)** — or simply paste `https://github.com/tnfssc/bone` into Obtainium (native SemVer version detection works out of the box).
   - **Want nightly builds?** Just turn **Include prereleases** ON for Bone inside Obtainium (nightlies publish as `vX.Y.Z-nightlyN` prereleases with monotonic Android version codes).
