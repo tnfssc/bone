@@ -11,7 +11,6 @@ description: Why Play gets a separate build and a repacked bundle, what differs 
 - The script removes `REQUEST_INSTALL_PACKAGES` from the bundle's manifest. Cost: opening a downloaded APK from the
   Play build can't start an install.
 - `QUERY_ALL_PACKAGES` stays: Play names browsers as a permitted use.
+- The Play build is `page.sharath.bone`, a separate app from GitHub's `org.bone.browser` (`../branding/package-id.md`).
 - GitHub APKs up to v0.3.9 are signed with Chromium's **public** debug key (SHA-256 `32a2fc74...`). Anyone can sign an
-  APK those installs accept as an update. Play signs with another key, so those users must uninstall to move to Play.
-- `org.bone.browser` was still waiting for the owner's confirmation (`../branding/package-id.md`) on 2026-12-26; the
-  first Play upload makes it permanent.
+  APK those installs accept as an update.

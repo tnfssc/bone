@@ -66,7 +66,8 @@ half-branded output when:
 `org.bone.browser` for release builds, `org.bone.browser.dev` for the dev profiles (`chrome_public_manifest_package`
 in `config/args/dev-*.gn`; the `.dev` suffix lets a dev build sit next to a release one).
 
-**`org.bone.browser` is a placeholder the owner must confirm before any public release.** A published app's package
+The Google Play build is `page.sharath.bone` (owner's choice, 2026-12-26), set by `scripts/build.sh` when
+`BONE_PLAY_BUILD=true`; GitHub releases stay `org.bone.browser`, so the two install side by side. A published app's package
 id can never change: Play, F-Droid and every installed copy identify the app by it, and a new id is a new app with
 no update path or data. Changing the id also means a fresh install on a device (different app, different data).
 

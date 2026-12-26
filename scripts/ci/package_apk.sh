@@ -52,7 +52,9 @@ if [[ -n $BT ]]; then
   if [[ -x "$BT/aapt2" ]]; then
     badging="$("$BT/aapt2" dump badging "$DIST/$ASSET_NAME")"
     echo "$badging" | grep -E "^package:|^(minSdkVersion|sdkVersion):|^targetSdkVersion:|^native-code:" || true
-    grep -q "name='org.bone.browser'" <<<"$badging" || { echo "unexpected package id" >&2; exit 1; }
+    package=org.bone.browser
+    [[ ${BONE_PLAY_BUILD:-} != true ]] || package=page.sharath.bone
+    grep -q "name='$package'" <<<"$badging" || { echo "unexpected package id" >&2; exit 1; }
     grep -Eq "^(minSdkVersion|sdkVersion):'31'" <<<"$badging" || {
       echo "APK minSdkVersion mismatch (expected '31' / Android 12+)" >&2
       exit 1
