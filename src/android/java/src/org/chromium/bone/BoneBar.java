@@ -26,6 +26,7 @@ public final class BoneBar {
     public static final float DOCKED_EXTRA_DP = 10;
     public static final float ROW_TOP_DP = 4;
     public static final float GESTURE_MARGIN_DP = 16;
+    public static final float MAX_CHROME_WIDTH_DP = 540;
 
     public static final int NAV_RELOAD = 0;
     public static final int NAV_STOP = 1;
@@ -55,6 +56,15 @@ public final class BoneBar {
             if (tb != null && ContextUtils.activityFromContext(tb.getContext()) == a) return e.getValue();
         }
         return null;
+    }
+
+    /** Extra symmetric side inset on wide screens (> 540dp) so dock, search, find, & sheets stay centered. */
+    public static int wideSidePadPx(Context ctx, int containerWidthPx, int leftInsetPx, int rightInsetPx) {
+        float dp = ctx.getResources().getDisplayMetrics().density;
+        int w = containerWidthPx > 0 ? containerWidthPx : ctx.getResources().getDisplayMetrics().widthPixels;
+        int maxW = Math.round(MAX_CHROME_WIDTH_DP * dp);
+        int avail = w - leftInsetPx - rightInsetPx;
+        return avail > maxW ? (avail - maxW) / 2 : 0;
     }
 
     public static boolean isInstalledIn(Context ctx) { return hostFor(ctx) != null; }

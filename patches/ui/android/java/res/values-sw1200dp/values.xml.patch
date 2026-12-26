@@ -1,0 +1,14 @@
+diff --git a/ui/android/java/res/values-sw1200dp/values.xml b/ui/android/java/res/values-sw1200dp/values.xml
+index 1cbac18879798ca2c812eea2266314d4017fe77d..5816ff4248c3419d7c2d450e3c4fcc7bf0eee23b 100644
+--- a/ui/android/java/res/values-sw1200dp/values.xml
++++ b/ui/android/java/res/values-sw1200dp/values.xml
+@@ -5,7 +5,6 @@ Use of this source code is governed by a BSD-style license that can be
+ found in the LICENSE file.
+ -->
+ <resources xmlns:android="http://schemas.android.com/apk/res/android">
+-    <!-- Whether the device is a phone, tablet or large tablet. Used to determine which resources
+-         the OS loaded. -->
+-    <integer name="min_screen_width_bucket">3</integer>
++    <!-- Bone: use Bone's gesture shell across large tablets as well as phones. -->
++    <integer name="min_screen_width_bucket">1</integer>
+ </resources>

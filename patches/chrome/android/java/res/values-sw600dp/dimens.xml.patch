@@ -1,0 +1,15 @@
+diff --git a/chrome/android/java/res/values-sw600dp/dimens.xml b/chrome/android/java/res/values-sw600dp/dimens.xml
+index ff1792d4f129fe253b0c1400d1962b37d906b0bf..a401774301f70bac1124b62fdbc828ca347ef9e1 100644
+--- a/chrome/android/java/res/values-sw600dp/dimens.xml
++++ b/chrome/android/java/res/values-sw600dp/dimens.xml
+@@ -10,8 +10,8 @@ found in the LICENSE file.
+     <dimen name="tab_title_favicon_start_padding">0dp</dimen>
+     <dimen name="tab_title_favicon_end_padding">5dp</dimen>
+ 
+-    <!-- Full Screen Dimensions -->
+-    <dimen name="control_container_height">96dp</dimen>
++    <!-- Bone: match phone control container height (no 40dp top tab strip). -->
++    <dimen name="control_container_height">@dimen/default_action_bar_height</dimen>
+ 
+     <!-- NTP dimensions -->
+     <dimen name="ntp_search_box_transition_start_offset">60dp</dimen>

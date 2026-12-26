@@ -25,6 +25,7 @@ import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 
+import org.chromium.bone.BoneBar;
 import org.chromium.bone.motion.BoneMotion;
 import org.chromium.build.annotations.NullMarked;
 import org.chromium.build.annotations.Nullable;
@@ -298,7 +299,7 @@ public final class BoneSheetHost {
     private @Nullable Runnable mOverlayBackUnregister;
 
     private int mNavBottomPx, mImeBottomPx;
-    private boolean mExpanded, mDismissing, mDismissPending, mPresented, mOverlayAttached, mDismissNotified;
+    private boolean mExpanded, mDismissing, mDismissPending, mPresented, mOverlayAttached, mDismissNotified, mSheetCentered;
     private @Nullable Runnable mAfterDismiss;
 
     /** Dialog-hosted constructor (used by QR & simple modal sheets). */
@@ -386,6 +387,12 @@ public final class BoneSheetHost {
             if (b - top != ob - ot && !mDismissing && mPresented) applyPose();
         });
         mRoot.setOnApplyWindowInsetsListener((v, in) -> { applyWindowInsets(in); return in; });
+        mRoot.addOnLayoutChangeListener((v, l, top, ri, b, ol, ot, or2, ob) -> {
+            if (ri - l != or2 - ol) {
+                WindowInsets in = mRoot.getRootWindowInsets();
+                if (in != null) applyWindowInsets(in);
+            }
+        });
 
         if (overlayParent == null) {
             mDialog = BoneUiKit.createDialog(
@@ -560,14 +567,25 @@ public final class BoneSheetHost {
         int top = Math.max(sys.top, cut.top) + mTheme.dp(16);
         int sideL = Math.max(sys.left, cut.left);
         int sideR = Math.max(sys.right, cut.right);
-        int sw = mContext.getResources().getDisplayMetrics().widthPixels;
+        int sw = mRoot.getWidth() > 0 ? mRoot.getWidth() : mContext.getResources().getDisplayMetrics().widthPixels;
+        int availW = sw - sideL - sideR - mTheme.dp(24);
+        int maxChromeW = Math.round(BoneBar.MAX_CHROME_WIDTH_DP * mTheme.dp);
 
         int targetW = mFloating
-                ? (sw - sideL - sideR - mTheme.dp(24) > mTheme.dp(420) ? mTheme.dp(420) : -1)
-                : (sw > mTheme.dp(560) && mOverlayParent == null ? mTheme.dp(460) : -1);
+                ? (availW > mTheme.dp(420) ? mTheme.dp(420) : -1)
+                : (availW > maxChromeW ? maxChromeW : -1);
         int sideML = mFloating && targetW == -1 ? mTheme.dp(12) + sideL : 0;
         int sideMR = mFloating && targetW == -1 ? mTheme.dp(12) + sideR : 0;
         int botM = mFloating ? Math.max(mNavBottomPx, mImeBottomPx) + mTheme.dp(12) : mImeBottomPx;
+
+        boolean centered = !mFloating && targetW != -1;
+        if (centered != mSheetCentered) {
+            mSheetCentered = centered;
+            int st = mTheme.hairlinePx();
+            mSheet.setBackground(centered
+                    ? new InsetDrawable(mSheetBg, 0, 0, 0, -st)
+                    : new InsetDrawable(mSheetBg, -st, 0, -st, -st));
+        }
 
         FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) mSheet.getLayoutParams();
         if (lp.width != targetW || lp.topMargin != top || lp.bottomMargin != botM

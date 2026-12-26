@@ -329,7 +329,9 @@ public final class BoneChromeView extends FrameLayout {
         int side = Math.round(12 * mDp);
         int b = di.navBottom() + Math.round(4f * mDp);
         int trayH = di.navBottom() + Math.round((BoneBar.PILL_DP + BoneBar.DOCKED_EXTRA_DP) * mDp);
-        int l = side + di.sideLeft(), r = side + di.sideRight();
+        int baseL = side + di.sideLeft(), baseR = side + di.sideRight();
+        int extra = BoneBar.wideSidePadPx(getContext(), getWidth(), baseL, baseR);
+        int l = baseL + extra, r = baseR + extra;
         if (b == mLastBotM && l == mLastLeftM && r == mLastRightM && trayH == mLastTrayH) return;
         mLastBotM = b; mLastLeftM = l; mLastRightM = r; mLastTrayH = trayH;
         Toast.setGlobalExtraYOffset(trayH + Math.round(12f * mDp));
@@ -478,6 +480,14 @@ public final class BoneChromeView extends FrameLayout {
     private void cancelTracking() {
         mTrackingDock = mClaimedSwipe = false;
         if (mDownCopy != null) { mDownCopy.recycle(); mDownCopy = null; }
+    }
+
+    @Override protected void onSizeChanged(int w, int h, int oldw, int oldh) {
+        super.onSizeChanged(w, h, oldw, oldh);
+        if (w != oldw) {
+            updateDockMargins();
+            applyDockState();
+        }
     }
 
     @Override public WindowInsets onApplyWindowInsets(WindowInsets in) {

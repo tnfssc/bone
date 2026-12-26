@@ -1279,8 +1279,10 @@ public class BoneSwitcherLayout extends Layout {
         int side = Math.round(12 * dp), bot = di.totalBottom();
         int aboveBar = bot + Math.round((BoneBar.PILL_DP + 14f) * dp);
 
+        int extra = BoneBar.wideSidePadPx(ov.getContext(), ov.getWidth(), side + di.sideLeft(), side + di.sideRight());
+
         if (mBottomStack != null && mBottomStack.getLayoutParams() instanceof FrameLayout.LayoutParams lp) {
-            int l = side + di.sideLeft(), r = side + di.sideRight();
+            int l = side + di.sideLeft() + extra, r = side + di.sideRight() + extra;
             if (lp.leftMargin != l || lp.rightMargin != r || lp.bottomMargin != bot) {
                 lp.setMargins(l, 0, r, bot);
                 mBottomStack.setLayoutParams(lp);
@@ -1299,9 +1301,10 @@ public class BoneSwitcherLayout extends Layout {
                 if (mClosedDirty) refreshClosedTabs();
                 if (mClosedScroll.getLayoutParams() instanceof FrameLayout.LayoutParams clp) {
                     int topM = Math.round(mViewportTop + f.pageTop() + 36f * f.unit());
+                    int cl = di.sideLeft() + extra, cr = di.sideRight() + extra;
                     if (clp.topMargin != topM || clp.bottomMargin != aboveBar
-                            || clp.leftMargin != di.sideLeft() || clp.rightMargin != di.sideRight()) {
-                        clp.setMargins(di.sideLeft(), topM, di.sideRight(), aboveBar);
+                            || clp.leftMargin != cl || clp.rightMargin != cr) {
+                        clp.setMargins(cl, topM, cr, aboveBar);
                         mClosedScroll.setLayoutParams(clp);
                     }
                 }

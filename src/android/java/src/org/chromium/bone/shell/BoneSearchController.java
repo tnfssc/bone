@@ -665,6 +665,9 @@ public final class BoneSearchController implements AutocompleteController.OnSugg
         column.addView(pill, pillLp);
 
         parent.addView(overlay, new FrameLayout.LayoutParams(-1, -1));
+        overlay.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or2, ob) -> {
+            if (mOpen && r - l != or2 - ol) updateColumnPadding(currentImeBottomPx());
+        });
 
         mOverlay = overlay;
         mScrim = scrim;
@@ -774,6 +777,9 @@ public final class BoneSearchController implements AutocompleteController.OnSugg
         int sideBase = mTheme.dp(12);
         int sideL = sideBase + sys.left;
         int sideR = sideBase + sys.right;
+        int extra = BoneBar.wideSidePadPx(mActivity, mOverlay.getWidth(), sideL, sideR);
+        sideL += extra;
+        sideR += extra;
         int[] loc = new int[2];
         mOverlay.getLocationInWindow(loc);
         int top = Math.max(0, sys.top - loc[1]);

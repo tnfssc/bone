@@ -267,6 +267,9 @@ public final class BoneFindBar {
         FrameLayout.LayoutParams pLp = new FrameLayout.LayoutParams(-1, mTheme.dp(BoneBar.PILL_DP), Gravity.BOTTOM);
         overlay.addView(pill, pLp);
         parent.addView(overlay, new FrameLayout.LayoutParams(-1, -1));
+        overlay.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or2, ob) -> {
+            if (mOpen && r - l != or2 - ol) updatePillPosition(currentImeBottomPx());
+        });
 
         mOverlay = overlay;
         mPill = pill;
@@ -334,6 +337,9 @@ public final class BoneFindBar {
         Insets sys = in != null ? in.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout()) : Insets.NONE;
         int sideL = mTheme.dp(12) + sys.left;
         int sideR = mTheme.dp(12) + sys.right;
+        int extra = BoneBar.wideSidePadPx(mActivity, mOverlay.getWidth(), sideL, sideR);
+        sideL += extra;
+        sideR += extra;
         int[] loc = new int[2];
         mOverlay.getLocationInWindow(loc);
         View root = mOverlay.getRootView();
