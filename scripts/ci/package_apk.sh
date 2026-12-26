@@ -76,6 +76,8 @@ if [[ -n $BT ]]; then
   fi
 fi
 
+python3 -I "$ROOT/scripts/ci/check_api_compat.py" "$ROOT/chromium/src/out/$PROFILE" --min-sdk 31
+
 (cd "$DIST" && sha256sum "$ASSET_NAME" > SHA256SUMS.txt)
 sha="$(cut -d' ' -f1 "$DIST/SHA256SUMS.txt")"
 ls -lh "$DIST/$ASSET_NAME" "$DIST/SHA256SUMS.txt"
