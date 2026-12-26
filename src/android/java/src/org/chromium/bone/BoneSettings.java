@@ -41,6 +41,7 @@ import org.chromium.bone.ui.BoneMenu;
 import org.chromium.bone.ui.BoneSheetHost;
 import org.chromium.bone.ui.BoneTheme;
 import org.chromium.bone.ui.BoneUiKit;
+import org.chromium.bone.update.BoneDistribution;
 import org.chromium.bone.update.BoneUpdateLogic;
 import org.chromium.bone.update.BoneUpdateLogic.Channel;
 import org.chromium.bone.update.BoneUpdateLogic.Release;
@@ -475,6 +476,7 @@ public final class BoneSettings {
             mContent.addView(privCard, BoneUiKit.lp(-1, -2));
 
             // --- UPDATES ---
+            if (!BoneDistribution.SELF_UPDATE) return;
             addSectionLabel(mActivity, t, mContent, "UPDATES");
             LinearLayout updCard = BoneUiKit.groupedCard(mActivity, t);
             TextView[] updSubRef = new TextView[1];
@@ -716,7 +718,7 @@ public final class BoneSettings {
         }
         @Override public void destroy() {
             if (mActiveMenu != null) { mActiveMenu.dismiss(); mActiveMenu = null; }
-            if (mUpdateListener != null) {
+            if (BoneDistribution.SELF_UPDATE && mUpdateListener != null) {
                 BoneUpdater.get(mActivity).removeListener(mUpdateListener);
                 mUpdateListener = null;
             }

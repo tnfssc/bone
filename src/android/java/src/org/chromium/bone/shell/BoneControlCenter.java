@@ -27,6 +27,7 @@ import org.chromium.bone.ui.BoneMenu;
 import org.chromium.bone.ui.BoneSheetHost;
 import org.chromium.bone.ui.BoneTheme;
 import org.chromium.bone.ui.BoneUiKit;
+import org.chromium.bone.update.BoneDistribution;
 import org.chromium.bone.update.BoneUpdater;
 import org.chromium.build.annotations.NullMarked;
 import org.chromium.build.annotations.Nullable;
@@ -113,7 +114,7 @@ public final class BoneControlCenter {
             Profile p = resolveProfile(ca, tab);
             cc.mPageStack.pushImmediate(BoneSettings.createPage(
                     ca, p, cc.mPageStack::pop, cc.mPageStack::push, cc::dismissAnimated));
-            if (startPage == StartPage.UPDATES) {
+            if (BoneDistribution.SELF_UPDATE && startPage == StartPage.UPDATES) {
                 cc.mPageStack.pushImmediate(BoneSettings.createUpdatesPage(ca, p, cc.mPageStack::pop));
             }
         }
@@ -242,7 +243,8 @@ public final class BoneControlCenter {
         }));
         rows.add(new RowSpec(Glyph.HISTORY, "History", null, true, this::openHistory));
         rows.add(new RowSpec(Glyph.DOWNLOADS, "Downloads", null, true, this::openDownloads));
-        String updateBadge = BoneUpdater.get(ca).snapshot().hasUpdate() ? "Update" : null;
+        String updateBadge =
+                BoneDistribution.SELF_UPDATE && BoneUpdater.get(ca).snapshot().hasUpdate() ? "Update" : null;
         rows.add(new RowSpec(Glyph.SETTINGS, "Settings", updateBadge, true, this::openSettings));
         LinearLayout listCard = buildList(ca, rows);
         LinearLayout.LayoutParams lLp = BoneUiKit.lp(-1, -2);

@@ -40,6 +40,10 @@ tmp_args="$(mktemp)"
 trap 'rm -f "$tmp_args"' EXIT
 cat "$args_file" > "$tmp_args"
 printf '\nbone_version_name = "%s"\nbone_version_code = "%s"\n' "$bone_ver_name" "$bone_ver_code" >> "$tmp_args"
+# Google Play variant (scripts/make_aab.py turns its APK into the bundle Play takes).
+if [ "${BONE_PLAY_BUILD:-}" = "true" ]; then
+  printf 'bone_play_build = true\n' >> "$tmp_args"
+fi
 if ! cmp -s "$tmp_args" "$out/args.gn"; then
   cp "$tmp_args" "$out/args.gn"
 fi

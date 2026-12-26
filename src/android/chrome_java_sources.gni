@@ -7,6 +7,9 @@ declare_args() {
   # Chromium's manifest version while keeping chrome/VERSION intact for UA).
   bone_version_name = ""
   bone_version_code = ""
+
+  # Google Play build: compiles the GitHub self-updater out (Play policy).
+  bone_play_build = false
 }
 
 bone_chrome_java_sources = [
@@ -33,6 +36,11 @@ bone_chrome_java_sources = [
   "//bone/android/java/src/org/chromium/bone/update/BoneUpdateLogic.java",
   "//bone/android/java/src/org/chromium/bone/update/BoneUpdater.java",
 ]
+if (bone_play_build) {
+  bone_chrome_java_sources += [ "//bone/android/distribution/play/org/chromium/bone/update/BoneDistribution.java" ]
+} else {
+  bone_chrome_java_sources += [ "//bone/android/distribution/github/org/chromium/bone/update/BoneDistribution.java" ]
+}
 
 bone_chrome_jni_sources =
     [ "//bone/android/java/src/org/chromium/bone/BoneSwitcherSceneLayer.java" ]

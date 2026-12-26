@@ -27,6 +27,7 @@ import org.chromium.bone.ui.BoneIconDrawable.Glyph;
 import org.chromium.bone.ui.BoneMenu;
 import org.chromium.bone.ui.BoneTheme;
 import org.chromium.bone.ui.BoneUiKit;
+import org.chromium.bone.update.BoneDistribution;
 import org.chromium.bone.update.BoneUpdateLogic;
 import org.chromium.bone.update.BoneUpdater;
 import org.chromium.build.annotations.NullMarked;
@@ -132,12 +133,13 @@ public final class BoneBrowser implements BoneChromeView.Host, BoneKeyboardShort
     }
 
     private void runAutoUpdateCheck() {
-        if (!mActivity.isActivityFinishingOrDestroyed()) {
+        if (BoneDistribution.SELF_UPDATE && !mActivity.isActivityFinishingOrDestroyed()) {
             BoneUpdater.get(mActivity).maybeAutoCheck();
         }
     }
 
     private void onUpdateSnapshot(BoneUpdater.Snapshot snap) {
+        if (!BoneDistribution.SELF_UPDATE) return;
         if (mActivity.isActivityFinishingOrDestroyed()) return;
         BoneUpdateLogic.Release rel = snap.release();
         if (rel == null) return;
@@ -200,14 +202,14 @@ public final class BoneBrowser implements BoneChromeView.Host, BoneKeyboardShort
     private void init(View controls, View urlBar, @Nullable SwipeHandler swipe) {
         mActivity.getLifecycleDispatcher().register(new PauseResumeWithNativeObserver() {
             @Override public void onResumeWithNative() {
-                BoneUpdater.get(mActivity).onActivityResumed(mActivity);
+                if (BoneDistribution.SELF_UPDATE) BoneUpdater.get(mActivity).onActivityResumed(mActivity);
             }
             @Override public void onPauseWithNative() {}
         });
         mActivity.getLifecycleDispatcher().register((DestroyObserver) () -> {
             mToolbar.removeCallbacks(mSettledCapture);
             mToolbar.removeCallbacks(mAutoUpdateCheck);
-            BoneUpdater.get(mActivity).removeListener(mUpdateListener);
+            if (BoneDistribution.SELF_UPDATE) BoneUpdater.get(mActivity).removeListener(mUpdateListener);
             detachScrollListener();
             if (mQrSheet != null) { mQrSheet.dismiss(); mQrSheet = null; }
             cancelPendingFind();
@@ -247,7 +249,7 @@ public final class BoneBrowser implements BoneChromeView.Host, BoneKeyboardShort
         syncDockTheme();
         BonePinStore.addListener(mPinsListener);
         BoneTheme.addAccentListener(mAccentListener);
-        BoneUpdater.get(mActivity).addListener(mUpdateListener);
+        if (BoneDistribution.SELF_UPDATE) BoneUpdater.get(mActivity).addListener(mUpdateListener);
         BoneSwitcherLayout.setProgressListener(mLayouts, this::onSwitcherProgress);
 
         ActivityTabProvider.ActivityTabTabObserver tabObs = new ActivityTabProvider.ActivityTabTabObserver(mTabProvider, true) {
