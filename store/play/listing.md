@@ -45,4 +45,4 @@ Needs Android 12 or later on a 64-bit ARM device. Bone is an independent project
 **Website:** https://bone.sharath.page
 **Privacy policy:** https://bone.sharath.page/privacy.html (live once this branch is merged)
 **Contact email:** owner's choice, shown publicly
-**Graphics:** `icon-512.png`, `feature-graphic-1024x500.jpg`, `screenshots/`
+**Graphics:** `icon-512.png`, `feature-graphic-1024x500.jpg`; phone screenshots are on the owner's Mac in `~/Private/bone-signing/releases/store-graphics/`
