@@ -1,0 +1,24 @@
+diff --git a/chrome/android/java/res/layout-sw600dp/find_toolbar.xml b/chrome/android/java/res/layout-sw600dp/find_toolbar.xml
+index dad807a9d17df78f8819a3b7cd5d21e1fe7b72c0..31f28973aefe5d2ea1b414c3e550a57592b8a657 100644
+--- a/chrome/android/java/res/layout-sw600dp/find_toolbar.xml
++++ b/chrome/android/java/res/layout-sw600dp/find_toolbar.xml
+@@ -7,15 +7,16 @@ found in the LICENSE file.
+ 
+ <!-- Width and height are 0 because things inflated from a ViewStub inherit the ViewStub's
+      LayoutParams.  Making these 0 so that it's explicit that setting these does nothing. -->
+-<org.chromium.chrome.browser.findinpage.FindToolbarTablet
++<!-- Bone: match phone FindToolbarPhone since Bone runs the phone chrome pipeline on tablets. -->
++<org.chromium.chrome.browser.findinpage.FindToolbarPhone
+     xmlns:android="http://schemas.android.com/apk/res/android"
+     android:id="@+id/find_toolbar"
+     android:layout_width="0dp"
+     android:layout_height="0dp"
+-    android:background="@drawable/dialog_bg_tinted"
++    android:background="@color/find_in_page_background_color"
+     android:visibility="gone">
+     <include
+         android:layout_width="match_parent"
+         android:layout_height="match_parent"
+         layout="@layout/find_in_page" />
+-</org.chromium.chrome.browser.findinpage.FindToolbarTablet>
++</org.chromium.chrome.browser.findinpage.FindToolbarPhone>
