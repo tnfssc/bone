@@ -1,0 +1,14 @@
+diff --git a/chrome/browser/ui/android/edge_to_edge/java/src/org/chromium/chrome/browser/ui/edge_to_edge/EdgeToEdgeUtils.java b/chrome/browser/ui/android/edge_to_edge/java/src/org/chromium/chrome/browser/ui/edge_to_edge/EdgeToEdgeUtils.java
+index 700b1a0cdc3067f51a70af094ada6bf195c1e77b..8794493d83f0e267fea7c2ed076aeb76cb511e33 100644
+--- a/chrome/browser/ui/android/edge_to_edge/java/src/org/chromium/chrome/browser/ui/edge_to_edge/EdgeToEdgeUtils.java
++++ b/chrome/browser/ui/android/edge_to_edge/java/src/org/chromium/chrome/browser/ui/edge_to_edge/EdgeToEdgeUtils.java
+@@ -588,7 +588,8 @@ public class EdgeToEdgeUtils {
+             boolean isPageOptedIntoBottomEdgeToEdge, @LayoutType int layoutType, int bottomInset) {
+         return isPageOptedIntoBottomEdgeToEdge
+                 || isBottomChinAllowed(layoutType, bottomInset)
+-                || (layoutType == LayoutType.HUB);
++                || (layoutType == LayoutType.HUB)
++                || (layoutType == LayoutType.BONE_SWITCHER);
+     }
+ 
+     /**

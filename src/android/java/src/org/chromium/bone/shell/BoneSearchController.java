@@ -5,6 +5,7 @@
 package org.chromium.bone.shell;
 
 import android.content.Context;
+import android.content.res.Configuration;
 import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.graphics.Insets;
@@ -60,6 +61,8 @@ import org.chromium.chrome.browser.app.ChromeActivity;
 import org.chromium.chrome.browser.compositor.layouts.LayoutManagerImpl;
 import org.chromium.chrome.browser.layouts.LayoutStateProvider.LayoutStateObserver;
 import org.chromium.chrome.browser.layouts.LayoutType;
+import org.chromium.chrome.browser.lifecycle.PauseResumeWithNativeObserver;
+import org.chromium.chrome.browser.lifecycle.StartStopWithNativeObserver;
 import org.chromium.chrome.browser.omnibox.MatchClassificationStyle;
 import org.chromium.chrome.browser.omnibox.OmniboxStub;
 import org.chromium.chrome.browser.omnibox.UrlFocusChangeListener;
@@ -124,7 +127,7 @@ public final class BoneSearchController implements AutocompleteController.OnSugg
 
     private BoneTheme mTheme;
     private boolean mOpen, mNewTab, mSearchIncognito, mSawKeyboard, mKbHiddenByScroll, mHoldingNewTabVeil, mSuppressText;
-    private boolean mShowCurrentPageCard, mAllowInlineAutocomplete;
+    private boolean mShowCurrentPageCard, mAllowInlineAutocomplete, mPausedWhileOpen, mWasKbUpBeforePause;
     private long mSessionToken, mOpenAtMs, mLastEditMs;
     private int mImeBottomPx;
     private int mSelectedPos = -1;
@@ -147,7 +150,10 @@ public final class BoneSearchController implements AutocompleteController.OnSugg
     private InsetObserver.@Nullable WindowInsetsAnimationListener mImeAnimListener;
     private InsetObserver.@Nullable WindowInsetObserver mInsetListener;
     private android.view.ViewTreeObserver.@Nullable OnWindowFocusChangeListener mFocusRetryListener;
+    private android.view.ViewTreeObserver.@Nullable OnWindowFocusChangeListener mWindowFocusObserver;
     private android.view.ViewTreeObserver.@Nullable OnPreDrawListener mRevealPreDraw;
+    private @Nullable PauseResumeWithNativeObserver mPauseResumeObserver;
+    private @Nullable StartStopWithNativeObserver mStartStopObserver;
 
     private @Nullable Runnable mBackUnregister;
     private final Runnable mReleaseVeil = this::fadeOutNewTabVeil;
@@ -155,10 +161,12 @@ public final class BoneSearchController implements AutocompleteController.OnSugg
     private final Runnable mDismissIfKbClosed = this::dismissIfKbClosed;
 
     private void dismissIfKbClosed() {
-        if (mOpen && mSawKeyboard && !mKbHiddenByScroll && !kbShowing()
+        if (mOpen && !mPausedWhileOpen && mSawKeyboard && !mKbHiddenByScroll && !kbShowing()
                 && mChromeView.hasWindowFocus()
                 && SystemClock.uptimeMillis() - mOpenAtMs > 300L) {
             dismissSearch();
+        } else {
+            syncCursorVisibility();
         }
     }
 
@@ -194,6 +202,16 @@ public final class BoneSearchController implements AutocompleteController.OnSugg
             };
             mOmnibox.addUrlFocusChangeListener(mUpstreamFocusListener);
         }
+        mPauseResumeObserver = new PauseResumeWithNativeObserver() {
+            @Override public void onPauseWithNative() { onActivityPaused(); }
+            @Override public void onResumeWithNative() { onActivityResumed(); }
+        };
+        mStartStopObserver = new StartStopWithNativeObserver() {
+            @Override public void onStartWithNative() {}
+            @Override public void onStopWithNative() { onActivityStopped(); }
+        };
+        mActivity.getLifecycleDispatcher().register(mPauseResumeObserver);
+        mActivity.getLifecycleDispatcher().register(mStartStopObserver);
     }
 
     public void destroy() {
@@ -201,15 +219,72 @@ public final class BoneSearchController implements AutocompleteController.OnSugg
         dismissImmediate(false);
         unregisterBack();
         detachAutocomplete();
+        if (mPauseResumeObserver != null) {
+            mActivity.getLifecycleDispatcher().unregister(mPauseResumeObserver);
+            mPauseResumeObserver = null;
+        }
+        if (mStartStopObserver != null) {
+            mActivity.getLifecycleDispatcher().unregister(mStartStopObserver);
+            mStartStopObserver = null;
+        }
         if (mIconBridge != null) { mIconBridge.destroy(); mIconBridge = null; }
         if (mOmnibox != null && mUpstreamFocusListener != null) {
             mOmnibox.removeUrlFocusChangeListener(mUpstreamFocusListener);
             mUpstreamFocusListener = null;
         }
         detachInsets();
+        if (mWindowFocusObserver != null && mOverlay != null) {
+            mOverlay.getViewTreeObserver().removeOnWindowFocusChangeListener(mWindowFocusObserver);
+            mWindowFocusObserver = null;
+        }
         if (mOverlay != null && mOverlay.getParent() instanceof ViewGroup p) {
             p.removeView(mOverlay);
             mOverlay = null;
+        }
+    }
+
+    private void onActivityPaused() {
+        if (!mOpen) return;
+        // Dismiss empty search immediately on pause (before Android captures the task/Recents
+        // snapshot) so returning from Home never flashes a stale keyboard for a second.
+        if (pureUserText().trim().isEmpty()) {
+            dismissSearch();
+            return;
+        }
+        mPausedWhileOpen = true;
+        mWasKbUpBeforePause = (kbShowing() || mSawKeyboard) && !mKbHiddenByScroll;
+        mToolbar.removeCallbacks(mRetryShowKb);
+        mToolbar.removeCallbacks(mDismissIfKbClosed);
+        clearWindowFocusRetry();
+        hideKeyboard();
+        if (mInput != null) mInput.setCursorVisible(false);
+    }
+
+    private void onActivityStopped() {
+        // Going Home / switching apps with an empty search box (e.g. auto-opened after closing
+        // the last tab) must dismiss cleanly so reopening never flashes a ghost keyboard or leaves
+        // a stranded blinking cursor. Preserve half-typed queries across app switches.
+        if (mOpen && pureUserText().trim().isEmpty()) {
+            dismissSearch();
+        }
+    }
+
+    private void onActivityResumed() {
+        if (!mOpen || !mPausedWhileOpen) return;
+        mPausedWhileOpen = false;
+        boolean hasUserText = !pureUserText().trim().isEmpty();
+        boolean wasKb = mWasKbUpBeforePause;
+        mWasKbUpBeforePause = false;
+        BoneShellState.InputResumeAction action = BoneShellState.searchResumeAction(
+                hasUserText, wasKb, kbShowing(), mKbHiddenByScroll, hasHardwareKeyboard());
+        switch (action) {
+            case DISMISS -> dismissSearch();
+            case RESTORE_KEYBOARD -> {
+                mOpenAtMs = SystemClock.uptimeMillis();
+                mSawKeyboard = false;
+                requestKeyboardNow();
+            }
+            case KEEP_IDLE -> syncCursorVisibility();
         }
     }
 
@@ -441,6 +516,8 @@ public final class BoneSearchController implements AutocompleteController.OnSugg
         mNewTab = inNewTab;
         mSawKeyboard = kbShowing();
         mKbHiddenByScroll = false;
+        mPausedWhileOpen = false;
+        mWasKbUpBeforePause = false;
         mOpenAtMs = SystemClock.uptimeMillis();
         mLastEditMs = mOpenAtMs;
         mCurrentPageTab = (!inNewTab && BoneControlCenter.isWebPage(tab)) ? tab : null;
@@ -537,6 +614,8 @@ public final class BoneSearchController implements AutocompleteController.OnSugg
         mOpen = false;
         mSawKeyboard = false;
         mKbHiddenByScroll = false;
+        mPausedWhileOpen = false;
+        mWasKbUpBeforePause = false;
         mNewTab = false;
         mCurrentPageTab = null;
         mShowCurrentPageCard = false;
@@ -672,6 +751,7 @@ public final class BoneSearchController implements AutocompleteController.OnSugg
                     if (kbShowing()) {
                         mKbHiddenByScroll = true;
                         hideKeyboard();
+                        syncCursorVisibility();
                     }
                 }
             }
@@ -786,6 +866,8 @@ public final class BoneSearchController implements AutocompleteController.OnSugg
             if (mOpen && !kbShowing()) {
                 mKbHiddenByScroll = false;
                 requestKeyboardNow();
+            } else {
+                syncCursorVisibility();
             }
         });
         pill.addView(input, BoneUiKit.lpWeight(0, -1, 1f));
@@ -812,6 +894,15 @@ public final class BoneSearchController implements AutocompleteController.OnSugg
         overlay.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or2, ob) -> {
             if (mOpen && r - l != or2 - ol) updateColumnPadding(currentImeBottomPx());
         });
+        mWindowFocusObserver = hasFocus -> {
+            if (!mOpen || !hasFocus || mPausedWhileOpen) return;
+            syncCursorVisibility();
+            if (mSawKeyboard && !mKbHiddenByScroll && !kbShowing()) {
+                mToolbar.removeCallbacks(mDismissIfKbClosed);
+                mToolbar.postDelayed(mDismissIfKbClosed, 120L);
+            }
+        };
+        overlay.getViewTreeObserver().addOnWindowFocusChangeListener(mWindowFocusObserver);
 
         mOverlay = overlay;
         mScrim = scrim;
@@ -845,6 +936,7 @@ public final class BoneSearchController implements AutocompleteController.OnSugg
                 mImeBottomPx = ime;
                 if (ime > dockBotPx()) mSawKeyboard = true;
                 updateColumnPadding(ime);
+                syncCursorVisibility();
             }
             @Override public void onEnd(WindowInsetsAnimationCompat anim) {
                 if ((anim.getTypeMask() & WindowInsetsCompat.Type.ime()) == 0 || !mOpen) return;
@@ -855,7 +947,8 @@ public final class BoneSearchController implements AutocompleteController.OnSugg
                     mKbHiddenByScroll = false;
                 }
                 updateColumnPadding(ime);
-                if (mSawKeyboard && !kbShowing() && !mKbHiddenByScroll) {
+                syncCursorVisibility();
+                if (!mPausedWhileOpen && mSawKeyboard && !kbShowing() && !mKbHiddenByScroll) {
                     mToolbar.removeCallbacks(mDismissIfKbClosed);
                     mToolbar.postDelayed(mDismissIfKbClosed, 80L);
                 }
@@ -876,9 +969,20 @@ public final class BoneSearchController implements AutocompleteController.OnSugg
                     mKbHiddenByScroll = false;
                 }
                 updateColumnPadding(ime);
+                syncCursorVisibility();
+                if (!mPausedWhileOpen && mSawKeyboard && !kbShowing() && !mKbHiddenByScroll) {
+                    mToolbar.removeCallbacks(mDismissIfKbClosed);
+                    mToolbar.postDelayed(mDismissIfKbClosed, 120L);
+                }
             }
             @Override public void onInsetChanged() {
-                if (mOpen) updateColumnPadding(currentImeBottomPx());
+                if (!mOpen) return;
+                updateColumnPadding(currentImeBottomPx());
+                syncCursorVisibility();
+                if (!mPausedWhileOpen && mSawKeyboard && !kbShowing() && !mKbHiddenByScroll) {
+                    mToolbar.removeCallbacks(mDismissIfKbClosed);
+                    mToolbar.postDelayed(mDismissIfKbClosed, 120L);
+                }
             }
         };
         io.addWindowInsetsAnimationListener(mImeAnimListener);
@@ -1442,14 +1546,15 @@ public final class BoneSearchController implements AutocompleteController.OnSugg
     }
 
     private void requestKeyboardNow() {
-        if (!mOpen || mInput == null || mKbHiddenByScroll) return;
+        if (!mOpen || mInput == null || mKbHiddenByScroll || mPausedWhileOpen) return;
         mInput.requestFocus();
         if (mOverlay != null && !mOverlay.hasWindowFocus()) {
+            mInput.setCursorVisible(false);
             if (mFocusRetryListener == null) {
                 mFocusRetryListener = hasFocus -> {
                     if (hasFocus) {
                         clearWindowFocusRetry();
-                        if (mOpen) mToolbar.post(this::requestKeyboardNow);
+                        if (mOpen && !mPausedWhileOpen) mToolbar.post(this::requestKeyboardNow);
                     }
                 };
                 mOverlay.getViewTreeObserver().addOnWindowFocusChangeListener(mFocusRetryListener);
@@ -1457,10 +1562,24 @@ public final class BoneSearchController implements AutocompleteController.OnSugg
             return;
         }
         clearWindowFocusRetry();
+        mInput.setCursorVisible(true);
         if (kbShowing()) return;
         android.view.WindowInsetsController ic = mInput.getWindowInsetsController();
         if (ic != null) ic.show(WindowInsets.Type.ime());
         if (mImm != null) mImm.showSoftInput(mInput, InputMethodManager.SHOW_IMPLICIT);
+    }
+
+    private void syncCursorVisibility() {
+        if (mInput == null) return;
+        boolean show = !mPausedWhileOpen && BoneShellState.shouldShowInputCursor(
+                mOpen, kbShowing(), mKbHiddenByScroll, mSawKeyboard, hasHardwareKeyboard());
+        mInput.setCursorVisible(show);
+    }
+
+    private boolean hasHardwareKeyboard() {
+        Configuration cfg = mActivity.getResources().getConfiguration();
+        return cfg.keyboard != Configuration.KEYBOARD_NOKEYS
+                && cfg.hardKeyboardHidden == Configuration.HARDKEYBOARDHIDDEN_NO;
     }
 
     private void clearWindowFocusRetry() {

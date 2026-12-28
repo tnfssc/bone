@@ -208,4 +208,49 @@ public final class BoneShellState {
         float elevDp = ccCap ? 12f : 0f;
         return new DockPose(alpha > 0.02f, showReveal, elevDp, tx, ty, scale, alpha, detachMix, trayAlpha);
     }
+
+    /** Policy decision for Search / Find overlays when the Activity resumes after pause/background. */
+    public enum InputResumeAction {
+        /** Dismiss the overlay cleanly (e.g. empty search left open across backgrounding). */
+        DISMISS,
+        /** Re-request the soft keyboard cleanly (non-empty query where IME was up before pause). */
+        RESTORE_KEYBOARD,
+        /** Keep the overlay open with cursor visibility synced to keyboard availability. */
+        KEEP_IDLE,
+    }
+
+    /**
+     * Pure invariant: whether a Bone text-input overlay's cursor should be visible.
+     *
+     * <p>Prevents a stranded blinking cursor when the soft keyboard is closed (after background/resume,
+     * scroll-to-hide, or Find match stepping), while preserving the cursor for hardware-keyboard typing.
+     */
+    public static boolean shouldShowInputCursor(
+            boolean overlayOpen,
+            boolean kbShowing,
+            boolean kbHiddenByUser,
+            boolean sawSoftKeyboard,
+            boolean hasHardwareKeyboard) {
+        if (!overlayOpen || kbHiddenByUser) return false;
+        return kbShowing || (hasHardwareKeyboard && !sawSoftKeyboard);
+    }
+
+    /** Pure resume policy for {@link BoneSearchController} after Activity pause/background. */
+    public static InputResumeAction searchResumeAction(
+            boolean hasUserText,
+            boolean wasKbUpBeforePause,
+            boolean kbShowingNow,
+            boolean kbHiddenByScroll,
+            boolean hasHardwareKeyboard) {
+        if (!hasUserText) {
+            if (!kbShowingNow && (wasKbUpBeforePause || !hasHardwareKeyboard)) {
+                return InputResumeAction.DISMISS;
+            }
+            return InputResumeAction.KEEP_IDLE;
+        }
+        if (wasKbUpBeforePause && !kbHiddenByScroll && !kbShowingNow) {
+            return InputResumeAction.RESTORE_KEYBOARD;
+        }
+        return InputResumeAction.KEEP_IDLE;
+    }
 }

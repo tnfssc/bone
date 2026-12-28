@@ -1,0 +1,25 @@
+diff --git a/chrome/browser/ui/android/edge_to_edge/java/src/org/chromium/chrome/browser/ui/edge_to_edge/EdgeToEdgeBottomChinSceneLayer.java b/chrome/browser/ui/android/edge_to_edge/java/src/org/chromium/chrome/browser/ui/edge_to_edge/EdgeToEdgeBottomChinSceneLayer.java
+index 4558e440dc49d927580758450fa6fd8c83028157..afb084dac3f5d3aa8d087de602396c49fa68f49f 100644
+--- a/chrome/browser/ui/android/edge_to_edge/java/src/org/chromium/chrome/browser/ui/edge_to_edge/EdgeToEdgeBottomChinSceneLayer.java
++++ b/chrome/browser/ui/android/edge_to_edge/java/src/org/chromium/chrome/browser/ui/edge_to_edge/EdgeToEdgeBottomChinSceneLayer.java
+@@ -95,7 +95,11 @@ public class EdgeToEdgeBottomChinSceneLayer extends SceneOverlayLayer implements
+     }
+ 
+     public void setCanShow(boolean canShow) {
++        if (mCanShow == canShow) return;
+         mCanShow = canShow;
++        if (mRequestRenderRunnable != null) {
++            mRequestRenderRunnable.run();
++        }
+     }
+ 
+     /**
+@@ -189,7 +193,7 @@ public class EdgeToEdgeBottomChinSceneLayer extends SceneOverlayLayer implements
+         if (ChromeFeatureList.sBottomControlsJankImprovement.isEnabled()) {
+             return mCanShow;
+         }
+-        return mIsVisible;
++        return mCanShow && mIsVisible;
+     }
+ 
+     @Override

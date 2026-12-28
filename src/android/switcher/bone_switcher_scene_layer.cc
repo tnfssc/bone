@@ -5,6 +5,7 @@
 #include "bone/android/switcher/bone_switcher_scene_layer.h"
 
 #include <algorithm>
+#include <cmath>
 #include <utility>
 
 #include "cc/slim/layer.h"
@@ -22,6 +23,28 @@
 using base::android::JavaRef;
 
 namespace bone {
+
+namespace {
+
+// Returns the largest drawable layer bounds within `layer`'s visible subtree.
+gfx::Size FindDrawableBounds(const cc::slim::Layer* layer) {
+  if (!layer || layer->hide_layer_and_subtree() || layer->opacity() == 0.f) {
+    return gfx::Size();
+  }
+  gfx::Size best;
+  if (layer->draws_content() && !layer->bounds().IsEmpty()) {
+    best = layer->bounds();
+  }
+  for (const auto& child : layer->children()) {
+    gfx::Size sub = FindDrawableBounds(child.get());
+    if (sub.Area64() > best.Area64()) {
+      best = sub;
+    }
+  }
+  return best;
+}
+
+}  // namespace
 
 BoneSwitcherSceneLayer::Card::Card() = default;
 BoneSwitcherSceneLayer::Card::Card(Card&&) = default;
@@ -90,8 +113,68 @@ void BoneSwitcherSceneLayer::PutCard(JNIEnv* env,
 
   gfx::Size bounds(static_cast<int>(width + 0.5f),
                    static_cast<int>(height + 0.5f));
+
+  // ContentLayer asks TabContentManager for the static layer, which DCHECKs
+  // unless the id was registered as visible; the layout says when it was not.
+  scoped_refptr<cc::slim::Layer> live_layer;
+  card.content->layer()->SetHideLayerAndSubtree(!has_content);
+  if (has_content) {
+    if (can_use_live_layer) {
+      live_layer = tab_content_manager_->GetLiveLayer(tab_id);
+    }
+    card.content->SetProperties(tab_id, /*can_use_thumbnail=*/true, live_layer);
+  }
+
+  // Match card clip and content transforms to the actual drawable layer so no
+  // background fill strip or fractional-scale AA white fringe can ever peek out
+  // below a tab card (e.g. from ThumbnailLayer float-to-int truncation, nav-chin
+  // deltas, or a light root background behind a dark webpage).
+  gfx::Size clip_bounds = bounds;
+  gfx::PointF content_pos(0.f, 0.f);
+  gfx::Transform content_transform;
+  bool content_covers_card = false;
+  if (has_content && !bounds.IsEmpty()) {
+    gfx::Size content_size = FindDrawableBounds(card.content->layer().get());
+    bool using_live =
+        live_layer && !FindDrawableBounds(live_layer.get()).IsEmpty();
+    if (!content_size.IsEmpty()) {
+      if (using_live) {
+        if (content_size.height() < clip_bounds.height() &&
+            content_size.height() >= clip_bounds.height() * 0.70f) {
+          clip_bounds.set_height(content_size.height());
+        }
+        if (content_size.width() < clip_bounds.width() &&
+            content_size.width() >= clip_bounds.width() * 0.85f) {
+          clip_bounds.set_width(content_size.width());
+        }
+        content_covers_card = content_size.width() >= clip_bounds.width() &&
+                              content_size.height() >= clip_bounds.height();
+      } else {
+        float sx =
+            static_cast<float>(bounds.width()) / content_size.width();
+        float sy =
+            static_cast<float>(bounds.height()) / content_size.height();
+        float cover = std::max(sx, sy);
+        if (cover <= std::min(sx, sy) * 1.35f) {
+          if (std::abs(cover - 1.f) > 0.0005f) {
+            content_transform = gfx::Transform::MakeScale(cover, cover);
+            float scaled_w = content_size.width() * cover;
+            content_pos.set_x((bounds.width() - scaled_w) * 0.5f);
+          }
+          content_covers_card = true;
+        } else {
+          if (std::abs(sx - 1.f) > 0.0005f) {
+            content_transform = gfx::Transform::MakeScale(sx, sx);
+          }
+          content_covers_card =
+              (content_size.height() * sx) >= bounds.height();
+        }
+      }
+    }
+  }
+
   card.clip->SetPosition(gfx::PointF(x, y));
-  card.clip->SetBounds(bounds);
+  card.clip->SetBounds(clip_bounds);
   // Strictly 2D scale (cc::slim::Layer::SetTransform CHECKs Is2dTransform()).
   card.clip->SetTransform(gfx::Transform::MakeScale(scale_x, scale_y));
   // Corner radii are in layer space, before the scale.
@@ -99,22 +182,19 @@ void BoneSwitcherSceneLayer::PutCard(JNIEnv* env,
   card.clip->SetRoundedCorner(gfx::RoundedCornersF(radius / min_scale));
   card.clip->SetOpacity(alpha);
 
-  card.fill->SetBounds(bounds);
-  card.fill->SetBackgroundColor(
-      SkColor4f::FromColor(static_cast<SkColor>(card_color)));
+  card.content->layer()->SetPosition(content_pos);
+  card.content->layer()->SetTransformOrigin(gfx::PointF());
+  card.content->layer()->SetTransform(content_transform);
 
-  // ContentLayer asks TabContentManager for the static layer, which DCHECKs
-  // unless the id was registered as visible; the layout says when it was not.
-  card.content->layer()->SetHideLayerAndSubtree(!has_content);
-  if (has_content) {
-    card.content->SetProperties(
-        tab_id, /*can_use_thumbnail=*/true,
-        can_use_live_layer ? tab_content_manager_->GetLiveLayer(tab_id)
-                           : nullptr);
+  card.fill->SetBounds(clip_bounds);
+  card.fill->SetHideLayerAndSubtree(content_covers_card);
+  if (!content_covers_card) {
+    card.fill->SetBackgroundColor(
+        SkColor4f::FromColor(static_cast<SkColor>(card_color)));
   }
 
   float clamped_dim = std::clamp(dim_alpha, 0.f, 0.85f);
-  card.dim->SetBounds(bounds);
+  card.dim->SetBounds(clip_bounds);
   card.dim->SetHideLayerAndSubtree(clamped_dim <= 0.001f);
   if (clamped_dim > 0.001f) {
     card.dim->SetBackgroundColor(SkColor4f{0.f, 0.f, 0.f, clamped_dim});

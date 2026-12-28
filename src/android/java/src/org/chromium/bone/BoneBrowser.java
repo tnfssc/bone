@@ -10,6 +10,8 @@ import android.graphics.Color;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.View;
+import android.view.Window;
+import android.view.WindowInsetsController;
 
 import org.chromium.bone.qr.BoneQrScanner;
 import org.chromium.bone.qr.BoneQrSheet;
@@ -228,7 +230,10 @@ public final class BoneBrowser implements BoneChromeView.Host, BoneKeyboardShort
         });
 
         View hairline = controls.findViewById(R.id.toolbar_hairline);
-        if (hairline != null) hairline.setVisibility(View.GONE);
+        if (hairline != null) {
+            hairline.setAlpha(0f);
+            hairline.setVisibility(View.GONE);
+        }
         View stockProg = mActivity.findViewById(R.id.toolbar_progress_bar);
         if (stockProg != null) {
             stockProg.setAlpha(0f);
@@ -562,6 +567,15 @@ public final class BoneBrowser implements BoneChromeView.Host, BoneKeyboardShort
             ScrimManager sm = mRoot.getScrimManagerSupplier().get();
             Integer c = sm != null ? sm.getStatusBarColorSupplier().get() : null;
             sb.onScrimColorChanged(c != null ? c : Color.TRANSPARENT);
+        }
+        Window w = mActivity.getWindow();
+        WindowInsetsController ic = w != null ? w.getInsetsController() : null;
+        if (ic != null) {
+            int lightNav = WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+            boolean wantLight = !dark && !BoneTheme.isNightMode(mActivity)
+                    && !(mActivity.areTabModelsInitialized()
+                            && mActivity.getTabModelSelector().isIncognitoSelected());
+            ic.setSystemBarsAppearance(wantLight ? lightNav : 0, lightNav);
         }
     }
 

@@ -5,6 +5,7 @@
 package org.chromium.bone.shell;
 
 import android.content.Context;
+import android.content.res.Configuration;
 import android.graphics.Color;
 import android.graphics.Insets;
 import android.text.Editable;
@@ -36,6 +37,7 @@ import org.chromium.bone.ui.BoneUiKit;
 import org.chromium.build.annotations.NullMarked;
 import org.chromium.build.annotations.Nullable;
 import org.chromium.chrome.browser.app.ChromeActivity;
+import org.chromium.chrome.browser.lifecycle.PauseResumeWithNativeObserver;
 import org.chromium.chrome.browser.tab.Tab;
 import org.chromium.chrome.browser.tab.TabObserver;
 import org.chromium.components.find_in_page.FindInPageBridge;
@@ -58,7 +60,7 @@ public final class BoneFindBar {
     private final InputMethodManager mImm;
 
     private BoneTheme mTheme;
-    private boolean mOpen, mSuppressText;
+    private boolean mOpen, mSuppressText, mSawKeyboard, mKbHiddenByUser, mPausedWhileOpen, mWasKbUpBeforePause;
     private long mSessionToken;
     private int mImeBottomPx;
     private @Nullable Tab mTab;
@@ -73,6 +75,7 @@ public final class BoneFindBar {
     private @Nullable InsetObserver mInsetObserver;
     private InsetObserver.@Nullable WindowInsetsAnimationListener mImeAnimListener;
     private InsetObserver.@Nullable WindowInsetObserver mInsetListener;
+    private @Nullable PauseResumeWithNativeObserver mPauseResumeObserver;
 
     private @Nullable Runnable mBackUnregister;
 
@@ -96,6 +99,28 @@ public final class BoneFindBar {
         mChromeView = chromeView;
         mImm = (InputMethodManager) ca.getSystemService(Context.INPUT_METHOD_SERVICE);
         mTheme = BoneTheme.resolve(ca, false);
+        mPauseResumeObserver = new PauseResumeWithNativeObserver() {
+            @Override public void onPauseWithNative() {
+                if (!mOpen) return;
+                mPausedWhileOpen = true;
+                mWasKbUpBeforePause = (kbShowing() || mSawKeyboard) && !mKbHiddenByUser;
+                hideKeyboard();
+                if (mInput != null) mInput.setCursorVisible(false);
+            }
+            @Override public void onResumeWithNative() {
+                if (!mOpen || !mPausedWhileOpen) return;
+                mPausedWhileOpen = false;
+                boolean restore = mWasKbUpBeforePause && !mKbHiddenByUser && !kbShowing();
+                mWasKbUpBeforePause = false;
+                if (restore) {
+                    mSawKeyboard = false;
+                    requestKeyboard();
+                } else {
+                    syncCursorVisibility();
+                }
+            }
+        };
+        mActivity.getLifecycleDispatcher().register(mPauseResumeObserver);
     }
 
     public boolean isOpen() { return mOpen; }
@@ -128,6 +153,10 @@ public final class BoneFindBar {
         mBridge = new FindInPageBridge(wc);
         tab.addObserver(mTabObserver);
         mOpen = true;
+        mSawKeyboard = kbShowing();
+        mKbHiddenByUser = false;
+        mPausedWhileOpen = false;
+        mWasKbUpBeforePause = false;
         mTheme = BoneTheme.resolve(mActivity, tab.isIncognitoBranded());
 
         ensureViews();
@@ -163,6 +192,10 @@ public final class BoneFindBar {
     public void dismiss() {
         if (!mOpen) return;
         mOpen = false;
+        mSawKeyboard = false;
+        mKbHiddenByUser = false;
+        mPausedWhileOpen = false;
+        mWasKbUpBeforePause = false;
         unregisterBack();
         hideKeyboard();
         if (mInput != null) mInput.clearFocus();
@@ -191,6 +224,10 @@ public final class BoneFindBar {
 
     public void destroy() {
         dismiss();
+        if (mPauseResumeObserver != null) {
+            mActivity.getLifecycleDispatcher().unregister(mPauseResumeObserver);
+            mPauseResumeObserver = null;
+        }
         detachInsets();
         if (mOverlay != null && mOverlay.getParent() instanceof ViewGroup p) {
             p.removeView(mOverlay);
@@ -256,6 +293,14 @@ public final class BoneFindBar {
                 return true;
             }
             return false;
+        });
+        input.setOnClickListener(v -> {
+            if (mOpen && !kbShowing()) {
+                mKbHiddenByUser = false;
+                requestKeyboard();
+            } else {
+                syncCursorVisibility();
+            }
         });
         pill.addView(input, BoneUiKit.lpWeight(0, -1, 1f));
 
@@ -323,7 +368,9 @@ public final class BoneFindBar {
         if (!mOpen || mBridge == null || mInput == null) return;
         String q = mInput.getText().toString();
         if (q.isEmpty()) return;
+        mKbHiddenByUser = true;
         hideKeyboard();
+        syncCursorVisibility();
         mBridge.startFinding(q, forward, false);
         mBridge.activateFindInPageResultForAccessibility();
     }
@@ -393,7 +440,9 @@ public final class BoneFindBar {
                 for (WindowInsetsAnimationCompat a : running) {
                     if ((a.getTypeMask() & WindowInsetsCompat.Type.ime()) != 0) {
                         mImeBottomPx = insets.getInsets(WindowInsetsCompat.Type.ime()).bottom;
+                        if (mImeBottomPx > 0) mSawKeyboard = true;
                         updatePillPosition(mImeBottomPx);
+                        syncCursorVisibility();
                         break;
                     }
                 }
@@ -401,17 +450,29 @@ public final class BoneFindBar {
             @Override public void onEnd(WindowInsetsAnimationCompat anim) {
                 if (!mOpen) return;
                 mImeBottomPx = currentImeBottomPx();
+                if (mImeBottomPx > 0) {
+                    mSawKeyboard = true;
+                    mKbHiddenByUser = false;
+                }
                 updatePillPosition(mImeBottomPx);
+                syncCursorVisibility();
             }
         };
         mInsetListener = new InsetObserver.WindowInsetObserver() {
             @Override public void onKeyboardInsetChanged(int inset) {
                 if (!mOpen) return;
                 mImeBottomPx = currentImeBottomPx();
+                if (mImeBottomPx > 0) {
+                    mSawKeyboard = true;
+                    mKbHiddenByUser = false;
+                }
                 updatePillPosition(mImeBottomPx);
+                syncCursorVisibility();
             }
             @Override public void onInsetChanged() {
-                if (mOpen) updatePillPosition(currentImeBottomPx());
+                if (!mOpen) return;
+                updatePillPosition(currentImeBottomPx());
+                syncCursorVisibility();
             }
         };
         io.addWindowInsetsAnimationListener(mImeAnimListener);
@@ -429,11 +490,32 @@ public final class BoneFindBar {
     }
 
     private void requestKeyboard() {
-        if (!mOpen || mInput == null || !mChromeView.shell().isActive(mSessionToken, BoneShellState.Mode.FIND)) return;
+        if (!mOpen || mInput == null || mPausedWhileOpen
+                || !mChromeView.shell().isActive(mSessionToken, BoneShellState.Mode.FIND)) return;
+        mKbHiddenByUser = false;
         mInput.requestFocus();
+        mInput.setCursorVisible(true);
         android.view.WindowInsetsController ic = mInput.getWindowInsetsController();
         if (ic != null) ic.show(WindowInsets.Type.ime());
         if (mImm != null) mImm.showSoftInput(mInput, InputMethodManager.SHOW_IMPLICIT);
+    }
+
+    private void syncCursorVisibility() {
+        if (mInput == null) return;
+        boolean show = !mPausedWhileOpen && BoneShellState.shouldShowInputCursor(
+                mOpen, kbShowing(), mKbHiddenByUser, mSawKeyboard, hasHardwareKeyboard());
+        mInput.setCursorVisible(show);
+    }
+
+    private boolean kbShowing() {
+        WindowInsets in = mChromeView.getRootWindowInsets();
+        return in != null && in.isVisible(WindowInsets.Type.ime());
+    }
+
+    private boolean hasHardwareKeyboard() {
+        Configuration cfg = mActivity.getResources().getConfiguration();
+        return cfg.keyboard != Configuration.KEYBOARD_NOKEYS
+                && cfg.hardKeyboardHidden == Configuration.HARDKEYBOARDHIDDEN_NO;
     }
 
     private void hideKeyboard() {

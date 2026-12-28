@@ -1006,7 +1006,7 @@ public class BoneSwitcherLayout extends Layout {
             int bg = lt.get(LayoutTab.BACKGROUND_COLOR);
             boolean live = drawsLive(card);
             scene.putCard(card.tabId, live, live || wanted.contains(card.tabId),
-                    Color.alpha(bg) == 0 ? Color.WHITE : bg,
+                    Color.alpha(bg) == 0 ? 0xFF141418 : bg,
                     p.x(), p.y(), f.width(), f.pageHeight(), p.scaleX(), p.scaleY(), f.radius(), p.alpha(), p.dimAlpha());
         }
         scene.endFrame();

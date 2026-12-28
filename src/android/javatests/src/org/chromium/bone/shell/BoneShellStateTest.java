@@ -150,4 +150,61 @@ public final class BoneShellStateTest {
             }
         }
     }
+
+    @Test
+    public void cursorVisibilityNeverStrandsBlinkingCursorWithoutKeyboard() {
+        assertFalse(
+                BoneShellState.shouldShowInputCursor(false, true, false, true, true),
+                "closed overlay never shows cursor");
+        assertTrue(
+                BoneShellState.shouldShowInputCursor(true, true, false, true, false),
+                "open overlay with visible soft keyboard shows cursor");
+        assertFalse(
+                BoneShellState.shouldShowInputCursor(true, false, false, true, false),
+                "soft keyboard closed without hardware keyboard hides cursor");
+        assertFalse(
+                BoneShellState.shouldShowInputCursor(true, false, false, true, true),
+                "soft keyboard shown then closed hides cursor even if hw keyboard present");
+        assertFalse(
+                BoneShellState.shouldShowInputCursor(true, false, true, false, true),
+                "user scroll/step hide always hides cursor");
+        assertTrue(
+                BoneShellState.shouldShowInputCursor(true, false, false, false, true),
+                "hardware-only typing without soft keyboard keeps cursor visible");
+    }
+
+    @Test
+    public void searchResumeDismissesEmptySearchAndRestoresTypedQuery() {
+        // Exact user repro: closed last tab -> empty search + IME -> Home -> reopen.
+        assertEquals(
+                BoneShellState.InputResumeAction.DISMISS,
+                BoneShellState.searchResumeAction(false, true, false, false, false),
+                "empty search after backgrounding on phone must dismiss cleanly");
+        assertEquals(
+                BoneShellState.InputResumeAction.DISMISS,
+                BoneShellState.searchResumeAction(false, true, false, false, true),
+                "empty search with soft IME before pause must dismiss even with hw keyboard");
+        assertEquals(
+                BoneShellState.InputResumeAction.DISMISS,
+                BoneShellState.searchResumeAction(false, false, false, false, false),
+                "empty search with no IME on phone must dismiss");
+        assertEquals(
+                BoneShellState.InputResumeAction.KEEP_IDLE,
+                BoneShellState.searchResumeAction(false, false, false, false, true),
+                "hardware-keyboard empty search without prior soft IME stays ready");
+
+        // Half-typed query across app switch preserves text and restores keyboard cleanly.
+        assertEquals(
+                BoneShellState.InputResumeAction.RESTORE_KEYBOARD,
+                BoneShellState.searchResumeAction(true, true, false, false, false),
+                "typed query with prior IME restores keyboard");
+        assertEquals(
+                BoneShellState.InputResumeAction.KEEP_IDLE,
+                BoneShellState.searchResumeAction(true, true, false, true, false),
+                "typed query with keyboard hidden by scroll stays idle without popping IME");
+        assertEquals(
+                BoneShellState.InputResumeAction.KEEP_IDLE,
+                BoneShellState.searchResumeAction(true, false, false, false, false),
+                "typed query without prior IME stays idle");
+    }
 }
