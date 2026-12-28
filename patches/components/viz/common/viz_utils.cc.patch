@@ -1,0 +1,20 @@
+diff --git a/components/viz/common/viz_utils.cc b/components/viz/common/viz_utils.cc
+index 9322a3156bbd6a81e09bb057c1d289162c3b4f84..b13deedb5fa9c2cb20bbe4633acbfa13ed3485e4 100644
+--- a/components/viz/common/viz_utils.cc
++++ b/components/viz/common/viz_utils.cc
+@@ -125,6 +125,15 @@ bool QuadRoundedCornersBoundsIntersects(const DrawQuad* quad,
+   const gfx::RRectF& rounded_corner_bounds =
+       mask_filter_info.rounded_corner_bounds();
+ 
++  // If any part of the quad extends outside the rounded rect's bounding box
++  // (e.g. a child surface gutter/tile quad inside the sub-pixel sliver between
++  // rounded_corner_bounds and the integer ToEnclosingRect clip_rect), apply
++  // the rounded-corner clip so it cannot draw unclipped past the corners.
++  if (!target_quad.IsEmpty() &&
++      !rounded_corner_bounds.rect().Contains(target_quad)) {
++    return true;
++  }
++
+   const gfx::RRectF::Corner corners[] = {
+       gfx::RRectF::Corner::kUpperLeft, gfx::RRectF::Corner::kUpperRight,
+       gfx::RRectF::Corner::kLowerRight, gfx::RRectF::Corner::kLowerLeft};

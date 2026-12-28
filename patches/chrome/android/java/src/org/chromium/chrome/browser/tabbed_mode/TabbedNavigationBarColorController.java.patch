@@ -1,0 +1,89 @@
+diff --git a/chrome/android/java/src/org/chromium/chrome/browser/tabbed_mode/TabbedNavigationBarColorController.java b/chrome/android/java/src/org/chromium/chrome/browser/tabbed_mode/TabbedNavigationBarColorController.java
+index 22c4c3cbffa4b22582022d3361920246e3dab567..2f945ae2defef3d8f7867cef54ef056cc39f8718 100644
+--- a/chrome/android/java/src/org/chromium/chrome/browser/tabbed_mode/TabbedNavigationBarColorController.java
++++ b/chrome/android/java/src/org/chromium/chrome/browser/tabbed_mode/TabbedNavigationBarColorController.java
+@@ -109,6 +109,7 @@ class TabbedNavigationBarColorController
+     private @Nullable @ColorInt Integer mBottomAttachedUiColor;
+     private boolean mForceShowDivider;
+     private boolean mOverviewMode;
++    private boolean mBoneSwitcherMode;
+     private @Nullable ValueAnimator mNavbarColorTransitionAnimation;
+     private @TriState int mEnabledBottomChinForTesting;
+ 
+@@ -317,25 +318,42 @@ class TabbedNavigationBarColorController
+                 new LayoutStateObserver() {
+                     @Override
+                     public void onStartedShowing(@LayoutType int layoutType) {
+-                        if (layoutType == LayoutType.HUB) {
++                        if (layoutType == LayoutType.BONE_SWITCHER) {
++                            mBoneSwitcherMode = true;
++                            updateNavigationBarColor(
++                                    /* forceShowDivider= */ false, /* disableAnimation= */ true);
++                        } else if (layoutType == LayoutType.HUB) {
++                            mBoneSwitcherMode = false;
+                             enableOverviewMode();
+                             updateNavigationBarColor();
+-                        } else if (layoutType == LayoutType.TOOLBAR_SWIPE
+-                                && isBottomChinEnabled()
+-                                && !useBottomAttachedUiColor()) {
+-                            // Hide the nav bar during omnibox swipes when no bottom UI is attached.
+-                            mNavigationBarColor = Color.TRANSPARENT;
+-                            mNavigationBarDividerColor = Color.TRANSPARENT;
+-                            endNavigationBarColorAnimationIfRunning();
+-                            mEdgeToEdgeSystemBarColorHelper.setNavigationBarColor(
+-                                    Color.TRANSPARENT);
+-                            mEdgeToEdgeSystemBarColorHelper.setNavigationBarDividerColor(
+-                                    Color.TRANSPARENT);
++                        } else {
++                            if (mBoneSwitcherMode) {
++                                mBoneSwitcherMode = false;
++                                updateNavigationBarColor();
++                            }
++                            if (layoutType == LayoutType.TOOLBAR_SWIPE
++                                    && isBottomChinEnabled()
++                                    && !useBottomAttachedUiColor()) {
++                                // Hide the nav bar during omnibox swipes when no bottom UI is
++                                // attached.
++                                mNavigationBarColor = Color.TRANSPARENT;
++                                mNavigationBarDividerColor = Color.TRANSPARENT;
++                                endNavigationBarColorAnimationIfRunning();
++                                mEdgeToEdgeSystemBarColorHelper.setNavigationBarColor(
++                                        Color.TRANSPARENT);
++                                mEdgeToEdgeSystemBarColorHelper.setNavigationBarDividerColor(
++                                        Color.TRANSPARENT);
++                            }
+                         }
+                     }
+ 
+                     @Override
+                     public void onStartedHiding(@LayoutType int layoutType) {
++                        if (layoutType == LayoutType.BONE_SWITCHER) {
++                            mBoneSwitcherMode = false;
++                            updateNavigationBarColor();
++                            return;
++                        }
+                         if (layoutType != LayoutType.HUB) return;
+                         disableOverviewMode();
+                         updateNavigationBarColor();
+@@ -481,7 +499,9 @@ class TabbedNavigationBarColorController
+     }
+ 
+     private @ColorInt int getNavigationBarColor(boolean forceDarkNavigationBar) {
+-        if (mOverviewMode && mOverviewColorSupplier.get() != null) {
++        if (mBoneSwitcherMode) {
++            return 0xFF0B0B0D;
++        } else if (mOverviewMode && mOverviewColorSupplier.get() != null) {
+             return mOverviewColorSupplier.get();
+         } else if (useBottomAttachedUiColor()) {
+             return mBottomAttachedUiColor;
+@@ -497,7 +517,9 @@ class TabbedNavigationBarColorController
+     @VisibleForTesting
+     @ColorInt
+     int getNavigationBarDividerColor(boolean forceDarkNavigationBar, boolean forceShowDivider) {
+-        if (mOverviewMode && mOverviewColorSupplier.get() != null) {
++        if (mBoneSwitcherMode) {
++            return Color.TRANSPARENT;
++        } else if (mOverviewMode && mOverviewColorSupplier.get() != null) {
+             return mOverviewColorSupplier.get();
+         } else if (!forceShowDivider && useBottomAttachedUiColor()) {
+             return mBottomAttachedUiColor;
