@@ -4,8 +4,8 @@ description: Why tags publish to closed testing through a small script and keyle
 ---
 
 - A `v*` tag publishes to closed testing; production is promoted in Play Console, so users get the bundle testers ran.
-- T3 Code (`pingdotgg/t3code`, read 2027-01-01) builds on merge, runs `eas submit` to the `internal` track and promotes
-  from there. Same shape: CI delivers to testing, a person promotes. EAS itself is for Expo apps and doesn't fit Chromium.
+- T3 Code (`pingdotgg/t3code`, read 2027-01-01) builds on merge, runs `eas submit` to the `internal` track. It also
+  has a closed beta; no workflow moves builds there, so that step is presumably manual (inferred). Same shape here. EAS itself is for Expo apps and doesn't fit Chromium.
 - Kept from T3: the job that runs build scripts gets no publishing credentials; a fresh job does.
 - Login is Workload Identity Federation, which Google's auth action recommends over service account key files.
 - `scripts/ci/play_publish.py` instead of `r0adkll/upload-google-play`: five API calls, no third-party code beside the
