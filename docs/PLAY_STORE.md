@@ -48,3 +48,11 @@ Foreground services (Play asks for a short video of each):
 | Data sync | Downloads the user started; short clean-up while the app closes |
 | Camera, Microphone | A web call the user allowed stays connected in the background |
 | Media projection | Screen sharing the user started from a web page |
+
+## Play Console quirks
+
+- Content rating: the browser question sits under **Miscellaneous**. "Online Content" is No: it means content the app
+  itself features or promotes.
+- Store graphics: after ticking files in the asset library, press **Attach to listing**. Generated graphics get the AI label.
+- First upload shows "version code is significantly higher": expected. Codes start at 1,000,000,000 and the limit is
+  2,100,000,000.
