@@ -15,7 +15,8 @@ Play gets its own build: no GitHub self-updater, packed as a signed bundle (AAB)
    ```
 
    It refuses an APK that still contains the self-updater, and drops `REQUEST_INSTALL_PACKAGES`.
-3. Upload the AAB to a testing track. Every upload needs a higher versionCode, so bump `BONE_VERSION` first.
+3. Upload the AAB to a testing track. Every upload needs a higher versionCode, so bump `BONE_VERSION` first, or repack the
+   same build with `--version-code OLD NEW`.
 
 ## Order in Play Console
 
@@ -40,14 +41,16 @@ Play gets its own build: no GitHub self-updater, packed as a signed bundle (AAB)
 | Data safety | Collects: **Device or other IDs**, required, app functionality (Widevine registers the device with Google). Nothing else, not shared, encrypted in transit: Yes. Pages and searches the user opens are ordinary web browsing |
 | `QUERY_ALL_PACKAGES` | Core use: web browser. Finds which installed apps can open a link. The list never leaves the device |
 
-Foreground services (Play asks for a short video of each):
+Foreground services (Play wants a video link for each; the recordings are in the owner's Drive, "Bone Play review"):
 
-| Type | Use |
-|---|---|
-| Media playback | Audio and video from web pages keep playing in the background |
-| Data sync | Downloads the user started; short clean-up while the app closes |
-| Camera, Microphone | A web call the user allowed stays connected in the background |
-| Media projection | Screen sharing the user started from a web page |
+| Type | Form answer | Use |
+|---|---|---|
+| Media playback | Media playback | Audio and video from web pages keep playing in the background |
+| Data sync | Network processing: Other | Downloads the user started; short clean-up while the app closes |
+
+`QUERY_ALL_PACKAGES` needs a video too. `make_aab.py` drops the camera, microphone and media projection service
+permissions: Chromium 160 has background capture and screen sharing off by default. Keep them, and declare them, if
+Bone ever turns those features on.
 
 ## Play Console quirks
 

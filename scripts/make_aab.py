@@ -22,8 +22,14 @@ import tempfile
 import zipfile
 from pathlib import Path
 
-# Only the self-updater needs this at Bone's level, and Play reviews it by hand.
-DROP_PERMISSIONS = {"android.permission.REQUEST_INSTALL_PACKAGES"}
+# Play reviews each of these by hand, and the Play build uses none of them: the first is for the self-updater, the rest
+# for Chromium features that are off by default (AndroidEnableBackgroundMediaCapturing, UserMediaScreenCapturing).
+DROP_PERMISSIONS = {
+    "android.permission.REQUEST_INSTALL_PACKAGES",
+    "android.permission.FOREGROUND_SERVICE_CAMERA",
+    "android.permission.FOREGROUND_SERVICE_MICROPHONE",
+    "android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION",
+}
 UPDATER_MARKER = b"api.github.com/repos/tnfssc/bone/releases"
 
 
@@ -104,6 +110,14 @@ def drop_permissions(manifest: bytes) -> tuple[bytes, set[str]]:
     return out, dropped
 
 
+def set_version_code(manifest: bytes, old: int, new: int) -> bytes:
+    """Swap the code in place. aapt2 stores it once, as a varint; equal length keeps every message size valid."""
+    a, b = varint(old), varint(new)
+    if len(a) != len(b) or manifest.count(a) != 1:
+        raise SystemExit(f"cannot change versionCode {old} to {new}")
+    return manifest.replace(a, b)
+
+
 def module_path(name: str) -> str | None:
     if name.startswith("META-INF/") and re.search(r"\.(SF|RSA|DSA|EC)$|MANIFEST\.MF$", name):
         return None
@@ -124,6 +138,7 @@ def main() -> None:
     ap.add_argument("--bundletool", required=True)
     ap.add_argument("--keystore", type=Path)
     ap.add_argument("--alias", default="upload")
+    ap.add_argument("--version-code", type=int, nargs=2, metavar=("OLD", "NEW"), help="Repack a build Play already has")
     ap.add_argument("--allow-updater", action="store_true", help="Trial runs on a GitHub APK only")
     args = ap.parse_args()
 
@@ -146,6 +161,8 @@ def main() -> None:
                 data = src.read(info)
                 if info.filename == "AndroidManifest.xml":
                     data, dropped = drop_permissions(data)
+                    if args.version_code:
+                        data = set_version_code(data, *args.version_code)
                     print("dropped permissions:", ", ".join(sorted(dropped)) or "none")
                 dst.writestr(target, data)
 
