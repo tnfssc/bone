@@ -30,7 +30,7 @@ Play gets its own build: no GitHub self-updater, packed as a signed bundle (AAB)
 
 | Form | Answer |
 |---|---|
-| Privacy policy | `https://bone.sharath.page/privacy.html` |
+| Privacy policy | `https://bone.sharath.page/privacy` (also linked in Bone Settings, which Play requires) |
 | App access | All functionality available without special access |
 | Ads | No, the app has no ads of its own |
 | Content rating | Browser: unrestricted internet access Yes; everything else No |

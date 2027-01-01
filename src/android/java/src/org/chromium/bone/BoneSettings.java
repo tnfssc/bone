@@ -61,6 +61,7 @@ import org.chromium.chrome.browser.profiles.Profile;
 import org.chromium.chrome.browser.search_engines.TemplateUrlServiceFactory;
 import org.chromium.chrome.browser.settings.ChromeBaseSettingsFragment;
 import org.chromium.chrome.browser.settings.SettingsActivity;
+import org.chromium.chrome.browser.tab.TabLaunchType;
 import org.chromium.components.browser_ui.settings.ChromeSwitchPreference;
 import org.chromium.components.browser_ui.settings.search.SettingsIndexData;
 import org.chromium.components.browser_ui.site_settings.WebsitePreferenceBridge;
@@ -69,6 +70,7 @@ import org.chromium.components.prefs.PrefService;
 import org.chromium.components.search_engines.TemplateUrl;
 import org.chromium.components.search_engines.TemplateUrlService;
 import org.chromium.components.user_prefs.UserPrefs;
+import org.chromium.content_public.browser.LoadUrlParams;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -94,6 +96,7 @@ public final class BoneSettings {
     private static final String SEARCH_SUGGESTIONS = "bone_search_suggestions";
     private static final String AUTO_CLOSE_TABS = "bone_auto_close_inactive_tabs";
     private static final String ACCENT_COLOR = "bone_accent_color";
+    private static final String PRIVACY_POLICY_URL = "https://bone.sharath.page/privacy";
 
     private static final WeakHashMap<RecyclerView, Boolean> sWatchedLists = new WeakHashMap<>();
 
@@ -473,6 +476,15 @@ public final class BoneSettings {
                     mActivity.startActivity(new Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS));
                 } catch (RuntimeException ignored) {}
             }), BoneUiKit.lp(-1, -2));
+            // Google Play requires the policy to be reachable from inside the app.
+            privCard.addView(BoneUiKit.divider(mActivity, t, t.dp(16)));
+            privCard.addView(buildNavRow("Privacy policy", "What Bone connects to, and why",
+                    () -> mDismissHost.accept(() -> {
+                        mActivity.getTabCreator(false).createNewTab(
+                                new LoadUrlParams(PRIVACY_POLICY_URL), TabLaunchType.FROM_CHROME_UI, null);
+                        mActivity.getTabModelSelector().selectModel(false);
+                    })),
+                    BoneUiKit.lp(-1, -2));
             mContent.addView(privCard, BoneUiKit.lp(-1, -2));
 
             // --- UPDATES ---
