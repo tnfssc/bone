@@ -1,0 +1,60 @@
+# Checks the signing key and the Google login that play-release.yml uses, in
+# about a minute and without a build. Changes nothing on Google Play. Run it
+# after touching the `google-play` environment or the access behind it.
+name: Play access check
+
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  check:
+    name: Check Google Play access
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    environment: google-play
+    permissions:
+      contents: read
+      id-token: write # exchanged for a Google token
+    steps:
+      - name: Checkout (SHA-256 compatible)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ github.sha }}
+        run: |
+          git init --object-format=sha256 -q .
+          git fetch -q --depth=1 "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "$SHA"
+          git checkout -q --force FETCH_HEAD
+
+      - name: Open the upload key
+        shell: bash
+        env:
+          UPLOAD_KEYSTORE_BASE64: ${{ secrets.PLAY_UPLOAD_KEYSTORE_BASE64 }}
+          BONE_UPLOAD_STORE_PASSWORD: ${{ secrets.PLAY_UPLOAD_STORE_PASSWORD }}
+        run: |
+          umask 077
+          trap 'rm -f "$RUNNER_TEMP/upload.jks"' EXIT
+          base64 -d <<<"$UPLOAD_KEYSTORE_BASE64" > "$RUNNER_TEMP/upload.jks"
+          # A signing request needs the private key, so this proves the password opens it.
+          keytool -certreq -keystore "$RUNNER_TEMP/upload.jks" -alias upload \
+            -storepass:env BONE_UPLOAD_STORE_PASSWORD > /dev/null
+          keytool -list -v -keystore "$RUNNER_TEMP/upload.jks" -alias upload \
+            -storepass:env BONE_UPLOAD_STORE_PASSWORD | grep 'SHA256:'
+
+      - name: Get a short-lived Google token
+        id: google
+        uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3.1.0
+        with:
+          workload_identity_provider: ${{ vars.PLAY_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.PLAY_SERVICE_ACCOUNT }}
+          token_format: access_token
+          access_token_scopes: https://www.googleapis.com/auth/androidpublisher
+          access_token_lifetime: 300s
+          create_credentials_file: false
+
+      - name: Open and discard an edit
+        shell: bash
+        env:
+          PLAY_ACCESS_TOKEN: ${{ steps.google.outputs.access_token }}
+        run: python3 -I scripts/ci/play_publish.py --package page.sharath.bone | tee -a "$GITHUB_STEP_SUMMARY"
