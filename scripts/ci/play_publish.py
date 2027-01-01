@@ -4,7 +4,8 @@
     PLAY_ACCESS_TOKEN=... play_publish.py bone.aab --package page.sharath.bone --track alpha
 
 Nothing reaches testers or review until the edit is committed, the last call. --dry-run validates and then deletes
-the edit. Standard library only, so no third-party code runs next to the publishing token.
+the edit. Without a bundle it only checks that the token can open an edit, and lists the tracks. Standard library
+only, so no third-party code runs next to the publishing token.
 """
 
 from __future__ import annotations
@@ -43,15 +44,17 @@ def call(method: str, url: str, token: str, body: dict | Path | None = None) -> 
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("aab", type=Path)
+    ap.add_argument("aab", type=Path, nargs="?", help="leave out to only check access")
     ap.add_argument("--package", required=True)
-    ap.add_argument("--track", required=True, help="internal, alpha (closed testing), beta (open testing) or production")
+    ap.add_argument("--track", help="internal, alpha (closed testing), beta (open testing) or production")
     ap.add_argument("--status", choices=("completed", "draft"), default="completed")
     ap.add_argument("--name", help="release name shown in Play Console")
     ap.add_argument("--notes", type=Path, help="en-US release notes")
     ap.add_argument("--mapping", type=Path, help="R8 mapping, makes Java crash reports readable")
     ap.add_argument("--dry-run", action="store_true")
     args = ap.parse_args()
+    if args.aab and not args.track:
+        ap.error("--track is required with a bundle")
 
     token = os.environ["PLAY_ACCESS_TOKEN"]
     notes = args.notes.read_text().strip() if args.notes else ""
@@ -62,6 +65,11 @@ def main() -> None:
     edit = call("POST", API + app, token, {})["id"]
     committed = False
     try:
+        if not args.aab:
+            for track in call("GET", f"{API}{app}/{edit}/tracks", token).get("tracks", []):
+                releases = [f"{r['status']} {','.join(r.get('versionCodes', []))}" for r in track.get("releases", [])]
+                print(f"{track['track']}: {'; '.join(releases) or 'empty'}")
+            return
         bundle = call("POST", f"{API}/upload{app}/{edit}/bundles?uploadType=media", token, args.aab)
         code = bundle["versionCode"]
         print(f"uploaded {args.aab.name}: versionCode {code}, sha256 {bundle['sha256']}")

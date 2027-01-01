@@ -18,8 +18,15 @@ Edit `store/play/whatsnew-en-US.txt` (500 characters at most) before tagging.
 | What | Where |
 |---|---|
 | Upload key | `google-play` environment secrets `PLAY_UPLOAD_KEYSTORE_BASE64`, `PLAY_UPLOAD_STORE_PASSWORD`; original on the owner's Mac |
-| Google login | Workload Identity Federation: GitHub's signed token for this repo and environment becomes a 30-minute Google token. No key file |
-| Service account | `PLAY_SERVICE_ACCOUNT`, invited in Play Console for Bone only, testing tracks only |
+| Google login | Workload Identity Federation (`PLAY_WORKLOAD_IDENTITY_PROVIDER`): GitHub's signed token for this repo and environment becomes a 30-minute Google token. No key file |
+| Google Cloud project | `sharath-ai-play` on the owner's personal Google account; pool `github`, provider `github` |
+| Service account | `PLAY_SERVICE_ACCOUNT`, `bone-play-release@sharath-ai-play.iam.gserviceaccount.com`. In Play Console: Bone only, view app information and release to testing tracks |
+
+**Play access check** (`play-access-check.yml`) tests all of this in a minute without a build and changes nothing on Play:
+`gh workflow run play-access-check.yml`. Run it after changing any of the above.
+
+Another app reuses the project and pool: give it its own service account, and let only that repo's environment use it
+(`attribute.deploy` is `<repository id>:<environment>`).
 
 Google holds the real app signing key. If the upload key leaks, reset it under Play Console → App signing.
 
