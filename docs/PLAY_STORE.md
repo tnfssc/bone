@@ -2,21 +2,37 @@
 
 Play gets its own build: no GitHub self-updater, packed as a signed bundle (AAB). GitHub releases stay as they are.
 
-## Build a release
+## Release
 
-1. Push to `play-store`, or run the **Play build** workflow. It builds `BONE_VERSION` with `BONE_PLAY_BUILD=true`
-   and leaves `bone-arm64-v8a.apk` as a run artifact. No GitHub release is made.
-2. Bundle and sign it on the owner's Mac (the key never goes to CI):
+Pushing a `vX.Y.Z` tag runs **Play release** (`.github/workflows/play-release.yml`) next to the GitHub release. It
+builds the Play variant, signs the bundle and sends it to closed testing (`alpha`); testers get it once Google approves.
+Edit `store/play/whatsnew-en-US.txt` (500 characters at most) before tagging.
 
-   ```sh
-   export BONE_UPLOAD_STORE_PASSWORD="$(security find-generic-password -s bone-play-upload-key -w)"
-   scripts/make_aab.py bone-arm64-v8a.apk bone-play.aab --aapt2 <aapt2> --bundletool <bundletool.jar> \
-     --keystore ~/Private/bone-signing/bone-upload.jks
-   ```
+- Production: promote the tested release in Play Console. That ships the bundle testers used; a rebuild would not.
+- By hand: run the workflow from `main` and pick a track. `none` only builds, `dry_run` uploads, validates and discards.
+- Every upload needs a higher versionCode, so a new `BONE_VERSION`.
+- The API accepts only `draft` releases until Google has approved the app for the first time.
 
-   It refuses an APK that still contains the self-updater, and drops `REQUEST_INSTALL_PACKAGES`.
-3. Upload the AAB to a testing track. Every upload needs a higher versionCode, so bump `BONE_VERSION` first, or repack the
-   same build with `--version-code OLD NEW`.
+### Access
+
+| What | Where |
+|---|---|
+| Upload key | `google-play` environment secrets `PLAY_UPLOAD_KEYSTORE_BASE64`, `PLAY_UPLOAD_STORE_PASSWORD`; original on the owner's Mac |
+| Google login | Workload Identity Federation: GitHub's signed token for this repo and environment becomes a 30-minute Google token. No key file |
+| Service account | `PLAY_SERVICE_ACCOUNT`, invited in Play Console for Bone only, testing tracks only |
+
+Google holds the real app signing key. If the upload key leaks, reset it under Play Console → App signing.
+
+### Bundle on the Mac
+
+```sh
+export BONE_UPLOAD_STORE_PASSWORD="$(security find-generic-password -s bone-play-upload-key -w)"
+scripts/make_aab.py bone-arm64-v8a.apk bone-play.aab --aapt2 <aapt2> --bundletool <bundletool.jar> \
+  --keystore ~/Private/bone-signing/bone-upload.jks
+```
+
+It refuses an APK that still contains the self-updater, and drops permissions the Play build doesn't use. To repack a
+build Play already has, add `--version-code OLD NEW`.
 
 ## Order in Play Console
 
