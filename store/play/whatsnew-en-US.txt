@@ -1,1 +1,1 @@
-Smoother tab cards and search. Tell us what breaks or feels wrong: support@sharath.ai
+Closing all private tabs now keeps you in Private browsing, and swiping up from the bottom bar opens Recent Tabs even when no tabs are open. Tell us what breaks or feels wrong: support@sharath.ai

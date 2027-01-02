@@ -10,11 +10,9 @@
 - `BoneSwitcherLayout.show()` called `syncCards()` and `openEmptyStateOnce()` synchronously, which called `mManager.showLayout(LayoutType.BROWSING, false)` **re-entrantly** inside `startShowing(mBoneSwitcher)`.
 - The nested `startShowing(mStaticLayout)` set `setContentOverlayVisibility(true)` (attaching `BoneEmptyTabPage`), then `mBoneSwitcher.show()` returned to the outer `startShowing(mBoneSwitcher)`, which immediately executed `setContentOverlayVisibility(false)` — detaching `BoneEmptyTabPage` while `StaticLayout` remained active and exposing the un-thumbnailed white `CompositorView` / `StaticTabSceneLayer` surface.
 
-**Fix:**
-- Never enter `LayoutType.BONE_SWITCHER` when `hasRealTabs()` is false:
-  - `BoneSwitcherLayout.wrapSwipeHandler`: disable `ScrollDirection.UP` bar swipes while `!isActive() && !hasRealTabs()` (and guard `barStart()`).
-  - `BoneBrowser.toggleSwitcher()` and `BoneSwitcherLayout.interceptShowLayout(HUB)`: open search directly without calling `showLayout(BONE_SWITCHER)`.
-- Guard `BoneSwitcherLayout.show()` with `mInShow` and defer any empty-switcher fallback via `ThreadUtils.postOnUiThread(...)` so `showLayout(BROWSING)` is never invoked synchronously inside `show()`.
+**Fix (original v0.1.4):** Blocked entering `LayoutType.BONE_SWITCHER` when `!hasRealTabs()` and deferred empty fallback out of `show()`.
+
+**Superseded (2027-01-01, see `decision-incognito-stays-private-on-close-all.md`):** With the 3-bucket `Tabs | Private | Closed` switcher and dedicated empty hints (`"No open tabs"` / `"No private tabs"`), users need to swipe up from the bottom bar (or tap Tabs) with 0 open tabs to reach `Closed` tabs or switch between `Tabs` and `Private`. The re-entrancy white screen is now avoided directly by never calling `openEmptyStateOnce()` / `showLayout(BROWSING)` from `BoneSwitcherLayout.show()` or `syncCards()` — an empty switcher stays open cleanly and returns smoothly to `BoneEmptyTabPage` on swipe-down or Back.
 
 ## 2. First upward swipe on a card in the tab overview didn't close it
 

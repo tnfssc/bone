@@ -487,14 +487,8 @@ public final class BoneSearchController implements AutocompleteController.OnSugg
         boolean inc = sel.isIncognitoSelected();
         Tab tab = sel.getCurrentTab();
         if (tab == null || tab.isClosing() || tab.isDestroyed()) {
-            if (inc) {
-                sel.getTabCreatorManager().getTabCreator(true)
-                        .launchUrl(BoneBrowser.EMPTY_STATE_URL, TabLaunchType.FROM_CHROME_UI);
-                tab = sel.getCurrentTab();
-            } else {
-                BoneBrowser.openEmptyState(sel);
-                tab = sel.getCurrentTab();
-            }
+            BoneBrowser.openEmptyState(sel, inc);
+            tab = sel.getCurrentTab();
             if (tab == null || tab.isDestroyed()) {
                 long tok = mSessionToken;
                 mSessionToken = 0L;

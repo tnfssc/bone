@@ -13,6 +13,7 @@ import android.view.View;
 import android.view.Window;
 import android.view.WindowInsetsController;
 
+import org.chromium.base.Callback;
 import org.chromium.bone.qr.BoneQrScanner;
 import org.chromium.bone.qr.BoneQrSheet;
 import org.chromium.bone.shell.BoneChromeView;
@@ -374,6 +375,14 @@ public final class BoneBrowser implements BoneChromeView.Host, BoneKeyboardShort
             mOnDestroy.add(() -> m.removeObserver(obs));
         }
 
+        Callback<TabModel> modelSwitchObs = model -> {
+            if (model != null && !model.isIncognito()) {
+                mToolbar.post(() -> cleanupUnusedIncognitoEmptyState(sel));
+            }
+        };
+        sel.getCurrentTabModelSupplier().addSyncObserver(modelSwitchObs);
+        mOnDestroy.add(() -> sel.getCurrentTabModelSupplier().removeObserver(modelSwitchObs));
+
         updateTabCount();
         updateNav();
         TabModelUtils.runOnTabStateInitialized(sel, u -> mToolbar.post(() -> settleStartup(sel)));
@@ -657,15 +666,8 @@ public final class BoneBrowser implements BoneChromeView.Host, BoneKeyboardShort
         if (mLayouts.getActiveLayoutType() == LayoutType.BONE_SWITCHER) {
             BoneSwitcherLayout.closeToCenteredCard(mLayouts);
         } else {
-            int total = 0;
-            if (mActivity.areTabModelsInitialized()) {
-                for (TabModel m : mActivity.getTabModelSelector().getModels()) total += countRealTabs(m);
-            }
-            if (total == 0) openSearch(true, null);
-            else {
-                BoneThumbnails.capture(mActivity.getTabContentManager(), currentTab());
-                mLayouts.showLayout(LayoutType.BONE_SWITCHER, true);
-            }
+            BoneThumbnails.capture(mActivity.getTabContentManager(), currentTab());
+            mLayouts.showLayout(LayoutType.BONE_SWITCHER, true);
         }
     }
 
@@ -806,7 +808,7 @@ public final class BoneBrowser implements BoneChromeView.Host, BoneKeyboardShort
         if (mSearch != null && mSearch.isOpen()) mSearch.dismissSearch();
     }
 
-    private static int countRealTabsExcluding(TabModel m, int excludeTabId) {
+    static int countRealTabsExcluding(TabModel m, int excludeTabId) {
         int n = 0;
         for (int i = 0; i < m.getCount(); i++) {
             Tab t = m.getTabAt(i);
@@ -958,19 +960,17 @@ public final class BoneBrowser implements BoneChromeView.Host, BoneKeyboardShort
         }
         boolean inc = tab.isIncognitoBranded();
         TabModel model = sel.getModel(inc);
+        Tab nextEmpty = null;
         if (countRealTabsExcluding(model, tab.getId()) == 0) {
-            if (inc && countRealTabs(sel.getModel(false)) > 0) {
-                sel.selectModel(false);
-            } else {
-                openEmptyState(sel);
-            }
+            nextEmpty = openEmptyState(sel, inc);
         }
-        model.getTabRemover().closeTabs(
-                TabClosureParams.closeTab(tab)
-                        .allowUndo(false)
-                        .tabClosingSource(TabClosingSource.KEYBOARD_SHORTCUT)
-                        .build(),
-                /* allowDialog= */ false);
+        TabClosureParams.Builder closeBuilder = TabClosureParams.closeTab(tab)
+                .allowUndo(false)
+                .tabClosingSource(TabClosingSource.KEYBOARD_SHORTCUT);
+        if (nextEmpty != null && nextEmpty != tab && nextEmpty.isIncognitoBranded() == inc) {
+            closeBuilder.recommendedNextTab(nextEmpty);
+        }
+        model.getTabRemover().closeTabs(closeBuilder.build(), /* allowDialog= */ false);
     }
 
     @Override public void onShortcutCycleTab(int delta) {
@@ -1237,17 +1237,23 @@ public final class BoneBrowser implements BoneChromeView.Host, BoneKeyboardShort
         return true;
     }
 
-    public static void openEmptyState(TabModelSelector sel) {
-        if (sel.isIncognitoSelected()) sel.selectModel(false);
-        TabModel reg = sel.getModel(false);
-        for (int i = 0; i < reg.getCount(); i++) {
-            Tab t = reg.getTabAt(i);
+    public static @Nullable Tab openEmptyState(TabModelSelector sel) {
+        return openEmptyState(sel, false);
+    }
+
+    public static @Nullable Tab openEmptyState(TabModelSelector sel, boolean incognito) {
+        boolean targetInc = incognito && isIncognitoEnabled(sel);
+        if (sel.isIncognitoSelected() != targetInc) sel.selectModel(targetInc);
+        TabModel model = sel.getModel(targetInc);
+        for (int i = 0; i < model.getCount(); i++) {
+            Tab t = model.getTabAt(i);
             if (t != null && !t.isClosing() && !t.isDestroyed() && isEmptyState(t)) {
-                TabModelUtils.setIndex(reg, i);
-                return;
+                TabModelUtils.setIndex(model, i);
+                return t;
             }
         }
-        sel.getTabCreatorManager().getTabCreator(false).launchUrl(EMPTY_STATE_URL, TabLaunchType.FROM_CHROME_UI);
+        return sel.getTabCreatorManager().getTabCreator(targetInc)
+                .launchUrl(EMPTY_STATE_URL, TabLaunchType.FROM_CHROME_UI);
     }
 
     public static boolean isEmptyState(Tab t) {
@@ -1303,12 +1309,22 @@ public final class BoneBrowser implements BoneChromeView.Host, BoneKeyboardShort
             closeEmptyStates(m, real);
             if (showingEmpty) openSearch(true, null);
         }
+        cleanupUnusedIncognitoEmptyState(sel);
         updateTabCount();
         mToolbar.removeCallbacks(mAutoUpdateCheck);
         mToolbar.postDelayed(mAutoUpdateCheck, 6000L);
     }
 
-    private static void closeEmptyStates(TabModel m, Tab keep) {
+    private void cleanupUnusedIncognitoEmptyState(TabModelSelector sel) {
+        if (mActivity.isActivityFinishingOrDestroyed() || !sel.isTabStateInitialized()) return;
+        if (sel.isIncognitoSelected()) return;
+        TabModel inc = sel.getModel(true);
+        if (inc.getCount() > 0 && countRealTabs(inc) == 0) {
+            closeEmptyStates(inc, null);
+        }
+    }
+
+    private static void closeEmptyStates(TabModel m, @Nullable Tab keep) {
         List<Tab> empty = new ArrayList<>();
         for (int i = 0; i < m.getCount(); i++) {
             Tab t = m.getTabAt(i);

@@ -134,7 +134,7 @@ public class BoneSwitcherLayout extends Layout {
 
     private int mBucket = BUCKET_NORMAL, mCardBucket = BUCKET_NORMAL;
     private final List<Card> mCards = new ArrayList<>();
-    private boolean mBucketScrubbing, mNeedsSync, mClosingTab, mEmptyStateAsked, mInShow, mClosedDirty = true;
+    private boolean mBucketScrubbing, mNeedsSync, mClosingTab, mEmptyStateAsked, mClosedDirty = true;
     private int mThumbnailSlots = 2, mLiveTabId = Tab.INVALID_TAB_ID, mOpenTabId = Tab.INVALID_TAB_ID;
     private @Nullable List<Integer> mSentVisibleIds;
     private int mSentPrimaryId = Tab.INVALID_TAB_ID;
@@ -309,7 +309,6 @@ public class BoneSwitcherLayout extends Layout {
             if (!mClosingTab && !isStartingToHide()) backToCurrentTab();
             return true;
         }
-        if (!hasRealTabs()) { openEmptyStateOnce(); return true; }
         mManager.showLayout(LayoutType.BONE_SWITCHER, animate);
         return true;
     }
@@ -328,11 +327,11 @@ public class BoneSwitcherLayout extends Layout {
             private boolean mOwned;
             private boolean owns(@ScrollDirection int dir, MotionEvent e) {
                 return sw.isActive() ? !sw.isStartingToHide()
-                        : dir == ScrollDirection.UP && sw.barAtBottom() && sw.hasRealTabs() && up.isSwipeEnabled(dir, e);
+                        : dir == ScrollDirection.UP && sw.barAtBottom() && up.isSwipeEnabled(dir, e);
             }
             @Override public boolean isSwipeEnabled(@ScrollDirection int dir, MotionEvent e) {
                 if (sw.isActive()) return !sw.isStartingToHide();
-                return !(dir == ScrollDirection.UP && sw.barAtBottom() && !sw.hasRealTabs()) && up.isSwipeEnabled(dir, e);
+                return up.isSwipeEnabled(dir, e);
             }
             @Override public void onSwipeStarted(@ScrollDirection int dir, MotionEvent e) {
                 mOwned = owns(dir, e);
@@ -359,8 +358,6 @@ public class BoneSwitcherLayout extends Layout {
         return mTabModelSelector == null ? 0 : BoneBrowser.countRealTabs(mTabModelSelector.getModel(inc));
     }
 
-    private boolean hasRealTabs() { return countReal(false) > 0 || countReal(true) > 0; }
-
     // -------------------------------------------------------------------------
     // Lifecycle
 
@@ -386,16 +383,7 @@ public class BoneSwitcherLayout extends Layout {
         mCardBucket = mBucket;
         mBucketPos.set(mBucket);
 
-        mInShow = true;
-        try { syncCards(); } finally { mInShow = false; }
-
-        if (mCards.isEmpty() && !hasRealTabs()) {
-            mSw.set(0f);
-            ThreadUtils.postOnUiThread(() -> {
-                if (isActive() && !isStartingToHide() && mCards.isEmpty() && !hasRealTabs()) openEmptyStateOnce();
-            });
-            return;
-        }
+        syncCards();
 
         mLiveTabId = sel != null ? sel.getCurrentTabId() : Tab.INVALID_TAB_ID;
         int cur = indexOfTab(mLiveTabId);
@@ -484,22 +472,38 @@ public class BoneSwitcherLayout extends Layout {
         return true;
     }
 
-    private void openEmptyStateOnce() {
+    private boolean preferIncognito() {
+        return mBucket == BUCKET_PRIVATE
+                || (mTabModelSelector != null && mTabModelSelector.isIncognitoSelected());
+    }
+
+    private void openEmptyStateOnce(boolean incognito, boolean openSearch) {
         TabModelSelector sel = mTabModelSelector;
         if (mEmptyStateAsked || sel == null || !sel.isTabStateInitialized()) return;
         mEmptyStateAsked = true;
-        TabModel reg = sel.getModel(false);
-        for (int i = 0; i < reg.getCount(); i++) {
-            Tab t = reg.getTabAt(i);
-            if (t != null && !t.isClosing() && BoneBrowser.isEmptyState(t)) {
+        boolean targetInc = incognito && BoneBrowser.isIncognitoEnabled(sel);
+        TabModel model = sel.getModel(targetInc);
+        for (int i = 0; i < model.getCount(); i++) {
+            Tab t = model.getTabAt(i);
+            if (t != null && !t.isClosing() && !t.isDestroyed() && BoneBrowser.isEmptyState(t)) {
                 TabModelUtils.selectTabById(sel, t.getId(), TabSelectionType.FROM_USER);
                 if (isActive()) mManager.showLayout(LayoutType.BROWSING, false);
-                BoneBrowser.openSearchFrom(sel, false);
+                if (openSearch) BoneBrowser.openSearchFrom(sel, targetInc);
                 return;
             }
         }
-        BoneBrowser.openEmptyState(sel);
+        BoneBrowser.openEmptyState(sel, targetInc);
         if (isActive()) mManager.showLayout(LayoutType.BROWSING, false);
+    }
+
+    private void returnToBrowsing(boolean preferIncognito) {
+        Tab cur = mTabModelSelector != null ? mTabModelSelector.getCurrentTab() : null;
+        if (cur != null && !cur.isClosing() && !cur.isDestroyed()) {
+            mSw.set(0f);
+            mManager.showLayout(LayoutType.BROWSING, false);
+            return;
+        }
+        openEmptyStateOnce(preferIncognito, /* openSearch= */ false);
     }
 
     private void cleanUp() {
@@ -606,10 +610,6 @@ public class BoneSwitcherLayout extends Layout {
                 mCards.add(ex != null ? ex : new Card(t.getId(), inc));
             }
         }
-        if (mBucket == BUCKET_NORMAL && mCardBucket == BUCKET_NORMAL && mCards.isEmpty()
-                && !hasRealTabs() && isActive() && !mClosingTab && !mInShow) {
-            openEmptyStateOnce();
-        }
         int newAnchor = indexOfTab(anchorId);
         if (newAnchor >= 0 && newAnchor != anchorIdx) mPos.shift(newAnchor - anchorIdx);
         if (!mCards.isEmpty()) {
@@ -662,23 +662,23 @@ public class BoneSwitcherLayout extends Layout {
 
     private void backToCurrentTab() {
         Tab cur = mTabModelSelector != null ? mTabModelSelector.getCurrentTab() : null;
-        if (cur != null && !cur.isClosing() && !BoneBrowser.isEmptyState(cur)) {
-            int idx = indexOfTab(cur.getId());
-            if (idx >= 0 && mBucket != BUCKET_CLOSED) { openCard(idx, 0f); return; }
+        if (cur != null && !cur.isClosing() && !cur.isDestroyed()) {
+            if (!BoneBrowser.isEmptyState(cur) && mBucket != BUCKET_CLOSED) {
+                int idx = indexOfTab(cur.getId());
+                if (idx >= 0) { openCard(idx, 0f); return; }
+            }
             mSw.set(0f);
             mManager.showLayout(LayoutType.BROWSING, false);
             return;
         }
         if (!mCards.isEmpty() && mBucket != BUCKET_CLOSED) openCard(Math.round(mPos.target()), 0f);
-        else openEmptyStateOnce();
+        else openEmptyStateOnce(preferIncognito(), /* openSearch= */ false);
     }
 
     private void finishToPage() {
         for (Card c : new ArrayList<>(mCards)) if (c.closing) removeCard(c);
-        if (mCards.isEmpty()) {
-            Tab cur = mTabModelSelector != null ? mTabModelSelector.getCurrentTab() : null;
-            if (cur != null && !cur.isClosing() && !BoneBrowser.isEmptyState(cur)) mManager.showLayout(LayoutType.BROWSING, false);
-            else openEmptyStateOnce();
+        if (mCards.isEmpty() || mBucket == BUCKET_CLOSED) {
+            returnToBrowsing(preferIncognito());
             return;
         }
         int open = indexOfTab(mOpenTabId);
@@ -696,7 +696,9 @@ public class BoneSwitcherLayout extends Layout {
         int c = Math.round(mPos.pos());
         mCards.remove(i);
         boolean keepOpen = !isOnlyOpenTab(card.tabId);
-        if (mCards.isEmpty() && !keepOpen) { closeTab(card, true); return; }
+        boolean returnToPage = mDirectCloseReturnToPage;
+        mDirectCloseReturnToPage = false;
+        if (mCards.isEmpty() && (!keepOpen || returnToPage)) { closeTab(card, true); return; }
         if (!mCards.isEmpty()) {
             if (i < c) {
                 mPos.shift(-1f);
@@ -715,8 +717,6 @@ public class BoneSwitcherLayout extends Layout {
         } else {
             mPos.set(0f);
         }
-        boolean returnToPage = mDirectCloseReturnToPage;
-        mDirectCloseReturnToPage = false;
         closeTab(card, isOnlyOpenTab(card.tabId) && !keepOpen);
         mClosedDirty = true;
         if (returnToPage && isActive() && !isStartingToHide() && !mCards.isEmpty()) {
@@ -724,20 +724,29 @@ public class BoneSwitcherLayout extends Layout {
         }
     }
 
-    private void closeTab(Card card, boolean emptyState) {
+    private void closeTab(Card card, boolean exitToEmptyState) {
         TabModelSelector sel = mTabModelSelector;
         Tab tab = sel != null ? sel.getTabById(card.tabId) : null;
         if (sel == null || tab == null || isCardPinned(card)) return;
-        boolean allowUndo = !emptyState || !BoneBrowser.isEmptyState(tab);
-        if (emptyState) { mEmptyStateAsked = true; BoneBrowser.openEmptyState(sel); }
+        TabModel model = sel.getModel(card.incognito);
+        boolean lastInIncognito = card.incognito && BoneBrowser.countRealTabsExcluding(model, card.tabId) == 0;
+        boolean allowUndo = !card.incognito && (!exitToEmptyState || !BoneBrowser.isEmptyState(tab));
+        Tab nextEmpty = null;
+        if (exitToEmptyState || lastInIncognito) {
+            if (exitToEmptyState) mEmptyStateAsked = true;
+            nextEmpty = BoneBrowser.openEmptyState(sel, card.incognito);
+        }
+        TabClosureParams.Builder builder = TabClosureParams.closeTab(tab).allowUndo(allowUndo);
+        if (nextEmpty != null && nextEmpty != tab && nextEmpty.isIncognitoBranded() == card.incognito) {
+            builder.recommendedNextTab(nextEmpty);
+        }
         mClosingTab = true;
         try {
-            sel.getModel(card.incognito).getTabRemover()
-                    .closeTabs(TabClosureParams.closeTab(tab).allowUndo(allowUndo).build(), false);
+            model.getTabRemover().closeTabs(builder.build(), false);
         } finally {
             mClosingTab = false;
         }
-        if (emptyState && isActive() && !isStartingToHide()) mManager.showLayout(LayoutType.BROWSING, false);
+        if (exitToEmptyState && isActive() && !isStartingToHide()) mManager.showLayout(LayoutType.BROWSING, false);
     }
 
     // -------------------------------------------------------------------------
@@ -770,7 +779,6 @@ public class BoneSwitcherLayout extends Layout {
         mBarFlingVx = mBarFlingVy = Float.NaN;
         addBarSample(e);
         if (!isActive()) {
-            if (!hasRealTabs()) return;
             if (mTabModelSelector != null) {
                 BoneThumbnails.capture(mTabContentManager, mTabModelSelector.getCurrentTab());
             }
@@ -919,8 +927,11 @@ public class BoneSwitcherLayout extends Layout {
         if (mSw.pos() + sv * 0.18f > 0.5f) { mOpenTabId = Tab.INVALID_TAB_ID; mSw.to(1f, sv); }
         else if (!mCards.isEmpty() && mBucket != BUCKET_CLOSED) {
             openCard(Math.max(0, Math.min(mCards.size() - 1, Math.round(mPos.target()))), sv);
-        } else {
+        } else if (mSw.pos() <= 0.005f && sv <= 0f) {
+            mSw.set(0f);
             backToCurrentTab();
+        } else {
+            mSw.to(0f, sv);
         }
     }
 
@@ -1476,10 +1487,12 @@ public class BoneSwitcherLayout extends Layout {
                 if (Math.hypot(dx, dy) < mSlop * 0.7f) return;
                 ThreadUtils.getUiThreadHandler().removeCallbacks(mLpRun);
                 mDecided = true;
-                if (Math.abs(dx) >= Math.abs(dy) * 0.9f && !mCards.isEmpty()) {
-                    mMode = MODE_TABS; mOpenTabId = Tab.INVALID_TAB_ID;
-                    mP0 = mPos.pos(); mPos.set(mP0);
-                    if (mSw.pos() < 0.99f) mSw.to(1f);
+                if (Math.abs(dx) >= Math.abs(dy) * 0.9f) {
+                    if (!mCards.isEmpty()) {
+                        mMode = MODE_TABS; mOpenTabId = Tab.INVALID_TAB_ID;
+                        mP0 = mPos.pos(); mPos.set(mP0);
+                        if (mSw.pos() < 0.99f) mSw.to(1f);
+                    }
                 } else if (dy < 0f && !mCards.isEmpty()) {
                     if (mSw.pos() < 0.99f) mSw.to(1f);
                     int front = openableNear(frontIndex());
